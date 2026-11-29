@@ -48,7 +48,7 @@ class DatabaseBackupTest {
             source.execSQL("INSERT INTO snapshot_values VALUES (50,NULL,?,1.25,'备份样例')", arrayOf(byteArrayOf(0, 1, -1)))
             val file = File(root, BackupFileStore.DB_NAME)
             val info = DatabaseSnapshot.create(room, file)
-            assertEquals(32, info.version)
+            assertEquals(36, info.version)
             assertTrue(info.counts.containsKey("ai_preference_rule_profile"))
             assertTrue(info.counts.containsKey("room_master_table"))
             SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { dest ->
@@ -124,9 +124,9 @@ class DatabaseBackupTest {
     @Test fun interruptedAndCorruptCopiesDoNotPublishOrLoseRecoveryPoints() = runBlocking {
         fixture { room, root ->
             val file = File(root, BackupFileStore.DB_NAME)
-            DatabaseSnapshot.create(room, file)
+            val snapshot = DatabaseSnapshot.create(room, file)
             val store = BackupFileStore(File(root, "backups").apply { mkdir() })
-            val old = store.publish(file, "MANUAL", 1, 2, 31)
+            val old = store.publish(file, "MANUAL", 1, 2, snapshot.version)
             val pending = File(store.root, ".pending_" + "a".repeat(32)).apply { mkdir() }
             File(pending, BackupFileStore.DB_NAME).writeBytes(file.readBytes().take(128).toByteArray())
             val corrupt = File(root, "corrupt.db").apply { writeText("not a database") }

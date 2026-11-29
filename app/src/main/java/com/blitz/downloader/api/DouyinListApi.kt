@@ -61,6 +61,7 @@ object DouyinListApi {
         secUserId: String,
         maxCursor: Long,
         count: Int = 18,
+        service: DouyinApiService = DouyinApiClient.api,
     ): Result<DouyinListPage> = withContext(Dispatchers.IO) {
         try {
             val url = AwemeWebUrls.userFavoriteSignedUrl(
@@ -70,7 +71,7 @@ object DouyinListApi {
                 userAgent = DouyinApiClient.webUserAgentFavorite,
                 count = count,
             )
-            parseAwemeListBody(dynamicGetBody(url))
+            parseAwemeListBody(dynamicGetBody(url, service))
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -82,6 +83,7 @@ object DouyinListApi {
     suspend fun fetchCollectsListPage(
         cursor: Long,
         count: Int = 20,
+        service: DouyinApiService = DouyinApiClient.api,
     ): Result<DouyinCollectsListPage> = withContext(Dispatchers.IO) {
         try {
             val url = AwemeWebUrls.collectsListSignedUrl(
@@ -91,7 +93,7 @@ object DouyinListApi {
                 msToken = DouyinApiClient.msToken,
                 userAgent = DouyinApiClient.webUserAgent,
             )
-            parseCollectsListBody(dynamicGetBody(url))
+            parseCollectsListBody(dynamicGetBody(url, service))
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -100,13 +102,13 @@ object DouyinListApi {
     /**
      * 翻页拉取全部收藏夹（用于弹窗选择），带次数上限防止异常死循环。
      */
-    suspend fun fetchAllCollectsFolders(): Result<List<DouyinCollectsFolderRow>> = withContext(Dispatchers.IO) {
+    suspend fun fetchAllCollectsFolders(service: DouyinApiService = DouyinApiClient.api): Result<List<DouyinCollectsFolderRow>> = withContext(Dispatchers.IO) {
         val all = mutableListOf<DouyinCollectsFolderRow>()
         var cursor = 0L
         var hasMore = true
         var pageGuard = 0
         while (hasMore && pageGuard++ < 50) {
-            val page = fetchCollectsListPage(cursor, 20).getOrElse { return@withContext Result.failure(it) }
+            val page = fetchCollectsListPage(cursor, 20, service).getOrElse { return@withContext Result.failure(it) }
             all.addAll(page.folders)
             hasMore = page.hasMore
             cursor = page.nextCursor
@@ -123,6 +125,7 @@ object DouyinListApi {
         collectsId: String,
         cursor: Long,
         count: Int = 18,
+        service: DouyinApiService = DouyinApiClient.api,
     ): Result<DouyinListPage> = withContext(Dispatchers.IO) {
         try {
             val url = AwemeWebUrls.collectsVideoSignedUrl(
@@ -133,7 +136,7 @@ object DouyinListApi {
                 msToken = DouyinApiClient.msToken,
                 userAgent = DouyinApiClient.webUserAgent,
             )
-            parseAwemeListBody(dynamicGetBody(url))
+            parseAwemeListBody(dynamicGetBody(url, service))
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -145,6 +148,7 @@ object DouyinListApi {
     suspend fun fetchUserCollectionPage(
         cursor: Long,
         count: Int = 18,
+        service: DouyinApiService = DouyinApiClient.api,
     ): Result<DouyinListPage> = withContext(Dispatchers.IO) {
         try {
             val (url, json) = AwemeWebUrls.userCollectionSignedPostUrl(
@@ -155,7 +159,7 @@ object DouyinListApi {
                 userAgent = DouyinApiClient.webUserAgent,
             )
             val body = json.toRequestBody(JSON_MEDIA_TYPE)
-            val resp = DouyinApiClient.api.dynamicPost(url, body)
+            val resp = service.dynamicPost(url, body)
             if (!resp.isSuccessful) {
                 val code = resp.code()
                 val errBody = resp.body()?.use { it.string() }.orEmpty().take(200)
@@ -177,8 +181,8 @@ object DouyinListApi {
     /** 视为「登录态失效」的 HTTP 状态码：401 未授权、403 禁止、419 需验证。 */
     private val AUTH_HTTP_CODES = setOf(401, 403, 419)
 
-    private suspend fun dynamicGetBody(url: String): String {
-        val resp = DouyinApiClient.api.dynamicGet(url)
+    private suspend fun dynamicGetBody(url: String, service: DouyinApiService = DouyinApiClient.api): String {
+        val resp = service.dynamicGet(url)
         val code = resp.code()
         val raw = resp.body()?.use { it.string() } ?: ""
         if (!resp.isSuccessful) {

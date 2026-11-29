@@ -223,6 +223,13 @@ class DownloadedVideoRepository(context: Context) {
     }
 
     companion object {
+        fun listUserRelation(source: String, userDigged: Int, collectStat: Int, folderName: String): String = when (source) {
+            DownloadSourceType.LIKE -> buildUserRelationFromLike(collectStat)
+            DownloadSourceType.COLLECT -> buildUserRelationFromCollection(userDigged, "collect")
+            DownloadSourceType.COLLECTS -> buildUserRelationFromCollection(userDigged, folderName.ifBlank { "collect" })
+            else -> buildUserRelationFromPost(userDigged, collectStat)
+        }
+
         /**
          * 从喜欢列表下载时，根据 `collect_stat` 构建 [DownloadedVideoEntity.userRelation]。
          *

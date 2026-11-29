@@ -227,6 +227,9 @@
     <string name="manage_restore_failed">恢复失败：%1$s</string>
     <string name="manage_edit_tags_title">设置标签</string>
     <!-- 批量下载后标签整理（batch-ai-tag-review） -->
+    <string name="manage_analyze_selection">AI 分析所选视频</string>
+    <string name="review_selected_count">管理页所选视频：%1$d 条</string>
+    <string name="review_selection_empty">所选视频已不可用，请返回管理页重新选择</string>
     <string name="manage_menu_batch_tag_review">最近下载-设置标签</string>
     <string name="batch_tag_review_title">批量标签整理</string>
     <string name="batch_tag_review_empty">暂无待分析的视频</string>
@@ -524,4 +527,5 @@
     <string name="ai_preference_learning_pending">待更新 %1$d 个作品</string>
     <string name="media_recovery_title">恢复失联记录</string>
     <string name="media_recovery_permission">媒体暂时无法读取，请在设置的「恢复失联记录」中检查目录授权</string>
+    <string name="list_recovery_enable">开启恢复模式</string>
 </resources>

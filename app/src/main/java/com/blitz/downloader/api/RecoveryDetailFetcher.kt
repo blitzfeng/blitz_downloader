@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
 data class RecoveryReply(val state: String, val detail: RecoveryDetail? = null, val http: Int = 0,
-    val retryAfterMs: Long = 0, val retryable: Boolean = false)
+    val retryAfterMs: Long = 0, val retryable: Boolean = false, val userDigged: Int = 0, val collectStat: Int = 0)
 
 class RecoveryDetailFetcher(
     private val client: OkHttpClient = transport,
@@ -86,6 +86,6 @@ class RecoveryDetailFetcher(
             item.desc.orEmpty(), item.createTime, item.video?.duration?.toLong() ?: 0,
             item.statistics?.diggCount ?: 0, item.statistics?.collectCount ?: 0)
         if (gson.toJson(detail).toByteArray().size > 65536) return RecoveryReply("INVALID_RESPONSE", http = code)
-        return RecoveryReply("SUCCESS", detail, code)
+        return RecoveryReply("SUCCESS", detail, code, userDigged = item.userDigged, collectStat = item.collectStat)
     }
 }

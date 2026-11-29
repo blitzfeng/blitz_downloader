@@ -1,5 +1,6 @@
 package com.blitz.downloader.fragment
 
+import com.blitz.downloader.model.hasUnknownHistory
 import android.app.ProgressDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -58,7 +59,10 @@ import com.blitz.downloader.viewmodel.ZipProgress
 import com.google.android.material.tabs.TabLayoutMediator
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import com.blitz.downloader.data.BatchReviewSelection
 
 /**
  * 底部导航「管理」页外壳：Toolbar、菜单、Tab、作者抽屉、以及各类对话框。
@@ -577,12 +581,13 @@ class ManageFragment : Fragment() {
         val onVideoTab = currentTab == ManageViewModel.TAB_VIDEO
 
         if (isInSelectionMode) {
-            // 多选模式：让出 Toolbar 给删除/标签按钮，其余入口在多选状态下都无意义
+            // 多选操作使用当前标签页的选择范围。
             search?.isVisible = false
             clearInvalid?.isVisible = false
             cleanOrphanedFiles?.isVisible = false
             manageTags?.isVisible = false
-            batchTagReview?.isVisible = false
+            batchTagReview?.isVisible = onVideoTab && currentSelectionCount > 0
+            batchTagReview?.setTitle(R.string.manage_analyze_selection)
             filterAuthor?.isVisible = false
             filterRelation?.isVisible = false
             filterTagCount?.isVisible = false
@@ -613,6 +618,7 @@ class ManageFragment : Fragment() {
             cleanOrphanedFiles?.isVisible = false
             manageTags?.isVisible = true
             batchTagReview?.isVisible = viewModel.hasBatch.value
+            batchTagReview?.setTitle(R.string.manage_menu_batch_tag_review)
             filterAuthor?.isVisible = true
             filterRelation?.isVisible = true
             filterRelation?.title = relationMenuTitle()
@@ -708,7 +714,19 @@ class ManageFragment : Fragment() {
                 true
             }
             R.id.action_batch_tag_review -> {
-                batchTagReviewLauncher.launch(Intent(requireContext(), BatchTagReviewActivity::class.java))
+                val context = requireContext()
+                val intent = Intent(context, BatchTagReviewActivity::class.java)
+                if (isInSelectionMode) {
+                    val ids = viewModel.selectedEntities(currentTab).filter { it.mediaType == "video" }.map { it.awemeId }
+                    if (ids.isNotEmpty()) viewLifecycleOwner.lifecycleScope.launch {
+                        try {
+                            val key = withContext(Dispatchers.IO) { BatchReviewSelection.save(context, ids) }
+                            batchTagReviewLauncher.launch(intent.putExtra(BatchReviewSelection.EXTRA, key))
+                        } catch (_: java.io.IOException) {
+                            Toast.makeText(context, "无法保存所选视频，请重试", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                } else batchTagReviewLauncher.launch(intent)
                 true
             }
             R.id.action_filter_author -> {
@@ -839,8 +857,8 @@ class ManageFragment : Fragment() {
         val tab = currentTab
         val entities = viewModel.selectedEntities(tab)
         if (entities.isEmpty()) return
-        val notExported = entities.filter { it.exportCount == 0 && it.downloadType != com.blitz.downloader.data.DownloadSourceType.RECOVERED }
-        val unknown = entities.count { it.exportCount == 0 && it.downloadType == com.blitz.downloader.data.DownloadSourceType.RECOVERED }
+        val notExported = entities.filter { it.exportCount == 0 && !it.hasUnknownHistory }
+        val unknown = entities.count { it.exportCount == 0 && it.hasUnknownHistory }
         val exportedCount = entities.count { it.exportCount > 0 }
         if (exportedCount == 0 && unknown == 0) {
             startLanExport(tab, entities)

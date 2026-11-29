@@ -43,12 +43,17 @@ interface LikedListIndexDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnoreItems(items: List<LikedListIndexItemEntity>)
 
+    @androidx.room.Update(entity = LikedListIndexItemEntity::class)
+    suspend fun refreshRecoveryMetadata(rows: List<LikedRecoveryObservation>)
+
     @Query("DELETE FROM liked_list_index_item WHERE sourceKey = :sourceKey")
     suspend fun deleteItems(sourceKey: String)
 
     @Transaction
-    suspend fun checkpointPage(session: LikedListIndexSessionEntity, items: List<LikedListIndexItemEntity>) {
+    suspend fun checkpointPage(session: LikedListIndexSessionEntity, items: List<LikedListIndexItemEntity>,
+                               overlaps: List<LikedListIndexItemEntity> = emptyList()) {
         insertIgnoreItems(items)
+        if (overlaps.isNotEmpty()) refreshRecoveryMetadata(overlaps.map(::LikedRecoveryObservation))
         // 网络请求可能早于滚动保存发起；检查点不可用旧会话覆盖最新视口锚点。
         val current = getSession(session.sourceKey)
         upsertSession(session.copy(
@@ -65,4 +70,15 @@ interface LikedListIndexDao {
         deleteItems(session.sourceKey)
         upsertSession(session)
     }
+}
+
+/** 重叠作品刷新已观察到的资料，保留来源位置、浏览锚点和已有媒体缓存。 */
+data class LikedRecoveryObservation(
+    val sourceKey: String, val awemeId: String, val authorSecUserId: String, val authorNickname: String,
+    val isPhoto: Boolean, val userDigged: Int, val collectStat: Int, val recoveryDetailJson: String?,
+    val recoveryScope: String?, val recoveryObservedAt: Long?, val matchedScan: String?,
+) {
+    @androidx.room.Ignore constructor(row: LikedListIndexItemEntity) : this(row.sourceKey, row.awemeId,
+        row.authorSecUserId, row.authorNickname, row.isPhoto, row.userDigged, row.collectStat,
+        row.recoveryDetailJson, row.recoveryScope, row.recoveryObservedAt, null)
 }

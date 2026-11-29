@@ -1,5 +1,7 @@
 package com.blitz.downloader.util
 
+import android.content.Context
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
@@ -52,11 +54,18 @@ object VideoFrameExtractor {
 
     fun extract(file: File, onStage: ((String) -> Unit)? = null): List<ImagePart> {
         if (!file.isFile) return emptyList()
+        return extract(onStage) { setDataSource(file.absolutePath) }
+    }
+
+    fun extract(context: Context, uri: Uri, onStage: ((String) -> Unit)?): List<ImagePart> =
+        extract(onStage) { setDataSource(context, uri) }
+
+    private fun extract(onStage: ((String) -> Unit)?, open: MediaMetadataRetriever.() -> Unit): List<ImagePart> {
         onStage?.invoke("候选帧解码")
         val retriever = MediaMetadataRetriever()
         val candidateBitmaps = mutableListOf<Bitmap>()
         return try {
-            retriever.setDataSource(file.absolutePath)
+            retriever.open()
             val durationMs = retriever
                 .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()
@@ -94,7 +103,7 @@ object VideoFrameExtractor {
                 ImagePart(jpegBytes = bytes, hasFace = index in faceIndices)
             }
         } catch (e: Exception) {
-            Log.w(TAG, "视频抽帧失败：${file.name}", e)
+            Log.w(TAG, "视频抽帧失败", e)
             emptyList()
         } finally {
             candidateBitmaps.forEach { it.recycle() }
@@ -111,12 +120,35 @@ object VideoFrameExtractor {
      */
     fun compressCoverImage(file: File): ByteArray? = runCatching {
         val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return@runCatching null
-        val resized = resizeToMaxDimension(bitmap, MAX_DIMENSION)
-        val bytes = compressJpeg(resized)
-        if (resized !== bitmap) resized.recycle()
-        bitmap.recycle()
-        bytes
+        scaledCover(bitmap)
     }.getOrNull()
+
+    /** 恢复记录可以只有视频；取一帧作为本次请求的封面，保留原媒体文件。 */
+    fun analysisCover(context: Context, cover: Uri?, video: Uri?): ByteArray? {
+        val image = cover?.let { uri ->
+            runCatching { context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } }.getOrNull()
+        }
+        if (image != null) return scaledCover(image)
+        val frame = video?.let { uri ->
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            } catch (_: Exception) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+        return frame?.let(::scaledCover) ?: cover?.let { uri ->
+            runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        }
+    }
+
+    private fun scaledCover(bitmap: Bitmap): ByteArray = try {
+        val resized = resizeToMaxDimension(bitmap, MAX_DIMENSION)
+        try { compressJpeg(resized) } finally { if (resized !== bitmap) resized.recycle() }
+    } finally { bitmap.recycle() }
 
     /** 在 `[0, total)` 范围内选 [count] 个尽量均匀分布的下标（不足 [count] 个候选时全选）。 */
     private fun evenlySpacedIndices(total: Int, count: Int): List<Int> {

@@ -76,7 +76,7 @@ class TagEditDialogViewModel(app: Application) : AndroidViewModel(app) {
                     Result.failure(error)
                 } else {
                     val videoFile = videoFilePath.takeIf { it.isNotBlank() }?.let { File(storageRoot, it) }
-                    repo.requestSuggestion(awemeId, secUserId, desc, coverBytes, videoFile, existingTagNames = currentTags)
+                    repo.requestSuggestion(awemeId, secUserId, desc, coverBytes, videoFile?.let(android.net.Uri::fromFile), existingTagNames = currentTags)
                 }
             }
             outcome.fold(

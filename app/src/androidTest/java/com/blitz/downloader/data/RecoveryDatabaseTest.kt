@@ -19,7 +19,7 @@ class RecoveryDatabaseTest {
 
     /** 所有列使用合成值，同时按字段名回读，覆盖学习数据和关联表。 */
     private fun migrate(version: Int) {
-        val schema = instrumentation.context.assets.open("com.blitz.downloader.data.db.AppDatabase/31.json")
+        val schema = instrumentation.context.assets.open("com.blitz.downloader.data.db.AppDatabase/${if (version >= 33) version else 31}.json")
             .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database").getJSONArray("entities") }
         val original = mutableMapOf<String, Map<String, String>>()
         SQLiteDatabase.openOrCreateDatabase(path, null).use { db ->
@@ -34,6 +34,7 @@ class RecoveryDatabaseTest {
                 for (j in 0 until indices.length()) {
                     db.execSQL(indices.getJSONObject(j).getString("createSql").replace("\${TABLE_NAME}", name))
                 }
+                if (version >= 33 && name !in setOf("downloaded_videos","liked_list_index_item","liked_list_index_session","media_recovery_author")) continue
                 val fields = ContentValues()
                 val expected = mutableMapOf<String, String>()
                 db.rawQuery("PRAGMA table_info(`$name`)", null).use { c ->
@@ -54,7 +55,7 @@ class RecoveryDatabaseTest {
         }
         AppDatabase.open(context, name).use { room ->
             val db = room.openHelper.writableDatabase
-            assertEquals(32, db.version)
+            assertEquals(36, db.version)
             for ((name, fields) in original) {
                 db.query("SELECT * FROM `$name`").use { c ->
                     assertTrue(name, c.moveToFirst())
@@ -64,7 +65,7 @@ class RecoveryDatabaseTest {
             }
             db.query("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'media_recovery_%'").use {
                 it.moveToFirst()
-                assertEquals(7, it.getInt(0))
+                assertEquals(9, it.getInt(0))
             }
             db.query("PRAGMA foreign_key_check").use { assertFalse(it.moveToFirst()) }
         }
@@ -72,6 +73,9 @@ class RecoveryDatabaseTest {
 
     @Test fun migrateV18() = migrate(18)
     @Test fun migrateV31() = migrate(31)
+    @Test fun migrateV33() = migrate(33)
+    @Test fun migrateV34() = migrate(34)
+    @Test fun migrateV35() = migrate(35)
 
     @Test fun recoverOnUpgradedDatabaseAndReopen() = runBlocking {
         migrate(31)
@@ -121,9 +125,71 @@ class RecoveryDatabaseTest {
             val row = db.downloadedVideoDao().getByAwemeId(id)!!
             assertEquals(2,db.downloadedVideoDao().getAll().size)
             assertNotNull(access.videoSize(row.filePath))
+            assertEquals("like|collect", row.userRelation)
+            assertEquals("recovered", row.downloadType)
             val export = com.blitz.downloader.download.MediaExportManager.resolveExportFiles(listOf(row),repo).single()
             assertArrayEquals(bytes,export.open().use { it.readBytes() })
             assertEquals(calls + 1,app.requests.get())
+        }
+    }
+
+    @Test fun migrateV32RestoresLocalRelationsAndRetainsEdits() = runBlocking {
+        val priorName = "$name-seed"
+        val clip = "Download/bDouyin/videos/旧视频.mp4"
+        val ordinary = DownloadedVideoEntity(id = 2, awemeId = "ordinary", downloadType = "collects", userName = "作者",
+            collectId = "123", collectionType = "户外", userRelation = "户外")
+        val restored = DownloadedVideoEntity(id = 1, awemeId = "old", downloadType = "recovered", userName = "作者",
+            createdAtMillis = 5000, filePath = clip, userRelation = "like", watched = true, exportCount = 3, tagEditCount = 2)
+        AppDatabase.open(context, priorName).use { db ->
+            val dao = db.mediaRecoveryDao()
+            db.downloadedVideoDao().insert(ordinary)
+            db.downloadedVideoDao().insert(restored)
+            dao.insert(RecoverySession("s", 1, 4000))
+            dao.insertWorks(listOf(RecoveryWork("s","old"), RecoveryWork("s","pending")))
+            dao.insertFiles(listOf(RecoveryFile("s",clip,clip,"VIDEO","g",99,3000,"hash", "old",null,true)))
+            dao.insert(RecoveryCandidate("s","old",clip,"{}", "列表 · CollectsVideo/123 · 0 · 文件名 ID","","APPLIED"))
+            dao.insert(RecoveryCandidate("s","pending","other","{}", "列表 · UserLike/user · 0 · 历史文件名与同名封面","","CONFIRMED"))
+            dao.insert(RecoveryBatch("b","op","s",1,"[]","hash",5000))
+            dao.insert(RecoveryRecord("old",1,"b",5000,"{}"))
+            val fromDetail = db.downloadedVideoDao().insert(restored.copy(id = 0, awemeId = "detail", userRelation = ""))
+            dao.insert(RecoveryRecord("detail", fromDetail, "b", 5000, "{}"))
+            val likes = db.likedListIndexDao()
+            likes.upsertSession(LikedListIndexSessionEntity("mine", "like", com.blitz.downloader.config.AppConfig.MY_SEC_USER_ID,
+                state = "complete_remote", maxItems = 100))
+            likes.insertIgnoreItems(listOf(LikedListIndexItemEntity("mine","detail",0,"","","","",0,false,1,1,0,0)))
+        }
+        // 使用实际导出的 v32 建表语句生成旧库，只复制 v32 当时拥有的列。
+        val tables = instrumentation.context.assets.open("com.blitz.downloader.data.db.AppDatabase/32.json")
+            .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database").getJSONArray("entities") }
+        SQLiteDatabase.openOrCreateDatabase(path, null).use { db ->
+            db.execSQL("ATTACH DATABASE ? AS fixture", arrayOf(context.getDatabasePath(priorName).path))
+            for (i in 0 until tables.length()) {
+                val table = tables.getJSONObject(i)
+                val tableName = table.getString("tableName")
+                db.execSQL(table.getString("createSql").replace("\${TABLE_NAME}", tableName))
+                val columns = table.getJSONArray("fields").let { fields ->
+                    (0 until fields.length()).joinToString(",") { fields.getJSONObject(it).getString("columnName") }
+                }
+                db.execSQL("INSERT INTO main.`$tableName` ($columns) SELECT $columns FROM fixture.`$tableName`")
+                val indices = table.getJSONArray("indices")
+                for (idx in 0 until indices.length()) {
+                    db.execSQL(indices.getJSONObject(idx).getString("createSql").replace("\${TABLE_NAME}", tableName))
+                }
+            }
+            db.version = 32
+        }
+        AppDatabase.open(context, name).use { db ->
+            assertEquals(ordinary, db.downloadedVideoDao().getByAwemeId("ordinary"))
+            assertEquals(restored.copy(restoredFromFiles = true, downloadType = "collects", collectId = "123",
+                collectionType = "户外", userRelation = "like|户外", sourceOwnerSecUserId = com.blitz.downloader.config.AppConfig.MY_SEC_USER_ID,
+                createdAtMillis = 3000), db.downloadedVideoDao().getByAwemeId("old"))
+            val fromIndex = db.downloadedVideoDao().getByAwemeId("detail")!!
+            assertEquals("like|collect", fromIndex.userRelation)
+            assertEquals("like", fromIndex.downloadType)
+            assertEquals(5000L, db.mediaRecoveryDao().provenance("old")!!.importedAt)
+            val pending = db.mediaRecoveryDao().work("s","pending")!!
+            assertEquals("like", JSONObject(pending.relationJson!!).getString("labels"))
+            assertEquals("CONFIRMED", db.mediaRecoveryDao().candidates("s","pending").single().state)
         }
     }
 

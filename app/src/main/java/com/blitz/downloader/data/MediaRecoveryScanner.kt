@@ -70,7 +70,8 @@ class MediaRecoveryScanner(private val db: AppDatabase, private val access: Reco
         access.visitMedia { path, entry, item ->
             val album = item.kind == "IMAGE" || item.kind == "LIVE"
             val referenced = path in references || (album && item.group in albumGroups)
-            val quick = quickHash(access, path, entry.size, entry.modified)
+            val quick = try { quickHash(access, path, entry.size, entry.modified) }
+                catch (_: MissingRecoveryMedia) { return@visitMedia }
             pending += RecoveryFile(session.sessionId, path, entry.locator, item.kind, item.group, entry.size,
                 entry.modified, quick, item.work, item.ordinal, referenced)
             if (pending.size == 100) flush()

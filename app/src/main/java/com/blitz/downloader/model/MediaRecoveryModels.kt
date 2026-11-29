@@ -12,8 +12,18 @@ data class RecoveryInputs(
     val cover: String? = null,
     val evidence: List<String> = emptyList(),
     val schemaVersion: Int = 1,
+    val coverOptions: List<String>? = null,
     val fileDigests: Map<String,String>? = null,
 )
+
+/** 旧版审核页可能保存了同名组里其他编号的封面，重新打开时只展示当前视频的可选项。 */
+internal fun RecoveryInputs.exactVideoCoverOptions(): RecoveryInputs {
+    if (!main.startsWith("${RecoveryNames.root}/videos/")) return this
+    val stem = RecoveryNames.exactStem(main)
+    val selected = cover?.takeIf { RecoveryNames.exactStem(it) == stem }
+    val options = coverOptions?.filter { RecoveryNames.exactStem(it) == stem }
+    return copy(cover = selected, coverOptions = options ?: if (selected != cover) emptyList() else null)
+}
 
 data class RecoveryDetail(
     val awemeId: String,
@@ -29,7 +39,7 @@ data class RecoveryDetail(
 )
 
 val DownloadedVideoEntity.hasUnknownHistory: Boolean
-    get() = downloadType == DownloadSourceType.RECOVERED
+    get() = restoredFromFiles || downloadType == DownloadSourceType.RECOVERED
 
 val DownloadedVideoEntity.originalDownloadTime: Long?
     get() = createdAtMillis.takeUnless { hasUnknownHistory }
@@ -45,7 +55,7 @@ object RecoveryNames {
     val folders = listOf("videos", "images", "covers", "covers/evidence")
     private val numeric = Regex("[0-9]{15,22}")
     private val suffix = Regex("(?:^|[_ -])([0-9]{15,22})$")
-    private val duplicate = Regex("""\s*\([0-9]{1,5}\)$""")
+    private val duplicate = Regex("""\s*(?:\([0-9]{1,5}\)|（[0-9]{1,5}）)$""")
     private val numbered = Regex("""^(.+)_([0-9]{1,4})$""")
     private val evidence = Regex("""^([0-9]{15,22})_evidence_([0-9]{1,5})\.jpg$""")
     private val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "heic", "heif")
@@ -62,6 +72,8 @@ object RecoveryNames {
     fun safeName(name: String) = name.isNotBlank() && name !in setOf(".", "..") &&
         name.none { it == '/' || it == '\\' || it.code < 32 }
 
+    fun exactStem(path: String): String = path.substringAfterLast('/').substringBeforeLast('.')
+
     fun parse(folder: String, name: String): Item? {
         if (folder !in folders || !safeName(name) || name.startsWith(".")) return null
         if (folder == "covers/evidence") {
@@ -69,7 +81,7 @@ object RecoveryNames {
             return Item("EVIDENCE", match.groupValues[1], match.groupValues[1], match.groupValues[2].toInt())
         }
         val ext = name.substringAfterLast('.', "").lowercase()
-        val stem = name.substringBeforeLast('.').replace(duplicate, "")
+        val stem = exactStem(name).replace(duplicate, "")
         val seq = if (folder == "images") numbered.matchEntire(stem) else null
         val group = seq?.groupValues?.get(1) ?: stem
         val id = suffix.find(group)?.groupValues?.get(1)

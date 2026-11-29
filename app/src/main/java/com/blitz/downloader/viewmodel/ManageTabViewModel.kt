@@ -10,6 +10,7 @@ import com.blitz.downloader.data.AiTagSuggestionRepository
 import com.blitz.downloader.data.DownloadedVideoRepository
 import com.blitz.downloader.data.VideoTagRepository
 import com.blitz.downloader.data.db.DownloadedVideoEntity
+import com.blitz.downloader.model.hasUnknownHistory
 import com.blitz.downloader.model.ManageGridItem
 import com.blitz.downloader.model.filter.ManageFilterState
 import com.blitz.downloader.model.filter.ManageRelationFilter
@@ -19,6 +20,8 @@ import com.blitz.downloader.model.filter.ManageTagEditCountFilter
 import com.blitz.downloader.model.filter.TagQuery
 import com.blitz.downloader.util.DownloadedMediaFileManager
 import java.io.File
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,6 +80,13 @@ abstract class ManageTabViewModel(app: Application) : AndroidViewModel(app) {
     private var isLoading = false
     private var hasMore = true
     private var isRefreshing = false
+    private var pendingRecoveryRefresh = false
+
+    private val recoveryObserver = viewModelScope.launch(start = CoroutineStart.LAZY) {
+        (app as BlitzApp).mediaRecovery.downloadChanges.drop(1).collect {
+            if (isLoading) pendingRecoveryRefresh = true else pullToRefresh()
+        }
+    }
 
     /**
      * 标签多选的匹配方式，每次取数时现读设置。
@@ -119,6 +129,7 @@ abstract class ManageTabViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 首次进入时加载第一页；重复调用不会重复加载。 */
     fun loadInitialIfNeeded() {
+        recoveryObserver.start()
         if (items.isNotEmpty() || isLoading) return
         loadNextPage()
     }
@@ -316,7 +327,7 @@ abstract class ManageTabViewModel(app: Application) : AndroidViewModel(app) {
         val scoped = scopeByRelation(list)
         if (scoped.isEmpty()) return scoped
         return scoped.filter { filters.tagEditCount.matches(it.tagEditCount) &&
-            (it.downloadType != com.blitz.downloader.data.DownloadSourceType.RECOVERED || it.tagEditCount > 0) }
+            (!it.hasUnknownHistory || it.tagEditCount > 0) }
     }
 
     /** 按当前排序对内存中的实体列表倒序排序（用于非分页的筛选/全选路径）。 */
@@ -484,6 +495,10 @@ abstract class ManageTabViewModel(app: Application) : AndroidViewModel(app) {
             hasMore = hasMore,
             isRefreshing = isRefreshing,
         )
+        if (pendingRecoveryRefresh && !isLoading) {
+            pendingRecoveryRefresh = false
+            pullToRefresh()
+        }
     }
 
     /** 空列表时该显示哪条文案。具体字符串由 Fragment 用 `R.string` 渲染。 */

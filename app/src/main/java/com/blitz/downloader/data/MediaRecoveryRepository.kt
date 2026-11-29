@@ -8,13 +8,16 @@ import com.blitz.downloader.model.*
 import com.blitz.downloader.service.AiWorkGate
 import com.google.gson.Gson
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 class MediaRecoveryRepository(
-    private val db: AppDatabase, val access: RecoveryMediaAccess,
+    internal val db: AppDatabase, val access: RecoveryMediaAccess,
     private val fetcher: RecoveryDetailFetcher,
     val backups: RecoveryBackupStore, private val maintenance: BackupMaintenance,
     private val cookie: () -> String? = { DouyinApiClient.globalCookie },
@@ -23,6 +26,10 @@ class MediaRecoveryRepository(
     private val loginEpoch: () -> Long = { com.blitz.downloader.util.DouyinCookieStore.loginEpoch() },
 ) {
     val dao = db.mediaRecoveryDao()
+    private val downloadRevision = MutableStateFlow(0L)
+    internal val downloadChanges = downloadRevision.asStateFlow()
+    internal fun notifyDownloadsChanged() = downloadRevision.update { it + 1 }
+
     internal val gson = Gson()
     private val command = Mutex()
     private val rateLock = Mutex()
@@ -34,9 +41,17 @@ class MediaRecoveryRepository(
         if (it.isEmpty()) "" else sha256(it + ":" + loginEpoch())
     }
     internal fun scope() = accountScope(cookie())
+    internal fun withinRecoveryWindow(time: Long) = System.currentTimeMillis() - time in 0 until 86_400_000L
     internal fun fresh(work: RecoveryWork): Boolean =
         work.state == "SUCCESS" && work.authScopeHash.isNotEmpty() && work.authScopeHash == scope() &&
-            System.currentTimeMillis() - work.fetchedAt in 0 until 86_400_000L
+            withinRecoveryWindow(work.fetchedAt)
+
+    internal val localAuthor = LocalAuthorRecovery(this)
+
+    internal fun canWrite(work: RecoveryWork, candidate: RecoveryCandidate): Boolean =
+        if (work.state == LOCAL_FILE_STATE) work.awemeId == localFileId(candidate.groupKey) &&
+            candidate.awemeId == work.awemeId && candidate.state == "CONFIRMED"
+        else fresh(work)
 
     suspend fun initialize() = startup.withLock {
         if (!initialized) {
@@ -103,7 +118,7 @@ class MediaRecoveryRepository(
             var pauseUntil = 0L
             var stopState = "PAUSED"
             val existingIds = db.downloadedVideoDao().getAll().mapTo(hashSetOf()) { it.awemeId }
-            val all = dao.works(id)
+            val all = dao.works(id).filterNot { it.state == LOCAL_FILE_STATE }
             db.withTransaction {
                 all.filter { it.awemeId in existingIds && it.state != "ALREADY_PRESENT" }.forEach { w ->
                     dao.update(w.copy(state = "ALREADY_PRESENT"))
@@ -140,10 +155,15 @@ class MediaRecoveryRepository(
                             sleep(if (tries == 1) 2000 else 5000)
                         }
                         val json = reply.detail?.let { gson.toJson(it) }
+                        val saved = work.relationJson?.takeIf { work.authScopeHash == auth }
+                        val relation = if (reply.detail == null) saved else {
+                            val observed = RecoveryListSource().relation(reply.userDigged, reply.collectStat)
+                            gson.toJson(saved?.let { gson.fromJson(it, RecoveryRelation::class.java).merge(observed) } ?: observed)
+                        }
                         db.withTransaction {
                             dao.resetCandidates(id,work.awemeId)
                             dao.update(work.copy(state = reply.state, detailJson = json, detailHash = json?.let(::sha256).orEmpty(),
-                                authScopeHash = auth, fetchedAt = System.currentTimeMillis(), attempts = work.attempts + tries,
+                                relationJson = relation, authScopeHash = auth, fetchedAt = System.currentTimeMillis(), attempts = work.attempts + tries,
                                 httpCode = reply.http, elapsedMs = SystemClock.elapsedRealtime() - started))
                         }
                     }
@@ -160,16 +180,23 @@ class MediaRecoveryRepository(
         val session = completeSession(id).copy(state = "MATCHING", stage = "MATCH")
         dao.update(session)
         stage(session) {
-            val matcher = MediaRecoveryMatcher(access,dao.files(id))
-            for (work in dao.works(id).filter(::fresh)) {
+            val details = dao.works(id).filter(::fresh).mapNotNull { work ->
+                gson.fromJson(work.detailJson, RecoveryDetail::class.java)?.takeIf { it.awemeId == work.awemeId }
+            }
+            val matcher = MediaRecoveryMatcher(access, dao.files(id), details, dao.loadAuthorAliases())
+            for (detail in details) {
                 currentCoroutineContext().ensureActive()
-                if (dao.candidates(id,work.awemeId).isNotEmpty()) continue
-                val detail = gson.fromJson(work.detailJson,RecoveryDetail::class.java)
+                val workId = detail.awemeId
+                val previous = dao.candidates(id, workId)
+                val placeholder = previous.singleOrNull()?.takeIf { it.state == "REMOTE_ONLY" && it.groupKey.isEmpty() }
+                if (previous.isNotEmpty() && placeholder == null) continue
                 val choices = matcher.choices(detail)
+                if (choices.isEmpty() && placeholder != null) continue
                 db.withTransaction {
-                    if (choices.isEmpty()) dao.insert(RecoveryCandidate(id,work.awemeId,"","{}","无本地对应","待人工绑定","REMOTE_ONLY"))
+                    if (placeholder != null && dao.deleteUnmatchedPlaceholder(id, workId) != 1) return@withTransaction
+                    if (choices.isEmpty()) dao.insert(RecoveryCandidate(id,workId,"","{}","无本地对应","待人工绑定","REMOTE_ONLY"))
                     choices.forEach { choice ->
-                        dao.insert(RecoveryCandidate(id,work.awemeId,choice.inputs.main,gson.toJson(choice.inputs),
+                        dao.insert(RecoveryCandidate(id,workId,choice.inputs.main,gson.toJson(choice.inputs),
                             choice.method,choice.reason,choice.state, revision = java.util.UUID.randomUUID().mostSignificantBits))
                     }
                 }
@@ -214,32 +241,63 @@ class MediaRecoveryRepository(
         val now = System.currentTimeMillis()
         if (confirm) require(candidate.state in setOf("READY","REVIEW","STALE","EXCLUDED"))
         val json = if (selection != null) {
-            val original = gson.fromJson(candidate.inputsJson,RecoveryInputs::class.java)
+            val original = gson.fromJson(candidate.inputsJson,RecoveryInputs::class.java).exactVideoCoverOptions()
             require(selection.members.isNotEmpty() && selection.members.all { it in original.members } &&
-                selection.main in selection.members && selection.cover in listOf(original.cover,selection.main) &&
+                selection.main in selection.members && selection.coverOptions == original.coverOptions &&
+                (selection.cover in listOf(original.cover,selection.main) ||
+                    original.coverOptions != null && (selection.cover == null || selection.cover in original.coverOptions)) &&
                 selection.evidence == original.evidence)
             gson.toJson(selection)
         } else candidate.inputsJson
-        val fingerprint = if (confirm) fingerprint(candidate.copy(inputsJson = json,revision = candidate.revision + 1),work, verifyScan = true) else ""
+        val next = candidate.copy(inputsJson = json, revision = candidate.revision + 1,
+            state = if (confirm) "CONFIRMED" else "EXCLUDED")
+        val fingerprint = if (confirm) fingerprint(next, work, verifyScan = true) else ""
         db.withTransaction {
             if (confirm) {
-                check(fresh(work))
+                check(canWrite(work, next))
                 dao.candidates(candidate.sessionId,candidate.awemeId).filter { it.state == "CONFIRMED" && it.groupKey != candidate.groupKey }
-                    .forEach { old -> check(dao.review(old.sessionId,old.awemeId,old.groupKey,old.revision,"REVIEW","",0) == 1) }
+                    .forEach { old -> check(dao.review(old.sessionId,old.awemeId,old.groupKey,old.revision,"REVIEW","",0, reason = "已改选其他文件") == 1) }
             }
+            val reviewed = candidate.copy(state = if (confirm) "CONFIRMED" else "EXCLUDED",
+                inputsJson = json, revision = candidate.revision + 1, fingerprint = fingerprint, confirmedAt = now,
+                reason = if (confirm) "已人工确认关联，待备份写回" else "此候选已人工排除")
             check(dao.review(candidate.sessionId,work.awemeId,candidate.groupKey,candidate.revision,
-                if (confirm) "CONFIRMED" else "EXCLUDED",fingerprint,now,json) == 1) { "审核内容已变化，请重新查看" }
+                reviewed.state,fingerprint,now,json,reason = reviewed.reason) == 1) { "审核内容已变化，请重新查看" }
+            reviewed
         }
     }
 
+    /** 旧版待复核项可能列出了同名组内所有副本；用已有作品时长排除不相符的候选。 */
+    internal suspend fun hasCompetingVideo(session: String, video: RecoveryFile, id: String, durations: RecoveryVideoDurations): Boolean =
+        dao.competingCandidates(session, video.logicalPath, id).any { other ->
+            val existing = db.downloadedVideoDao().getByAwemeId(other.awemeId)
+            if (existing != null) return@any RecoveryNames.logical(existing.filePath) == video.logicalPath
+            if (other.state != "REVIEW" || !other.method.startsWith("列表 · ")) return@any true
+            val json = dao.work(session, other.awemeId)?.detailJson ?: return@any true
+            val detail = gson.fromJson(json, RecoveryDetail::class.java)
+            detail.durationMs <= 0 || durations.fits(video, detail)
+        }
+
     internal suspend fun fingerprint(candidate: RecoveryCandidate, work: RecoveryWork, verifyScan: Boolean = false): String {
-        check(fresh(work)) { "作品详情已过期或登录态变化，请重新查询" }
+        check(canWrite(work, candidate)) { "作品详情或本地确认已失效，请重新核对" }
         val inputs = gson.fromJson(candidate.inputsJson,RecoveryInputs::class.java)
         require(inputs.main in inputs.members && inputs.members.distinct() == inputs.members && inputs.schemaVersion == 1)
         val main = checkNotNull(dao.file(candidate.sessionId,inputs.main))
         val detail = gson.fromJson(work.detailJson,RecoveryDetail::class.java)
+        if (work.state == LOCAL_FILE_STATE) {
+            check(main.awemeId == null && inputs.main == candidate.groupKey && inputs.members == listOf(inputs.main) &&
+                inputs.evidence.isEmpty() && dao.competingCandidates(work.sessionId, inputs.main, work.awemeId).isEmpty()) {
+                "这个文件已有作品关联，请重新查看该作者"
+            }
+        }
         check(!main.referenced && ((detail.mediaType == "video" && main.kind == "VIDEO") ||
             (detail.mediaType == "image" && main.kind == "IMAGE"))) { "主文件与远端类型不符" }
+        if (main.kind == "VIDEO" && inputs.cover != null) {
+            val cover = dao.file(candidate.sessionId, inputs.cover)
+            check(cover?.kind == "COVER" && RecoveryNames.exactStem(main.logicalPath) == RecoveryNames.exactStem(inputs.cover)) {
+                "视频和封面文件名不一致，请重新匹配或仅恢复视频"
+            }
+        }
         val parts = mutableListOf("1",work.authScopeHash,work.detailHash,work.awemeId,candidate.inputsJson,
             candidate.revision.toString(),access.authorizationRevision.toString())
         for (path in (inputs.members + listOfNotNull(inputs.cover) + inputs.evidence).distinct()) {

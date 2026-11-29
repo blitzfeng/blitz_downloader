@@ -67,4 +67,9 @@ data class LikedListIndexItemEntity(
     val mediaUrl: String? = null,
     /** 完整图集及逐图实况视频配对；null 表示旧版缺失，需要从详情补齐。 */
     val photoMediaJson: String? = null,
+    /** 只保存成功页验证过的作品元数据。旧库没有该快照。 */
+    val recoveryDetailJson: String? = null,
+    val recoveryScope: String? = null,
+    val recoveryObservedAt: Long? = null,
+    val matchedScan: String? = null,
 )

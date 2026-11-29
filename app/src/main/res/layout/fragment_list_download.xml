@@ -5,12 +5,14 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+    <androidx.constraintlayout.widget.ConstraintLayout android:layout_width="match_parent" android:layout_height="match_parent">
     <androidx.core.widget.NestedScrollView
         android:id="@+id/nestedScrollView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:fillViewport="true">
+        android:fillViewport="true"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
 
         <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"
@@ -183,6 +185,24 @@
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintTop_toBottomOf="@id/tvStatus" />
 
+            <CheckBox
+                android:id="@+id/cbRecovery"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:saveEnabled="false"
+                android:text="@string/list_recovery_enable"
+                android:textSize="13sp"
+                app:layout_constraintEnd_toStartOf="@id/cbHideDownloaded"
+                app:layout_constraintBaseline_toBaselineOf="@id/cbHideDownloaded" />
+
+            <androidx.compose.ui.platform.ComposeView
+                android:id="@+id/recoveryPanel"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                app:layout_constraintTop_toBottomOf="@id/cbHideDownloaded"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintEnd_toEndOf="parent" />
+
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvVideos"
                 android:layout_width="0dp"
@@ -194,7 +214,7 @@
                 android:scrollbars="none"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@id/cbHideDownloaded"
+                app:layout_constraintTop_toBottomOf="@id/recoveryPanel"
                 tools:listitem="@layout/item_video_grid" />
 
         </androidx.constraintlayout.widget.ConstraintLayout>
@@ -205,7 +225,8 @@
         android:id="@+id/bottomBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintBottom_toBottomOf="parent"
         android:background="@color/white"
         android:elevation="4dp"
         android:gravity="center_vertical"
@@ -234,19 +255,34 @@
             android:text="下载已选择" />
     </LinearLayout>
 
+    <androidx.compose.ui.platform.ComposeView
+        android:id="@+id/recoveryFloatingAction"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="8dp"
+        android:layout_marginBottom="12dp"
+        android:background="@android:color/transparent"
+        app:layout_constrainedWidth="true"
+        app:layout_constraintHorizontal_bias="0"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toStartOf="@id/fabParse"
+        app:layout_constraintBottom_toTopOf="@id/bottomBar" />
+
     <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
         android:id="@+id/fabParse"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom|end"
         android:layout_marginEnd="16dp"
-        android:layout_marginBottom="96dp"
+        android:layout_marginBottom="16dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/bottomBar"
         android:textColor="@color/text_color_primary"
         android:text="解析"
         app:icon="@drawable/ic_parse"
         app:elevation="6dp" />
 
-</FrameLayout>
+    </androidx.constraintlayout.widget.ConstraintLayout>
     <androidx.compose.ui.platform.ComposeView
         android:id="@+id/likeIndexDrawerContent"
         android:layout_width="320dp"

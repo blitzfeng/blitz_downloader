@@ -6,6 +6,8 @@ import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
 import com.blitz.downloader.api.RecoveryDetailFetcher
 import com.blitz.downloader.data.db.*
+import com.blitz.downloader.model.RecoveryInputs
+import com.blitz.downloader.model.sha256
 import com.blitz.downloader.model.RecoveryNames
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -66,6 +68,506 @@ class RecoveryWorkflowTest {
         return repo.writer.preview(ids.map { dao.candidates(id,it).single() })
     }
 
+    @Test fun offlineAuthorRecoveryWritesLocalMetadataAndExactNumberedCoversOnce(): Unit = runBlocking {
+        val offline = MediaRecoveryRepository(db, access, RecoveryDetailFetcher(client), repo.backups,
+            app.databaseBackupCoordinator.maintenance, cookie = { null })
+        val author = "离线_作者"
+        val original = file("videos/${author}_日落.mp4", "").also { it.writeBytes(video) }
+        file("videos/${author}_日落（1）.mp4", "").writeBytes(video)
+        file("videos/${author}_无封面.mp4", "").writeBytes(video)
+        file("videos/其他_日落.mp4", "").writeBytes(video)
+        val cover = flatCover("${author}_日落")
+        val numberedCover = flatCover("${author}_日落（1）")
+        offline.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val observed = listItem(work, 3000).let { it.copy(author = com.blitz.downloader.api.Author(nickname = author, secUid = "fixture-author", avatarThumb = null)) }
+        val page = LoadedRecoveryPage.capture(listOf(observed), "Posts", repo.scope(), RecoveryListSource(DownloadSourceType.POST))
+        ListPageRecovery.open(repo, session).process(page, {}) { _, _ -> }
+        val plan = offline.localAuthor.plan(session, author)
+        assertEquals(3, plan.videos.size)
+        assertEquals("fixture-author", plan.authorId)
+        assertTrue(dao.works(session).isEmpty())
+        assertTrue(db.downloadedVideoDao().getAll().isEmpty())
+        val preview = offline.localAuthor.prepareConfirmed(plan)
+        offline.writer.commit(preview)
+        offline.writer.commit(preview)
+        val rows = db.downloadedVideoDao().getAll().filter { it.restoredFromFiles }.associateBy { it.desc }
+        assertEquals(setOf("日落", "日落（1）", "无封面"), rows.keys)
+        val first = rows.getValue("日落")
+        assertEquals(cover, first.coverPath)
+        assertEquals(numberedCover, rows.getValue("日落（1）").coverPath)
+        assertTrue(rows.getValue("无封面").coverPath.isEmpty())
+        assertEquals(original.lastModified(), first.createdAtMillis)
+        assertTrue(first.mediaWidth > 0 && first.mediaHeight > 0)
+        assertEquals(0L, first.createTime)
+        assertEquals("", first.userRelation)
+        assertEquals("fixture-author", first.videoAuthorSecUserId)
+        assertNull(RecoveryNames.workId(first.awemeId))
+        val metadata = offline.gson.fromJson(dao.work(session,first.awemeId)!!.detailJson,
+            com.blitz.downloader.model.RecoveryDetail::class.java)
+        assertTrue(metadata.durationMs > 0)
+        assertTrue(dao.provenance(first.awemeId) != null)
+        assertTrue(dao.batch(preview.parts.single())!!.verifiedAt > 0)
+        assertTrue(offline.localAuthor.plan(session, author).videos.isEmpty())
+        val revisit = LoadedRecoveryPage.capture(listOf(observed.copy(desc = "日落 #傍晚")), "Posts", repo.scope())
+        val result = ListPageRecovery.open(repo, session).process(revisit, {}) { _, _ -> }
+        assertEquals(1, result.skipped)
+        assertTrue(dao.candidates(session, work).isEmpty())
+        offline.scan()
+        assertTrue(offline.localAuthor.plan(dao.lastCompleteScan()!!.sessionId,author).videos.isEmpty())
+        assertEquals(0, calls.get())
+    }
+
+    @Test fun localAuthorPreviewSpansPagesAndAvoidsDisputedFiles(): Unit = runBlocking {
+        val author = "跨页作者"
+        for (i in 1..52) file("videos/${author}_视频$i.mp4", "").writeBytes(video)
+        val cover = flatCover("${author}_视频1")
+        File(storage, cover).copyTo(file("covers/${author}_视频1.jpg", ""), overwrite = true)
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val competing = "${RecoveryNames.root}/videos/${author}_视频2.mp4"
+        dao.insertWorks(listOf(RecoveryWork(session, work)))
+        dao.insert(RecoveryCandidate(session, work, competing, "{}", "列表", "需核对", "REVIEW"))
+        val plan = repo.localAuthor.plan(session, author)
+        assertEquals(51, plan.videos.size)
+        assertEquals(1, plan.skipped)
+        assertFalse(plan.videos.any { it.path == competing })
+        assertNull(plan.videos.single { it.title == "视频1" }.cover)
+        assertTrue(db.downloadedVideoDao().getAll().isEmpty())
+    }
+
+    @Test fun authorConfirmationRechecksBindingsAndAmbiguousAuthorIds(): Unit = runBlocking {
+        val name = "重名作者"
+        val main = "videos/${name}_本地.mp4"
+        file(main, "").writeBytes(video)
+        file("videos/${name}_未完成.mp4", "无效视频")
+        listOf("old-a", "old-b").forEach { id ->
+            db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId = id, userName = name,
+                videoAuthorSecUserId = id, downloadType = DownloadSourceType.POST))
+        }
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val plan = repo.localAuthor.plan(session, name)
+        assertTrue(plan.authorId.isEmpty())
+        assertEquals(1, plan.videos.size)
+        assertEquals(1, plan.skipped)
+        repo.attach(session, "${RecoveryNames.root}/$main", work)
+        assertTrue(runCatching { repo.localAuthor.prepareConfirmed(plan) }.isFailure)
+        assertEquals(2, db.downloadedVideoDao().getAll().size)
+        assertTrue(dao.history().first().isEmpty())
+    }
+
+    @Test fun nicknameOnlyTargetCanRestoreLocalFilesWithoutGuessingAnAccount(): Unit = runBlocking {
+        val target = RecoveryAuthor("库内昵称", "")
+        val oldName = "文件昵称"
+        db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId = another, downloadType = DownloadSourceType.POST,
+            userName = target.nickname))
+        file("videos/${oldName}_晚风.mp4", "").writeBytes(video)
+        flatCover("${oldName}_晚风")
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        repo.localAuthor.setAlias(session, oldName, null, target)
+        val plan = repo.localAuthor.plan(session, oldName)
+        val observed = listItem(work, 3000).copy(author = com.blitz.downloader.api.Author(nickname = target.nickname,
+            secUid = "unknown-identity", avatarThumb = null))
+        val page = LoadedRecoveryPage.capture(listOf(observed), "Posts", repo.scope())
+        assertEquals(0, ListPageRecovery.open(repo, session).process(page, {}) { _, _ -> }.added)
+        repo.writer.commit(repo.localAuthor.prepareConfirmed(plan))
+        val row = db.downloadedVideoDao().getByAwemeId(localFileId(plan.videos.single().path))!!
+        assertEquals(target.nickname, row.userName)
+        assertTrue(row.videoAuthorSecUserId.isBlank())
+    }
+
+    @Test fun renamedAuthorRecoversPostsAndMissingWorksWithSeparateIdentities(): Unit = runBlocking {
+        val oldName = "过去的昵称"
+        val target = RecoveryAuthor("当前昵称", "right")
+        val namesake = RecoveryAuthor(target.nickname, "other")
+        dao.rememberAuthors(listOf(target, namesake))
+        for (title in listOf("晚风", "消失的作品（1）")) {
+            file("videos/${oldName}_$title.mp4", "").writeBytes(video)
+            flatCover("${oldName}_$title")
+        }
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val originalPlan = repo.localAuthor.plan(session, oldName)
+        fun observed(id: String, author: RecoveryAuthor) = listItem(id, 3000).copy(
+            author = com.blitz.downloader.api.Author(nickname = author.nickname, secUid = author.secUserId, avatarThumb = null))
+        val items = listOf(observed(another, namesake), observed(work, target))
+        val page = LoadedRecoveryPage.capture(items, "Posts", repo.scope())
+        val original = ListPageRecovery.open(repo, session)
+        assertEquals(0, original.process(page, {}) { _, _ -> }.added)
+        repo.localAuthor.setAlias(session, oldName, null, target)
+        assertTrue(runCatching { original.process(page, {}) { _, _ -> } }.isFailure)
+        assertTrue(runCatching { repo.localAuthor.prepareConfirmed(originalPlan) }.isFailure)
+        assertTrue(db.downloadedVideoDao().getAll().isEmpty())
+        val mapped = dao.authorAliases().first().single()
+        assertEquals(mapped, AppDatabase.open(app, "workflow-$token.db").let {
+            try { it.mediaRecoveryDao().authorAliases().first().single() } finally { it.close() }
+        })
+        val detail = items.last().listRecoveryDetail()!!
+        val json = repo.gson.toJson(detail)
+        dao.insertWorks(listOf(RecoveryWork(session, work, "SUCCESS", detailJson = json, detailHash = sha256(json),
+            fetchedAt = System.currentTimeMillis(), authScopeHash = repo.scope())))
+        repo.match(session)
+        val suggestion = dao.candidates(session, work).single()
+        assertEquals("READY", suggestion.state)
+        assertTrue(suggestion.groupKey.endsWith("${oldName}_晚风.mp4"))
+        assertEquals(1, ListPageRecovery.open(repo, session).process(page, {}) { _, _ -> }.added)
+        val row = db.downloadedVideoDao().getByAwemeId(work)!!
+        assertNull(db.downloadedVideoDao().getByAwemeId(another))
+        assertEquals(target.nickname, row.userName)
+        assertEquals(target.secUserId, row.videoAuthorSecUserId)
+        assertTrue(row.coverPath.endsWith("${oldName}_晚风.png"))
+        val plan = repo.localAuthor.plan(session, oldName)
+        assertEquals(listOf("消失的作品（1）"), plan.videos.map { it.title })
+        repo.localAuthor.setAlias(session, oldName, mapped, namesake)
+        assertTrue(runCatching { repo.localAuthor.prepareConfirmed(plan) }.isFailure)
+        repo.localAuthor.setAlias(session, oldName, dao.authorAliases().first().single(), null)
+        assertEquals(oldName, repo.localAuthor.plan(session, oldName).displayAuthor)
+        repo.localAuthor.setAlias(session, oldName, null, target)
+        val finalPlan = repo.localAuthor.plan(session, oldName)
+        repo.writer.commit(repo.localAuthor.prepareConfirmed(finalPlan))
+        val local = db.downloadedVideoDao().getByAwemeId(localFileId(finalPlan.videos.single().path))!!
+        assertEquals(target.nickname, local.userName)
+        assertEquals(target.secUserId, local.videoAuthorSecUserId)
+        assertTrue(local.coverPath.endsWith("${oldName}_消失的作品（1）.png"))
+        assertEquals(0, calls.get())
+    }
+
+    private fun listItem(id: String, duration: Int) = com.google.gson.Gson().fromJson(
+        """{"aweme_id":"$id","author":{"nickname":"作者","sec_uid":"fixture"},"create_time":1600000000,"desc":"晚风 #日落","video":{"duration":$duration}}""",
+        com.blitz.downloader.api.AwemeItem::class.java)
+
+    @Test fun missingScannedVideoDoesNotBlockOtherPostsInThePage(): Unit = runBlocking {
+        val missing = file("videos/作者_${work}.mp4", "").also { it.writeBytes(video) }
+        file("videos/作者_${another}.mp4", "").writeBytes(video)
+        val cover = flatCover("作者_${another}")
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val engine = ListPageRecovery.open(repo, session)
+        assertTrue(missing.delete())
+        val page = LoadedRecoveryPage.capture(listOf(listItem(work,3000),listItem(another,3000)), "Posts", repo.scope())
+        val result = engine.process(page, {}) { _, _ -> }
+        assertEquals(1, result.added)
+        assertEquals(1, result.review)
+        assertNull(db.downloadedVideoDao().getByAwemeId(work))
+        assertEquals(cover, db.downloadedVideoDao().getByAwemeId(another)!!.coverPath)
+        assertTrue(dao.candidates(session, work).single().reason.contains(missing.name))
+        assertEquals(1, engine.process(page, {}) { _, _ -> }.existing)
+    }
+
+    @Test fun coverMovedAfterStagingDoesNotBlockAnotherPostsVideo(): Unit = runBlocking {
+        for (id in listOf(work, another)) {
+            file("videos/作者_${id}.mp4", "").writeBytes(video)
+            flatCover("作者_${id}")
+        }
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val page = LoadedRecoveryPage.capture(listOf(listItem(work,3000),listItem(another,3000)), "Posts", repo.scope())
+        val result = ListPageRecovery.open(repo, session).process(page, {}) { _, writing ->
+            if (writing) assertTrue(File(root, "covers/作者_${work}.png").delete())
+        }
+        assertEquals(1, result.added)
+        assertEquals(1, result.review)
+        assertNull(db.downloadedVideoDao().getByAwemeId(work))
+        assertNotNull(db.downloadedVideoDao().getByAwemeId(another))
+        assertEquals("STALE", dao.candidates(session, work).single().state)
+    }
+
+    @Test fun movedVideoDuringCommitChecksLeavesOnlyThatItemStale(): Unit = runBlocking {
+        val files = listOf(work, another).map { id ->
+            file("videos/作者_${id}.mp4", "").also { it.writeBytes(video) }
+        }
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val engine = ListPageRecovery.open(repo, session)
+        val page = LoadedRecoveryPage.capture(listOf(listItem(work,3000),listItem(another,3000)), "Posts", repo.scope())
+        val task = app.databaseBackupCoordinator.maintenance.exclusive {
+            val writing = async(Dispatchers.IO) { engine.process(page, {}) { _, _ -> } }
+            withTimeout(10000) { dao.history().first { batches -> batches.any { it.state == "PLANNED" } } }
+            assertTrue(files.first().delete())
+            writing
+        }
+        val result = withTimeout(20000) { task.await() }
+        assertEquals(1, result.added)
+        assertEquals(1, result.review)
+        assertNull(db.downloadedVideoDao().getByAwemeId(work))
+        assertNotNull(db.downloadedVideoDao().getByAwemeId(another))
+        assertEquals(1, dao.history().first().count { it.state == "COMMITTED" && it.verifiedAt > 0 })
+    }
+
+    private fun flatCover(stem: String): String {
+        val cover = file("covers/$stem.png", "")
+        val image = android.graphics.Bitmap.createBitmap(12, 12, android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            cover.outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        } finally { image.recycle() }
+        return "${RecoveryNames.root}/covers/${cover.name}"
+    }
+
+    private suspend fun ambiguousListFixture(): ListPageRecovery {
+        for (stem in listOf("作者_晚风", "作者_晚风（1）")) {
+            file("videos/$stem.mp4", "").writeBytes(video)
+            flatCover(stem)
+        }
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val engine = ListPageRecovery.open(repo, session)
+        assertEquals(1, engine.processItem(listItem(work, 3000)).review)
+        // 模拟升级前保存在同一作品两个路径上的提示。
+        db.openHelper.writableDatabase.execSQL("UPDATE media_recovery_candidate SET reason='旧文件名吻合，画面证据不足，请复核' WHERE sessionId=?", arrayOf(session))
+        return engine
+    }
+
+    private suspend fun ListPageRecovery.processItem(item: com.blitz.downloader.api.AwemeItem) =
+        process(LoadedRecoveryPage.capture(listOf(item), "喜欢", repo.scope()), {}) { _, _ -> }
+
+    @Test fun revisitPreservesManualPickAndExistingRowsHideOldReviewReasons(): Unit = runBlocking {
+        val engine = ambiguousListFixture()
+        val session = engine.session
+        val candidates = dao.candidates(session,work)
+        assertEquals(2, candidates.size)
+        val chosen = candidates.single { it.groupKey.endsWith("（1）.mp4") }
+        repo.review(chosen, true)
+        val pending = listOf("REVIEW","STALE")
+        assertTrue(dao.page(session,pending,0).first().isEmpty())
+        val confirmed = dao.page(session,listOf("CONFIRMED"),0).first().single()
+        val preview = repo.writer.preview(listOf(confirmed))
+        val savedWork = dao.work(session,work)!!
+        dao.update(savedWork.copy(fetchedAt = savedWork.fetchedAt - 86_400_001))
+        val item = listItem(work,3000).copy(statistics = com.blitz.downloader.api.Statistics(diggCount=37,collectCount=11))
+        val folder = LoadedRecoveryPage.capture(listOf(item), "收藏夹", repo.scope(), RecoveryListSource("collects", "8", "舞蹈"))
+        assertEquals(RecoveryPageTotals(confirmed=1),engine.process(folder,{}) { _,_ -> })
+        assertEquals(confirmed,dao.page(session,listOf("CONFIRMED"),0).first().single())
+        assertEquals(1,dao.pendingConfirmed(session).first().size)
+        assertNull(db.downloadedVideoDao().getByAwemeId(work))
+        repo.writer.commit(preview)
+        val row = db.downloadedVideoDao().getByAwemeId(work)!!
+        assertEquals("舞蹈",row.userRelation)
+        assertEquals("8",row.collectId)
+        assertEquals(chosen.groupKey,row.filePath)
+        assertTrue(row.coverPath.endsWith("（1）.png"))
+        assertEquals(RecoveryPageTotals(existing=1, updated=1),engine.processItem(item))
+        assertEquals(37L, db.downloadedVideoDao().getByAwemeId(work)!!.diggCount)
+        assertEquals(RecoveryPageTotals(existing=1),engine.processItem(item))
+        assertTrue(dao.page(session,pending,0).first().isEmpty())
+        assertEquals(0,dao.pendingConfirmed(session).first().size)
+        assertEquals(0,calls.get())
+    }
+
+    @Test fun changedWorkKeepsManualChoiceForExplicitReviewEvenWithoutMatchingName(): Unit = runBlocking {
+        val engine = ambiguousListFixture()
+        val session = engine.session
+        val chosen = dao.candidates(session,work).first()
+        repo.review(chosen,true)
+        val revised = listItem(work,3000).copy(desc="修改后的作品描述")
+        repeat(2) { assertEquals(RecoveryPageTotals(review=1),engine.processItem(revised)) }
+        val stale = dao.candidates(session,work).single { it.state == "STALE" }
+        assertEquals(chosen.groupKey,stale.groupKey)
+        assertTrue(stale.reason.contains("作品资料已变化"))
+        assertTrue(dao.page(session,listOf("STALE"),0).first().contains(stale))
+        assertNull(db.downloadedVideoDao().getByAwemeId(work))
+    }
+
+    @Test fun excludingOneCandidateStillReevaluatesOthersAndDownloadHidesOldSuggestions(): Unit = runBlocking {
+        val engine = ambiguousListFixture()
+        val session = engine.session
+        val excluded = dao.candidates(session,work).single { it.groupKey.endsWith("（1）.mp4") }
+        repo.review(excluded,false)
+        assertEquals(1,dao.page(session,listOf("REVIEW","STALE"),0).first().size)
+        assertEquals(1,engine.processItem(listItem(work,3000)).added)
+        val row = db.downloadedVideoDao().getByAwemeId(work)!!
+        assertTrue(row.filePath.endsWith("/作者_晚风.mp4"))
+        assertTrue(dao.candidates(session,work).any { it.groupKey == excluded.groupKey && it.state == "EXCLUDED" })
+        // 即使外部普通下载在另一次匹配前已经落库，观察复核页也要立即过滤遗留候选。
+        dao.insertWorks(listOf(RecoveryWork(session,another)))
+        dao.insert(excluded.copy(awemeId=another))
+        assertEquals(another,dao.page(session,listOf("REVIEW"),0).first().single().awemeId)
+        db.downloadedVideoDao().insert(row.copy(id=0,awemeId=another,filePath="其他路径",coverPath=""))
+        assertTrue(dao.page(session,listOf("REVIEW"),0).first().isEmpty())
+    }
+
+    @Test fun retryUnmatchedUsesDownloadTopicRulesAndPreservesTheFullDescription(): Unit = runBlocking {
+        val stem = "作者_上山 回家"
+        file("videos/$stem.mp4","").writeBytes(video)
+        val cover = flatCover(stem)
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val desc = "＃话题 上山 #散步 回家 #日落"
+        val detail = listItem(work,3000).copy(desc = desc).listRecoveryDetail()!!
+        val json = repo.gson.toJson(detail)
+        dao.insertWorks(listOf(RecoveryWork(session,work,"SUCCESS", detailJson = json,detailHash = sha256(json),
+            fetchedAt = System.currentTimeMillis(), authScopeHash = repo.scope())))
+        dao.insert(RecoveryCandidate(session,work,"","{}","无本地对应","待人工绑定","REMOTE_ONLY"))
+        repo.match(session)
+        val choice = dao.candidates(session,work).single()
+        assertEquals("READY",choice.state)
+        assertEquals(cover,repo.gson.fromJson(choice.inputsJson,RecoveryInputs::class.java).cover)
+        repo.review(choice,true)
+        repo.match(session)
+        val confirmed = dao.candidates(session,work).single()
+        assertEquals("CONFIRMED",confirmed.state)
+        repo.writer.commit(repo.writer.preview(listOf(confirmed)))
+        assertEquals(desc,db.downloadedVideoDao().getByAwemeId(work)!!.desc)
+        assertEquals(0,calls.get())
+    }
+
+    @Test fun twoWorksWithDifferentTopicsCannotClaimOneLegacyFileByName(): Unit = runBlocking {
+        file("videos/作者_晚风（1）.mp4","").writeBytes(video)
+        val cover = flatCover("作者_晚风（1）")
+        flatCover("作者_晚风")
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        for (id in listOf(work,another)) {
+            val detail = listItem(id,3000).copy(desc = "#话题$id 晚风").listRecoveryDetail()!!
+            val json = repo.gson.toJson(detail)
+            dao.insertWorks(listOf(RecoveryWork(session,id,"SUCCESS", detailJson = json,detailHash = sha256(json),
+                fetchedAt = System.currentTimeMillis(),authScopeHash = repo.scope())))
+        }
+        repo.match(session)
+        for (id in listOf(work,another)) {
+            val choice = dao.candidates(session,id).single()
+            assertEquals("REVIEW",choice.state)
+            assertEquals(cover,repo.gson.fromJson(choice.inputsJson,RecoveryInputs::class.java).cover)
+        }
+        val excluded = dao.candidates(session,another).single()
+        repo.review(excluded,false)
+        repo.match(session)
+        assertEquals("EXCLUDED",dao.candidates(session,another).single().state)
+    }
+
+    @Test fun sameDescriptionRestoresEachVideoWithItsOwnExactCoverAcrossPages(): Unit = runBlocking {
+        val stem = "作者_晚风"
+        val copy = "$stem（1）"
+        file("videos/$stem.mp4", "").writeBytes(video)
+        InstrumentationRegistry.getInstrumentation().context.assets.open("recovery-one-second.mp4").use {
+            file("videos/$copy.mp4", "").writeBytes(it.readBytes())
+        }
+        val originalCover = flatCover(stem)
+        val copyCover = flatCover(copy)
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val originalPath = "${RecoveryNames.root}/videos/$stem.mp4"
+        val copyPath = "${RecoveryNames.root}/videos/$copy.mp4"
+        // 模拟升级前保存的完整扫描及两条错选了编号封面的待复核记录。
+        db.openHelper.writableDatabase.execSQL("UPDATE media_recovery_file SET groupKey=? WHERE logicalPath=?", arrayOf(copy,copyPath))
+        val first = listItem(work, 3000)
+        val second = listItem(another, 1000)
+        for (item in listOf(first, second)) {
+            val detail = item.listRecoveryDetail()!!
+            val json = repo.gson.toJson(detail)
+            dao.insertWorks(listOf(RecoveryWork(session, detail.awemeId, "SUCCESS", detailJson = json,
+                detailHash = com.blitz.downloader.model.sha256(json), fetchedAt = System.currentTimeMillis(), authScopeHash = repo.scope())))
+            for (path in listOf(originalPath,copyPath)) {
+                val inputs = com.blitz.downloader.model.RecoveryInputs(path,listOf(path),copyCover)
+                dao.insert(RecoveryCandidate(session, detail.awemeId, path, repo.gson.toJson(inputs),
+                    "列表 · 收藏 · 历史文件名与画面", "画面证据不足", "REVIEW"))
+            }
+        }
+        val wrong = dao.candidates(session,work).single { it.groupKey == originalPath }
+        assertTrue(runCatching { repo.review(wrong,true) }.isFailure)
+        val engine = ListPageRecovery.open(repo, session)
+        val pages = listOf(second,first).map { LoadedRecoveryPage.capture(listOf(it), "收藏", repo.scope()) }
+        val claims = engine.batchClaims(pages)
+        for (page in pages) assertEquals(1, engine.process(page, {}, claims) { _, _ -> }.added)
+        for ((id,paths) in mapOf(work to (originalPath to originalCover), another to (copyPath to copyCover))) {
+            val row = db.downloadedVideoDao().getByAwemeId(id)!!
+            assertEquals(paths.first,row.filePath)
+            assertEquals(paths.second,row.coverPath)
+        }
+        assertEquals(1,engine.process(pages.first(), {}, claims) { _, _ -> }.existing)
+        assertEquals(0,calls.get())
+    }
+
+    @Test fun ambiguousDurationsKeepEachCandidatePairedAndNeverBorrowANumberedCover(): Unit = runBlocking {
+        val stem = "作者_晚风"
+        val copy = "$stem (1)"
+        file("videos/$stem.mp4", "").writeBytes(video)
+        file("videos/$copy.mp4", "").writeBytes(video)
+        val copyCover = flatCover(copy)
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val engine = ListPageRecovery.open(repo, session)
+        val page = LoadedRecoveryPage.capture(listOf(listItem(work,3000),listItem(another,3000)), "喜欢", repo.scope())
+        assertEquals(2,engine.process(page, {}) { _, _ -> }.review)
+        for (id in listOf(work,another)) {
+            val candidates = dao.candidates(session,id).map {
+                repo.gson.fromJson(it.inputsJson,com.blitz.downloader.model.RecoveryInputs::class.java)
+            }
+            assertEquals(emptyList<String>(),candidates.single { it.main.endsWith("/$stem.mp4") }.coverOptions)
+            assertEquals(copyCover,candidates.single { it.main.endsWith("/$copy.mp4") }.cover)
+        }
+        assertTrue(db.downloadedVideoDao().getAll().isEmpty())
+    }
+
+    @Test fun knownOwnerOfOriginalLeavesOnlyTheNumberedPairAvailable(): Unit = runBlocking {
+        val stem = "作者_晚风"
+        val numbered = "$stem (1)"
+        for (name in listOf(stem, numbered)) file("videos/$name.mp4","").writeBytes(video)
+        val original = DownloadedVideoEntity(awemeId = work, userName = "作者", downloadType = "like",
+            filePath = "${RecoveryNames.root}/videos/$stem.mp4", coverPath = flatCover(stem))
+        val numberedCover = flatCover(numbered)
+        db.downloadedVideoDao().insert(original)
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val engine = ListPageRecovery.open(repo, session)
+        val page = LoadedRecoveryPage.capture(listOf(listItem(another,3000),listItem(work,3000)), "喜欢", repo.scope())
+        assertEquals(RecoveryPageTotals(added = 1,existing = 1),engine.process(page,{}) { _, _ -> })
+        val row = db.downloadedVideoDao().getByAwemeId(another)!!
+        assertEquals("${RecoveryNames.root}/videos/$numbered.mp4",row.filePath)
+        assertEquals(numberedCover,row.coverPath)
+        assertEquals(original.coverPath,db.downloadedVideoDao().getByAwemeId(work)!!.coverPath)
+    }
+
+    @Test fun competingWorkOnALaterSubmittedPagePreventsPrematureWrite(): Unit = runBlocking {
+        file("videos/作者_晚风.mp4", "").writeBytes(video)
+        flatCover("作者_晚风")
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val engine = ListPageRecovery.open(repo, session)
+        val pages = listOf(work,another).map { LoadedRecoveryPage.capture(listOf(listItem(it,3000)), "喜欢", repo.scope()) }
+        val claims = engine.batchClaims(pages)
+        for (page in pages) assertEquals(1, engine.process(page, {}, claims) { _, _ -> }.review)
+        assertTrue(db.downloadedVideoDao().getAll().isEmpty())
+    }
+
+    @Test fun ambiguousCoversCanBeSelectedAndPageAuthorizationCanBeRevoked(): Unit = runBlocking {
+        val stem = "作者_$work"
+        file("videos/$stem.mp4","").writeBytes(video)
+        val image = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888)
+        listOf("$stem.jpg", "$stem.png", "$stem (1).png").forEach { name ->
+            file("covers/$name","").outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it) }
+        }
+        image.recycle()
+        file("videos/作者_$another.mp4","").writeBytes(video)
+        val item = com.google.gson.Gson().fromJson(
+            """{"aweme_id":"$work","author":{"nickname":"作者","sec_uid":"fixture"},"create_time":1600000000,"video":{"duration":3000}}""",
+            com.blitz.downloader.api.AwemeItem::class.java)
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val engine = ListPageRecovery.open(repo, session)
+        var authorized = true
+        val attempt = runCatching {
+            engine.process(LoadedRecoveryPage.capture(listOf(item,item.copy(awemeId = another)), "喜欢", repo.scope()), { check(authorized) }) { _, writing ->
+                if (writing) authorized = false
+            }
+        }
+        assertTrue(attempt.isFailure)
+        assertTrue(db.downloadedVideoDao().getAll().isEmpty())
+        val review = dao.candidates(session,work).single()
+        assertEquals("REVIEW",review.state)
+        val inputs = repo.gson.fromJson(review.inputsJson,com.blitz.downloader.model.RecoveryInputs::class.java)
+        val options = requireNotNull(inputs.coverOptions)
+        assertEquals(setOf("$stem.jpg", "$stem.png"), options.map { it.substringAfterLast('/') }.toSet())
+        val chosen = options.last()
+        repo.review(review,true,inputs.copy(cover = chosen))
+        repo.writer.commit(repo.writer.preview(dao.candidates(session,work)))
+        assertEquals(chosen,db.downloadedVideoDao().getByAwemeId(work)!!.coverPath)
+        val retry = engine.process(LoadedRecoveryPage.capture(listOf(item,item.copy(awemeId = another)), "收藏", repo.scope()), {}) { _, _ -> }
+        assertEquals(RecoveryPageTotals(added = 1,existing = 1),retry)
+        assertEquals("",db.downloadedVideoDao().getByAwemeId(another)!!.coverPath)
+    }
+
     @Test fun backupAndCommitSurviveReopen(): Unit = runBlocking {
         val preview = prepare(work)
         repo.writer.commit(preview)
@@ -75,7 +577,8 @@ class RecoveryWorkflowTest {
         val snapshot = File(storage,b.backupLocator + "/blitz_downloader.db")
         val verified = DatabaseSnapshot.validate(snapshot)
         assertEquals(0L,verified.counts["downloaded_videos"])
-        assertEquals(7,verified.counts.keys.count { it.startsWith("media_recovery_") })
+        assertEquals(9,verified.counts.keys.count { it.startsWith("media_recovery_") })
+        assertEquals(0L, verified.counts["media_recovery_author_alias"])
         assertTrue(File(snapshot.parentFile,"recovery-manifest.json").isFile)
         assertEquals(dao.items(b.batchId).single().rowId,dao.provenance(work)!!.videoRowId)
         repo.writer.commit(preview)
@@ -283,10 +786,9 @@ class RecoveryWorkflowTest {
             }
         }
         repo.match(s.sessionId)
-        val selected = ids.map { id ->
-            repo.review(dao.candidates(s.sessionId,id).single(),true)
-            dao.candidates(s.sessionId,id).single()
-        }
+        ids.forEach { id -> repo.review(dao.candidates(s.sessionId,id).single(),true) }
+        val selected = dao.pendingConfirmed(s.sessionId).first()
+        assertEquals(ids, selected.map { it.awemeId })
         val plan = repo.writer.preview(selected)
         assertEquals(listOf(50,1),plan.parts.map { dao.items(it).size })
         val second = dao.batch(plan.parts.last())!!
@@ -296,7 +798,9 @@ class RecoveryWorkflowTest {
         assertEquals(50,first.inserted)
         assertEquals(50,db.downloadedVideoDao().getAll().size)
         assertEquals("PENDING",dao.items(second.batchId).single().state)
-        val next = repo.writer.preview(dao.candidates(s.sessionId,ids.last()))
+        val remaining = dao.pendingConfirmed(s.sessionId).first()
+        assertEquals(listOf(ids.last()),remaining.map { it.awemeId })
+        val next = repo.writer.preview(remaining)
         repo.writer.commit(next)
         assertEquals(51,db.downloadedVideoDao().getAll().size)
         val audit = dao.batch(next.parts.single())!!

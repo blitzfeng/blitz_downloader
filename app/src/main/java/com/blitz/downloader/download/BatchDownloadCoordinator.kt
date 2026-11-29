@@ -537,8 +537,8 @@ object BatchDownloadCoordinator {
      */
     internal fun buildFileNameBase(item: VideoItemUiModel): String {
         require(item.id.isNotBlank()) { "下载作品缺少 ID" }
-        val user = sanitizeFileNameBase(item.authorNickname).ifBlank { "user" }.take(40)
-        val descClean = sanitizeFileNameBase(stripHashtagTopics(item.descRaw)).trim()
+        val user = fileNameAuthor(item.authorNickname)
+        val descClean = fileNameDescription(item.descRaw)
         val identity = if (item.id.length <= 64 && item.id.all { it in '0'..'9' }) {
             item.id
         } else {
@@ -546,7 +546,7 @@ object BatchDownloadCoordinator {
                 .joinToString("") { "%02x".format(it.toInt() and 0xff) }
         }
         val suffix = "_$identity"
-        val prefix = if (descClean.isBlank()) user else "${user}_${descClean.take(80)}"
+        val prefix = if (descClean.isBlank()) user else "${user}_${descClean}"
         val remainingBytes = MAX_FILE_NAME_BASE_BYTES - suffix.toByteArray(Charsets.UTF_8).size
         val truncated = truncateUtf8Bytes(prefix, remainingBytes).trimEnd('_', ' ')
         return "${truncated.ifBlank { "media" }}$suffix"
@@ -565,7 +565,13 @@ object BatchDownloadCoordinator {
             .replace(Regex("\\s+"), " ")
             .trim()
 
-    private fun sanitizeFileNameBase(raw: String): String =
+    internal fun fileNameAuthor(nickname: String): String =
+        sanitizeFileNameBase(nickname.trim()).ifBlank { "user" }.take(40)
+
+    internal fun fileNameDescription(desc: String): String =
+        sanitizeFileNameBase(stripHashtagTopics(desc.trim())).take(80)
+
+    internal fun sanitizeFileNameBase(raw: String): String =
         raw.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), "_").trim()
 
     /**

@@ -20,6 +20,19 @@ class RecoveryValidationRunner : AndroidJUnitRunner() {
 }
 
 class RecoveryValidationApp : BlitzApp() {
+    var fixtureAiProvider: com.blitz.downloader.llm.LlmProvider? = null
+    override val aiTagSuggestionRepository by lazy {
+        AiTagSuggestionRepository(this) { checkNotNull(fixtureAiProvider) { "验证包只使用合成 AI 响应" } }
+    }
+
+    var fixturePosts: List<com.blitz.downloader.api.AwemeItem> = emptyList()
+    override suspend fun browseAuthorPosts(author: String, cursor: Long) =
+        Result.success(com.blitz.downloader.api.DouyinListPage(fixturePosts, false, 0, 0))
+
+    var listTransport: com.blitz.downloader.api.DouyinApiService? = null
+    override val browseListService get() = checkNotNull(listTransport) { "验证包需要提供合成列表响应" }
+    @Volatile var recoveryTestSession = "sessionid=simulated-only"
+    @Volatile var detailStatus = 200
     val requests = java.util.concurrent.atomic.AtomicInteger()
     @Volatile var waitForQuery: java.util.concurrent.CountDownLatch? = null
     val fixture by lazy { File(cacheDir,"ui-" + UUID.randomUUID()).also { it.mkdirs() } }
@@ -32,11 +45,11 @@ class RecoveryValidationApp : BlitzApp() {
             requests.incrementAndGet()
             waitForQuery?.await(10, java.util.concurrent.TimeUnit.SECONDS)
             val id = chain.request().url.queryParameter("aweme_id")!!
-            val body = """{"status_code":0,"aweme_detail":{"aweme_id":"$id","create_time":1234567890,"desc":"合成画面","author":{"nickname":"测试作者","sec_uid":"test"},"video":{"duration":3000}}}"""
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            val body = """{"status_code":0,"aweme_detail":{"aweme_id":"$id","create_time":1234567890,"desc":"合成画面","user_digged":1,"collect_stat":1,"author":{"nickname":"测试作者","sec_uid":"test"},"video":{"duration":3000}}}"""
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(detailStatus).message("fixture")
                 .body(body.toResponseBody("application/json".toMediaType())).build()
         }.build()
         return MediaRecoveryRepository(db,access,RecoveryDetailFetcher(client),RecoveryBackupStore(this,db,access),
-            databaseBackupCoordinator.maintenance,cookie = { "sessionid=simulated-only" })
+            databaseBackupCoordinator.maintenance,cookie = { recoveryTestSession })
     }
 }

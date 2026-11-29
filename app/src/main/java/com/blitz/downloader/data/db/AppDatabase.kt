@@ -25,6 +25,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AiTagSuggestionPendingEntity::class,
         LikedListIndexSessionEntity::class,
         LikedListIndexItemEntity::class,
+        LikedRecoveryHint::class,
         AiPreferenceCaseEntity::class,
         AiPreferenceRunEntity::class,
         AiPreferenceNodeEntity::class,
@@ -36,12 +37,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RecoveryBatch::class,
         RecoveryBatchItem::class,
         RecoveryRecord::class,
+        RecoveryAuthor::class,
+        RecoveryAuthorAlias::class,
     ],
-    version = 32,
-    autoMigrations = [androidx.room.AutoMigration(from = 31, to = 32)],
+    version = 36,
+    autoMigrations = [androidx.room.AutoMigration(from = 31, to = 32), androidx.room.AutoMigration(from = 33, to = 34),
+        androidx.room.AutoMigration(from = 34, to = 35), androidx.room.AutoMigration(from = 35, to = 36)],
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
+
+    abstract fun likedRecoveryDao(): LikedRecoveryDao
 
     abstract fun mediaRecoveryDao(): MediaRecoveryDao
 
@@ -665,7 +671,7 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20,
                         MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25,
                         MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30,
-                        MIGRATION_30_31,
+                        MIGRATION_30_31, RecoveryMetadataMigration,
                     )
                 .build()
 

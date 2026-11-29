@@ -10,7 +10,7 @@ import androidx.room.PrimaryKey
 )
 data class DownloadedVideoEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
-    /** 接口侧作品 id，与网格项 id 一致。 */
+    /** 通常为接口作品 ID。按作者手动恢复且作品 ID 未知时使用稳定的本地文件标识。 */
     val awemeId: String,
     /** [com.blitz.downloader.data.DownloadSourceType] 之一（post/like/collect/mix/collects）。 */
     val downloadType: String,
@@ -160,4 +160,6 @@ data class DownloadedVideoEntity(
      * 下载页不依赖本字段（内存里的 `imageVideoUrls` 现算），只有管理页读它。
      */
     val hasLivePhoto: Boolean = false,
+    /** 由恢复流程创建，原观看、导出等本机历史未知。列表来源独立保存在 downloadType。 */
+    @androidx.room.ColumnInfo(defaultValue = "0") val restoredFromFiles: Boolean = false,
 )

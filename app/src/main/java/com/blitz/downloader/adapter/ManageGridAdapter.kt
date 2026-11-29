@@ -22,7 +22,6 @@ import com.blitz.downloader.util.DiggBadgeStyle
 import com.blitz.downloader.util.NumberFormatUtils
 import java.io.File
 import com.blitz.downloader.model.knownUnwatched
-import com.blitz.downloader.model.hasUnknownHistory
 
 /**
  * 管理页宫格 Adapter。
@@ -191,16 +190,6 @@ class ManageGridAdapter(
 
             // 标签行
             tagContainer.removeAllViews()
-            if (entity.hasUnknownHistory) {
-                val date = java.text.DateFormat.getDateInstance().format(java.util.Date(entity.createdAtMillis))
-                tagContainer.addView(makeChip(ctx, "恢复于 $date · 原历史未知", colorForDownloadType(entity.downloadType)))
-                tagContainer.addView(makeChip(ctx, "恢复后导出 ${entity.exportCount} 次 · 编辑 ${entity.tagEditCount} 次",
-                    colorForDownloadType(entity.downloadType)))
-            }
-            // downloadType chip（始终存在）
-//            tagContainer.addView(
-//                makeChip(ctx, labelForDownloadType(entity.downloadType), colorForDownloadType(entity.downloadType))
-//            )
             // userRelation chips（按 | 拆分）
             entity.userRelation
                 .split("|")

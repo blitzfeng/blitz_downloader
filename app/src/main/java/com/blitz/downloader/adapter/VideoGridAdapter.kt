@@ -37,6 +37,7 @@ class VideoGridAdapter(
     }
 
     fun submitList(newItems: List<VideoItemUiModel>) {
+        if (items === newItems) return
         val diff = DiffUtil.calculateDiff(VideoDiffCallback(items, newItems))
         items = newItems
         diff.dispatchUpdatesTo(this)

@@ -2,13 +2,14 @@ package com.blitz.downloader.service
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import com.blitz.downloader.data.BatchReviewSelection
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
-import android.os.Environment
+import com.blitz.downloader.data.DownloadedMediaReadResolver
 import android.os.IBinder
 import android.util.Log
 import androidx.room.withTransaction
@@ -25,7 +26,6 @@ import com.blitz.downloader.activity.BatchTagReviewActivity
 import com.blitz.downloader.config.AppSettings
 import com.blitz.downloader.data.db.AiTagSuggestionPendingEntity
 import com.blitz.downloader.util.VideoFrameExtractor
-import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
@@ -49,10 +49,12 @@ class AiBatchAnalysisService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val working = AtomicBoolean(false)
+    @Volatile private var selectionKey: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        selectionKey = intent?.getStringExtra(BatchReviewSelection.EXTRA)
         ensureChannel()
         startForegroundInitial()
         ensureWorker()
@@ -113,6 +115,7 @@ class AiBatchAnalysisService : Service() {
 
         val app = BlitzApp.instance
         com.blitz.downloader.llm.AiAnalysisLogStore.clear()
+        val media = DownloadedMediaReadResolver(this)
         val videoRepo = app.downloadedVideoRepository
         val tagRepo = app.videoTagRepository
         val aiRepo = app.aiTagSuggestionRepository
@@ -136,25 +139,20 @@ class AiBatchAnalysisService : Service() {
                         return@withContext false
                     }
 
-                    val storageRoot = Environment.getExternalStorageDirectory()
-                    val coverFile = File(storageRoot, video.coverPath)
-                    val coverBytes = VideoFrameExtractor.compressCoverImage(coverFile)
-                        ?: runCatching { coverFile.readBytes() }.getOrNull()
-
+                    val videoUri = media.uriFor(video.filePath)
+                    val coverBytes = VideoFrameExtractor.analysisCover(this@AiBatchAnalysisService,
+                        media.uriFor(video.coverPath), videoUri)
                     if (coverBytes == null) {
-                        failureReason = "无法读取视频封面"
-                        Log.w(TAG, "Cover file missing for $awemeId: ${video.coverPath}")
+                        failureReason = "无法读取视频或封面，请检查本地文件及目录授权"
                         return@withContext false
                     }
-
-                    val videoFile = video.filePath.takeIf { it.isNotBlank() }?.let { File(storageRoot, it) }
 
                     val outcome = aiRepo.requestSuggestion(
                         awemeId = video.awemeId,
                         secUserId = video.videoAuthorSecUserId,
                         desc = video.desc,
                         coverBytes = coverBytes,
-                        videoFile = videoFile,
+                        videoUri = videoUri,
                         authorName = video.userName,
                     )
 
@@ -233,7 +231,11 @@ class AiBatchAnalysisService : Service() {
 
     private fun contentIntent(): PendingIntent {
         val intent = Intent(this, BatchTagReviewActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            selectionKey?.let {
+                putExtra(BatchReviewSelection.EXTRA, it)
+                data = android.net.Uri.fromParts("batch-selection", it, null)
+            }
         }
         val flag = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         return PendingIntent.getActivity(this, 0, intent, flag)
@@ -314,7 +316,7 @@ class AiBatchAnalysisService : Service() {
         }
 
         /** 启动批量分析服务 */
-        suspend fun start(context: Context, awemeIds: List<String>, sessionId: String,
+        suspend fun start(context: Context, awemeIds: List<String>, sessionId: String, selectionKey: String? = null,
             prepare: suspend () -> Unit,
         ): Boolean {
             if (!isConfigured(context) || awemeIds.isEmpty() || activeSessionIds.isNotEmpty()) return false
@@ -322,10 +324,11 @@ class AiBatchAnalysisService : Service() {
             val job = BatchAnalysisJob(sessionId, awemeIds.distinct())
             return try {
                 // 取得批量工作所有权后再建立会话，避免被拒绝的启动清空已有审核资料。
-                prepare()
                 activeSessionIds.add(sessionId)
+                prepare()
                 pendingJobs.add(job)
-                ContextCompat.startForegroundService(context, Intent(context, AiBatchAnalysisService::class.java))
+                ContextCompat.startForegroundService(context, Intent(context, AiBatchAnalysisService::class.java)
+                    .putExtra(BatchReviewSelection.EXTRA, selectionKey))
                 AiBatchAnalysisEvents.setAnalyzing(true, job.awemeIds.size)
                 true
             } catch (e: Exception) {

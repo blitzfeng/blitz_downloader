@@ -1,5 +1,9 @@
 package com.blitz.downloader.fragment
 
+import android.content.Intent
+import androidx.compose.runtime.collectAsState
+import com.blitz.downloader.ui.bindListRecoveryControls
+import com.blitz.downloader.activity.MediaRecoveryActivity
 import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
@@ -61,6 +65,14 @@ import kotlinx.coroutines.launch
  * 网络请求、数据库读写、分页与登录态重试都在 ViewModel 里。
  */
 class ListDownloadFragment : Fragment() {
+
+    private val recoveryFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) viewModel.prepareRecovery(tree = uri, rescan = true)
+    }
+
+    private val indexRecoveryFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) viewModel.indexedRecovery.resumeWithGrant(uri)
+    }
 
     private var _binding: FragmentListDownloadBinding? = null
     private val binding get() = _binding!!
@@ -270,6 +282,12 @@ class ListDownloadFragment : Fragment() {
         )
     }
 
+    override fun onViewStateRestored(savedInstanceState: Bundle?) {
+        super.onViewStateRestored(savedInstanceState)
+        // 系统恢复单选按钮时不属于用户换源，保留正在处理的页。
+        binding.rgListKind.setOnCheckedChangeListener { _, _ -> viewModel.recoverySourceChanged() }
+    }
+
     private fun setupClickListeners() {
         binding.fabParse.setOnClickListener {
             saveBrowsePosition()
@@ -286,6 +304,9 @@ class ListDownloadFragment : Fragment() {
             selectLikedBrowse()
             binding.likeDrawerLayout.openDrawer(GravityCompat.END)
         }
+        binding.cbRecovery.setOnCheckedChangeListener { _, checked -> viewModel.setRecoveryEnabled(checked) }
+        binding.bindListRecoveryControls(viewModel, { recoveryFolder.launch(null) },
+            { startActivity(Intent(requireContext(), MediaRecoveryActivity::class.java)) })
         binding.cbHideDownloaded.setOnCheckedChangeListener { _, checked ->
             viewModel.setHideDownloaded(checked)
         }
@@ -338,6 +359,8 @@ class ListDownloadFragment : Fragment() {
     // -----------------------------------------------------------------------
 
     private fun render(state: ListDownloadUiState) {
+        binding.cbRecovery.isChecked = state.recovery.enabled
+        binding.fabParse.isEnabled = !state.recovery.enabled
         videoAdapter.setUserPostMode(state.isUserPostMode)
         videoAdapter.submitList(state.visibleItems)
         restoreBrowsePosition(state)
@@ -482,6 +505,13 @@ class ListDownloadFragment : Fragment() {
             ListDownloadEvent.RequestNotificationPermission -> requestNotificationPermissionIfNeeded()
             is ListDownloadEvent.BatchDownloadEnqueued ->
                 toast(R.string.batch_download_enqueued_toast, long = true)
+
+            is ListDownloadEvent.IndexMatchCompleted -> with(event.result) {
+                toast("点赞索引第 ${event.page} 批完成，新增 ${added} 条，补全 ${updated} 条，待复核 ${review} 条，作者线索 ${hints} 条")
+            }
+
+            is ListDownloadEvent.RecoveryPageCompleted ->
+                toast("第 ${event.page} 页匹配完成，新增 ${event.totals.added} 条，补全 ${event.totals.updated} 条，已确认待写回 ${event.totals.confirmed} 条，待复核 ${event.totals.review} 条")
 
             is ListDownloadEvent.ListLoadFailed ->
                 toast(getString(R.string.list_api_error, event.message ?: ""), long = true)
@@ -638,14 +668,32 @@ class ListDownloadFragment : Fragment() {
                     (resources.displayMetrics.widthPixels * 0.88f).toInt())
             }
         binding.likeDrawerLayout.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
-            override fun onDrawerOpened(drawerView: View) = updateBackCallback()
+            override fun onDrawerOpened(drawerView: View) {
+                viewModel.indexedRecovery.open(binding.etUrlInput.text.toString())
+                updateBackCallback()
+            }
             override fun onDrawerClosed(drawerView: View) = updateBackCallback()
         })
         binding.likeIndexDrawerContent.setViewCompositionStrategy(
             ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         binding.likeIndexDrawerContent.setContent {
             BlitzTheme {
+                val recovery = viewModel.indexedRecovery
                 LikedIndexDrawer(
+                    recovery = recovery.state.collectAsState().value,
+                    onMatch = { fromBeginning ->
+                        recovery.open(binding.etUrlInput.text.toString())
+                        recovery.start(fromBeginning)
+                    },
+                    onStop = recovery::stop,
+                    onGrant = { indexRecoveryFolder.launch(null) },
+                    onAuthors = recovery::loadAuthors,
+                    onAuthor = { author ->
+                        binding.likeDrawerLayout.closeDrawer(GravityCompat.END)
+                        viewModel.setRecoveryEnabled(false)
+                        viewModel.markAuthorPostsMode(author.authorNickname)
+                        enterAuthorPostsMode(ListDownloadViewModel.authorPostsUrl(author.authorSecUserId))
+                    },
                     onContinue = {
                         selectLikedBrowse()
                         viewModel.continueLikedBrowse(binding.etUrlInput.text?.toString())

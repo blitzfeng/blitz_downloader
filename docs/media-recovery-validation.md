@@ -72,3 +72,42 @@ git pull --ff-only
 上面的完整回归在 API 34 通过，测试夹具使用了较新平台的 DocumentsProvider 测试 API。补验旧版本时，分别在 API 24–28 和 API 29 的独立模拟器核对权限授予、拒绝、重新授权、只读扫描及备份写回，按实际运行系统记录结果。
 
 Git 同步源代码、Room schema、合成测试素材及规范。原电脑的验收 APK、`recovery-local/` 内的个人备份、媒体清单与事故盘点原稿需单独传递。换电脑继续开发或模拟器验证可直接使用仓库。若要继续同一台手机的任务，扫描、查询和已提交批次的进度保存在手机数据库中。[中断续跑说明](media-recovery.md#中断后从哪里继续)
+
+## 列表页恢复回归
+
+macOS 或 Linux 使用项目的独立验证包，先启动端口为 5562 的 API 34 模拟器，再在仓库根目录执行以下命令。脚本会从 APK 核对包名、签名与 instrumentation 目标，校验通过后安装到固定模拟器。测试中的作品页和封面均为合成数据。
+
+```shell
+./gradlew -PrecoveryValidation=true :app:assembleDebug :app:assembleDebugAndroidTest
+bash tools/recovery/run-emulator-tests.sh com.blitz.downloader.activity.ListRecoveryControlsTest,com.blitz.downloader.data.ListPageRecoveryFlowTest,com.blitz.downloader.data.RecoveryWorkflowTest,com.blitz.downloader.data.RecoveryDocumentsTest,com.blitz.downloader.data.RecoveryDatabaseTest,com.blitz.downloader.activity.MediaRecoveryInteractionTest,com.blitz.downloader.activity.MediaRecoveryScreenTest
+```
+
+分页用例验证点击前的本地快照构成固定批次。测试占用备份锁，核对写入挂起时普通浏览仍显示新页，而且新页只在单独提交后参与匹配。另验证离线入口、账号隔离、列表返回 403 不生成快照，匹配与重试的列表、详情请求增量均为零。生成主应用安装包时重新运行不带 `-PrecoveryValidation=true` 的 `:app:assembleDebug`。
+
+### 完整同名封面及旧待复核项
+
+本轮主包通过 277 项 JVM 测试，独立验证包在 Android 14 完成 29 项设备测试。使用一秒与三秒的合成视频，列表快照按相反顺序跨页提交，检查 `downloaded_videos.filePath` 和 `coverPath` 均分别指向原名与带全角编号的文件。模拟升级前的扫描和旧待复核项，验证错配封面的旧选择无法提交，重新匹配可自动恢复。另覆盖半角编号、缺原名封面、同名同时长需要复核、已有记录占用了原名文件和重复提交。
+
+中间一次全量回归的人工审核界面测试等待勾选框时超时。最终构建的全量回归通过，该用例另行复跑亦通过。个人手机上的实际媒体命中率仍待核对。主包文件 `app/build/outputs/recovery/BlitzDownloader-list-recovery-debug.apk`，SHA-256 为 `2e24406d2d8bb0f16e263d6bf3afb8bb38d9910d4efd5a27fc4bb7690783187b`。
+
+### 人工确认后重访列表
+
+在同一次扫描中预置两个带“画面证据不足”的同作品候选。人工确认编号副本后，复核页过滤备选路径。模拟旧观察时间超过 24 小时，同账号新页只改变点赞数和收藏数时，原确认与预览仍有效，写回后核对实际视频和封面路径。另验证作品文案改变且旧文件名无法命中、仅排除一个候选、普通下载先入库等情况。最终通过 277 项 JVM 测试和 32 项 Android 14 独立设备测试。主包沿用上述路径，此版 SHA-256 为 `5c0ff5cd1e1dae2d2b5f95f951a2a900341f013c921d0a19fcb03745c4fe7c8a`。
+
+### 在“需复核”确认并写入
+
+Android 14 独立包从“需复核”选中带编号的视频并点击“确认并写入”，核对数据库中的同名视频、封面路径和另一条仍待写回的确认。随后在同一页提交“写入全部已确认”，验证资料过期时保留选择，备份失败时下载记录不变，恢复备份目录后点击同一按钮成功写入。51 条已确认候选的数据库用例覆盖跨页读取、分为两个批次和只重试剩余记录。最终通过 277 项 JVM 测试及 32 项 Android 14 模拟器测试。主包 SHA-256 为 `0e10a419390b17e9c6d2a200fade1c1ee676e71ffacf00acc7f00fe3f6d3cef2`。
+
+### 还原管理卡片与旧记录的抖音关系
+
+Room v33 的回归使用实际 v32 建表语句和合成旧记录，覆盖升级时补齐喜欢、命名收藏夹、夹 ID、排序时间、待写回确认及本账号喜欢索引。独立包在喜欢、收藏和指定收藏夹分别提交分页，核对数据库的作品字段、关系和本机操作次数，再绑定实际管理卡片检查显示「♥ 喜欢」和夹名。管理页已经打开时也能收到补全结果。人工确认测试覆盖预览后取得新归属以及重复提交。
+
+最终通过 278 项 JVM 测试、38 项 Android 14 模拟器测试。正式应用 ID 的调试主包 SHA-256 为 `2aa83a83f3faac98fdc7278e4b6df9674f120aa5fd6c126a02440a0870e9a309`。已按用户要求覆盖安装到 PHY110，核对设备端 APK 摘要相同，系统首次安装时间和应用 ID 保留。实际个人作品的关系由用户打开管理页后查看。
+
+## 作者 Posts、点赞索引与未匹配排序
+
+Room v34 使用 v33 schema 生成增量迁移。Android 14 独立包验证了升级后原字段的值，以及旧点赞索引、浏览锚点、续页游标的保留。深页样例包含 2,000 条旧索引，再追加完整新页，覆盖第 50 条中断、重新进入、匹配中新增作品、跨批重名、已完成范围去重、旧资料再次出现后直接写回。抽屉里的旧作者线索可实际跳到 Posts。排序测试验证了跨页作者计数、带下划线的已知昵称、图片及远端资料、绑定后重排，以及界面的排序切换。
+
+本轮全部 278 项 JVM 测试、46 项 Android 模拟器测试和 15 项 OpenSpec 严格校验通过。备份整库还原测试会关闭进程级 Room 单例，因此在同一 instrumentation 进程内将该套件排在依赖原单例的界面测试之后。主包已通过同签名覆盖方式安装到 PHY110，安装后 APK 摘要与本地构建一致，首次安装时间保留。
+
+含话题的历史名称回归通过 279 项 JVM 测试、48 项 Android 14 独立模拟器测试。用开头、中间、结尾的半角与全角话题，以及纯话题文案对照下载名称。设备样例覆盖旧未命中占位的离线重算、保留完整描述、已确认和已排除的选择、去话题后同名同时长作品及带编号封面的配对。

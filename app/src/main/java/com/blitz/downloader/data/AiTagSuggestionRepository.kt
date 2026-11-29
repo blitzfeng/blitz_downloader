@@ -26,11 +26,12 @@ import com.blitz.downloader.llm.VisualFeatureProfile
 import com.blitz.downloader.llm.providers.GeminiProvider
 import com.blitz.downloader.llm.providers.OpenAiProvider
 import com.blitz.downloader.llm.requestInPriorityOrder
+import com.blitz.downloader.config.AiConnectionConfig
 import com.blitz.downloader.config.AiService
 import com.blitz.downloader.util.EvidenceFileManager
 import com.blitz.downloader.util.VideoFrameExtractor
 import com.google.gson.Gson
-import java.io.File
+import android.net.Uri
 import java.util.UUID
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -47,7 +48,9 @@ import com.blitz.downloader.llm.LlmResponseException
  *
  * 每次操作捕获所选服务配置，通过 [LlmProvider] 复用 Gemini / Vertex AI 协议实现。
  */
-class AiTagSuggestionRepository(context: Context) {
+class AiTagSuggestionRepository(context: Context, private val providerFor: (AiConnectionConfig) -> LlmProvider = {
+    if (it.service == AiService.OPENAI) OpenAiProvider(it) else GeminiProvider(it)
+}) {
 
     private val appContext = context.applicationContext
     private val db = AppDatabase.getInstance(appContext)
@@ -61,7 +64,7 @@ class AiTagSuggestionRepository(context: Context) {
     private val videoTagRepository = VideoTagRepository(appContext)
     private fun configuredProviders(): List<LlmProvider> = AppSettings.getAiConnections(appContext)
         .filter { it.validationError == null }
-        .map { if (it.service == AiService.OPENAI) OpenAiProvider(it) else GeminiProvider(it) }
+        .map(providerFor)
     private val gson = Gson()
     private val frameExtraction = Semaphore(1)
 
@@ -109,7 +112,7 @@ class AiTagSuggestionRepository(context: Context) {
     /**
      * 发起一次 AI 建议标签请求并落库分析记录。
      *
-     * @param videoFile 本地已下载的 mp4；`null` 或文件不存在时只用封面图（[VideoFrameExtractor]
+     * @param videoUri 本地已下载的 mp4；`null` 或文件不存在时只用封面图（[VideoFrameExtractor]
      *   自身也会在文件缺失时返回空列表，这里允许调用方直接传 `null` 跳过一次无意义的文件系统访问）。
      * @param coverBytes 封面图 JPEG 字节，调用方负责读取（不同来源——本地文件/网络图——由调用方决定）。
      */
@@ -118,7 +121,7 @@ class AiTagSuggestionRepository(context: Context) {
         secUserId: String,
         desc: String,
         coverBytes: ByteArray,
-        videoFile: File?,
+        videoUri: Uri?,
         authorName: String = "",
         existingTagNames: Set<String>? = null,
     ): Result<SuggestionOutcome> {
@@ -127,7 +130,7 @@ class AiTagSuggestionRepository(context: Context) {
         val preparation = AiPreparationTracker()
         AiAnalysisLogStore.addEntry(AiAnalysisLogEntry(logId, awemeId, authorName, desc.ifBlank { awemeId }, desc, startTime))
         return try {
-            prepareSuggestion(awemeId, secUserId, desc, coverBytes, videoFile, authorName,
+            prepareSuggestion(awemeId, secUserId, desc, coverBytes, videoUri, authorName,
                 existingTagNames, logId, startTime, preparation)
         } catch (error: Exception) {
             AiAnalysisLogStore.updateEntry(logId) {
@@ -140,7 +143,7 @@ class AiTagSuggestionRepository(context: Context) {
     }
 
     private suspend fun prepareSuggestion(
-        awemeId: String, secUserId: String, desc: String, coverBytes: ByteArray, videoFile: File?,
+        awemeId: String, secUserId: String, desc: String, coverBytes: ByteArray, videoUri: Uri?,
         authorName: String, existingTagNames: Set<String>?, logId: String, startTime: Long,
         preparation: AiPreparationTracker,
     ): Result<SuggestionOutcome> {
@@ -173,7 +176,7 @@ class AiTagSuggestionRepository(context: Context) {
         val keyFrames = frameExtraction.withPermit {
             preparation.enter(null)
             coroutineContext.ensureActive()
-            videoFile?.let { VideoFrameExtractor.extract(it, preparation::enter) }.orEmpty()
+            videoUri?.let { VideoFrameExtractor.extract(appContext, it, preparation::enter) }.orEmpty()
         }
         preparation.enter(null)
         coroutineContext.ensureActive()

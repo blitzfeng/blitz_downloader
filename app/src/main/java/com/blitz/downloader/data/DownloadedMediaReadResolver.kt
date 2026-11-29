@@ -16,6 +16,15 @@ class DownloadedMediaReadResolver(private val ctx: Context) {
         if (file.canRead() || !path.startsWith(RecoveryNames.root + "/")) return file
         return if (access.tree != null) runCatching { access.uri(path) }.getOrDefault(file) else file
     }
+    fun uriFor(path: String): Uri? {
+        if (path.isBlank()) return null
+        return when (val media = model(path)) {
+            is File -> Uri.fromFile(media)
+            is Uri -> media
+            else -> null
+        }
+    }
+
     fun status(path: String): Status {
         if (path.isBlank()) return Status.UNAVAILABLE
         val ref = model(path)

@@ -15,6 +15,10 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 
+internal open class RecoveryFileChanged(message: String, cause: Throwable? = null) : IOException(message, cause)
+internal class MissingRecoveryMedia(path: String, cause: Throwable? = null) :
+    RecoveryFileChanged("扫描后找不到文件「${path.substringAfterLast('/')}」，请检查文件位置并重新扫描", cause)
+
 /** 同一逻辑路径对应本机文件或系统外部存储文档，不接受云盘、外部路径或任意 content URI。 */
 class RecoveryMediaAccess internal constructor(
     private val context: Context,
@@ -69,7 +73,7 @@ class RecoveryMediaAccess internal constructor(
     fun list(path: String): List<Entry> {
         if (canUseFile()) {
             val dir = local(path)
-            val children = dir.listFiles() ?: throw IOException("目录不可读取，请重新检查授权")
+            val children = dir.listFiles() ?: throw IOException("无法读取目录「$path」，请确认目录存在并检查授权")
             return children.mapNotNull { child ->
                 if (!RecoveryNames.safeName(child.name) || child.canonicalFile != child) null
                 else Entry(child.name, child.absolutePath, child.length(), child.lastModified(), child.isDirectory)
@@ -97,22 +101,35 @@ class RecoveryMediaAccess internal constructor(
     fun metadata(path: String): Pair<Long,Long> {
         if (canUseFile()) {
             val f = local(path)
-            check(f.isFile && f.canRead()) { "所选文件不可读取" }
+            if (!f.isFile || !f.canRead()) throw readFailure(path)
             return f.length() to f.lastModified()
         }
         val fields = arrayOf(Docs.Document.COLUMN_DOCUMENT_ID,Docs.Document.COLUMN_SIZE,Docs.Document.COLUMN_LAST_MODIFIED)
         return resolver.query(uri(path),fields,null,null,null)?.use { c ->
-            check(c.moveToFirst() && c.getString(0) == "primary:$path") { "所选文档已移动或不可读" }
+            if (!c.moveToFirst()) throw readFailure(path)
+            check(c.getString(0) == "primary:$path") { "所选文档与授权路径不一致" }
             c.getLong(1) to c.getLong(2)
         } ?: throw IOException("无法读取文档属性")
     }
 
-    fun open(path: String): ParcelFileDescriptor {
-        return if (canUseFile()) ParcelFileDescriptor.open(local(path), ParcelFileDescriptor.MODE_READ_ONLY)
+    private fun readFailure(path: String, cause: Throwable? = null): IOException =
+        if (definitelyMissing(path)) MissingRecoveryMedia(path, cause)
+        else IOException("无法读取「$path」，请检查目录位置和读取权限", cause)
+
+    fun open(path: String): ParcelFileDescriptor = try {
+        if (canUseFile()) ParcelFileDescriptor.open(local(path), ParcelFileDescriptor.MODE_READ_ONLY)
         else resolver.openFileDescriptor(uri(path), "r") ?: throw FileNotFoundException(path)
+    } catch (e: FileNotFoundException) {
+        throw readFailure(path, e)
     }
 
     fun stream(path: String) = ParcelFileDescriptor.AutoCloseInputStream(open(path))
+
+    internal fun readableCover(path: String): Boolean = try {
+        imageSize(path) != null
+    } catch (_: java.io.IOException) {
+        false
+    }
 
     fun imageSize(path: String): com.blitz.downloader.util.MediaOrientationProbe.Size? {
         val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -123,7 +140,11 @@ class RecoveryMediaAccess internal constructor(
         else com.blitz.downloader.util.MediaOrientationProbe.Size(options.outWidth,options.outHeight)
     }
 
-    fun videoSize(path: String): com.blitz.downloader.util.MediaOrientationProbe.Size? {
+    internal data class VideoMetadata(val size: com.blitz.downloader.util.MediaOrientationProbe.Size, val durationMs: Long)
+
+    fun videoSize(path: String) = videoMetadata(path)?.size
+
+    internal fun videoMetadata(path: String): VideoMetadata? {
         val reader = android.media.MediaMetadataRetriever()
         return try {
             open(path).use { fd ->
@@ -131,10 +152,15 @@ class RecoveryMediaAccess internal constructor(
                 val w = reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: return null
                 val h = reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: return null
                 val rotation = reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
-                if (rotation == "90" || rotation == "270") com.blitz.downloader.util.MediaOrientationProbe.Size(h,w)
-                else com.blitz.downloader.util.MediaOrientationProbe.Size(w,h)
+                val size = if (rotation == "90" || rotation == "270") com.blitz.downloader.util.MediaOrientationProbe.Size(h,w)
+                    else com.blitz.downloader.util.MediaOrientationProbe.Size(w,h)
+                val duration = reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                VideoMetadata(size, duration)
             }
-        } catch (_: RuntimeException) { null } finally { reader.release() }
+        } catch (e: RuntimeException) {
+            if (e is SecurityException || e is kotlinx.coroutines.CancellationException) throw e
+            null
+        } finally { reader.release() }
     }
 
     /** 缺失必须由成功读取的父目录清单证明；目录本身不可读时保留记录。 */

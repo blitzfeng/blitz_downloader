@@ -8,6 +8,9 @@ import androidx.lifecycle.viewModelScope
 import com.blitz.downloader.BlitzApp
 import com.blitz.downloader.data.*
 import com.blitz.downloader.data.db.*
+import com.blitz.downloader.model.RecoveryInputs
+import com.blitz.downloader.model.exactVideoCoverOptions
+import com.blitz.downloader.service.MediaRecoveryService.Command
 import com.blitz.downloader.service.MediaRecoveryService
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -20,6 +23,20 @@ class MediaRecoveryViewModel(app: Application): AndroidViewModel(app) {
     val history = dao.history()
     val selected = MutableStateFlow<List<RecoveryCandidate>>(emptyList())
     val preview = MutableStateFlow<RecoveryPreview?>(null)
+    val authorPlan = MutableStateFlow<LocalAuthorPlan?>(null)
+    val aliasPicker = MutableStateFlow<String?>(null)
+    val authorAliases = dao.authorAliases()
+    val authorDirectory = dao.authorDirectory()
+    fun chooseAuthor(session: String, author: String, previous: RecoveryAuthorAlias?, target: RecoveryAuthor?) = perform {
+        repo.localAuthor.setAlias(session, author, previous, target)
+        aliasPicker.value = null
+    }
+    fun previewAuthor(session: String, author: String) = perform {
+        authorPlan.value = repo.localAuthor.plan(session, author)
+    }
+    fun confirmAuthor(plan: LocalAuthorPlan) {
+        if (authorPlan.value == plan && dispatch(Command.WriteLocalAuthor(plan))) authorPlan.value = null
+    }
     val error = MutableStateFlow("")
     val localBusy = MutableStateFlow(false)
     init { perform { repo.initialize() } }
@@ -29,15 +46,21 @@ class MediaRecoveryViewModel(app: Application): AndroidViewModel(app) {
     suspend fun detail(c: RecoveryCandidate) = dao.work(c.sessionId,c.awemeId)?.detailJson?.let {
         repo.gson.fromJson(it,com.blitz.downloader.model.RecoveryDetail::class.java)
     }
-    fun counts(id: String) = combine(dao.workCount(id),dao.successCount(id),dao.confirmedCount(id)) { a,b,c -> listOf(a,b,c) }
+    fun counts(id: String) = combine(dao.workCount(id),dao.successCount(id)) { works,success -> works to success }
+    fun pendingConfirmed(id: String) = dao.pendingConfirmed(id)
     fun page(id: String, states: List<String>, offset: Int) = dao.page(id,states,offset)
     fun inputs(candidate: RecoveryCandidate) = if (candidate.groupKey.isBlank()) null else
-        repo.gson.fromJson(candidate.inputsJson, com.blitz.downloader.model.RecoveryInputs::class.java)
+        repo.gson.fromJson(candidate.inputsJson, com.blitz.downloader.model.RecoveryInputs::class.java).exactVideoCoverOptions()
+    internal fun rankedUnmatched(id: String) = combine(dao.unboundPaths(id).distinctUntilChanged(),
+        dao.remoteOnly(id).distinctUntilChanged(), dao.knownNicknames().distinctUntilChanged()) {
+        files, works, names -> rankUnmatched(files, works, names, repo.gson)
+    }.flowOn(Dispatchers.Default)
+
     fun unbound(id: String, offset: Int) = dao.unbound(id,offset)
     fun setGrant(uri: Uri) = perform { repo.access.grant(uri); selected.value = emptyList(); preview.value = null }
     fun attach(id: String,path: String,input: String) = perform { repo.attach(id,path,input) }
-    fun review(c: RecoveryCandidate, accept: Boolean, selection: com.blitz.downloader.model.RecoveryInputs? = null) = perform {
-        repo.review(c,accept,selection)
+    fun exclude(c: RecoveryCandidate) = perform {
+        repo.review(c,false)
         selected.update { rows -> rows.filterNot { it.awemeId == c.awemeId } }
     }
     fun confirmReady(rows: List<RecoveryCandidate>) = perform { rows.filter { it.state == "READY" }.forEach { repo.review(it,true) } }
@@ -46,15 +69,25 @@ class MediaRecoveryViewModel(app: Application): AndroidViewModel(app) {
         selected.update { if (c in it) it - c else it.filterNot { row -> row.awemeId == c.awemeId } + c }
     }
     fun prepare() = perform { preview.value = repo.writer.preview(selected.value) }
-    fun start(action: MediaRecoveryService.Action,id: String) {
-        val frozen = preview.value
-        if (action == MediaRecoveryService.Action.WRITE && frozen == null) return
+    fun start(action: MediaRecoveryService.Action, id: String) = dispatch(Command.Task(action,id))
+    fun confirmAndWrite(c: RecoveryCandidate, selection: RecoveryInputs) = dispatch(Command.ConfirmAndWrite(c,selection))
+    fun writeConfirmed(id: String, rows: List<RecoveryCandidate>) {
+        if (rows.isNotEmpty() && rows.all { it.sessionId == id }) dispatch(Command.WriteConfirmed(rows.toList()))
+    }
+    fun writePreview(frozen: RecoveryPreview) = dispatch(Command.WritePreview(frozen))
+
+    private fun dispatch(command: Command): Boolean =
         try {
-            MediaRecoveryService.start(getApplication(),MediaRecoveryService.Command(action,id,frozen))
+            MediaRecoveryService.start(getApplication(),command)
+            error.value = ""
             preview.value = null
             selected.value = emptyList()
-        } catch (e: Exception) { error.value = e.localizedMessage.orEmpty() }
-    }
+            true
+        } catch (e: Exception) {
+            error.value = e.localizedMessage.orEmpty()
+            false
+        }
+
     fun pause() { val app = getApplication<Application>(); app.stopService(Intent(app,MediaRecoveryService::class.java)) }
     fun report(uri: Uri) = perform {
         val sessions = dao.sessions()

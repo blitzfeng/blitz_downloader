@@ -50,6 +50,7 @@ class LikedBrowseCheckpointTest {
         override suspend fun existingAwemeIds(sourceKey: String, awemeIds: List<String>) = emptyList<String>()
         override suspend fun insertIgnoreItems(items: List<LikedListIndexItemEntity>) = Unit
         override suspend fun deleteItems(sourceKey: String) = Unit
+        override suspend fun refreshRecoveryMetadata(rows: List<com.blitz.downloader.data.db.LikedRecoveryObservation>) = Unit
         override suspend fun updateMedia(sourceKey: String, id: String, isPhoto: Boolean, coverUrl: String?, mediaUrl: String?, photos: String) = Unit
     }
 }

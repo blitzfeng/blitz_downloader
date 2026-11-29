@@ -3,6 +3,12 @@ package com.blitz.downloader.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import android.net.Uri
+import com.blitz.downloader.data.RecoveryListSource
+import com.blitz.downloader.data.LoadedRecoveryPage
+import com.blitz.downloader.data.ListPageRecovery
+import com.blitz.downloader.data.RecoveryPageTotals
+import com.blitz.downloader.model.RecoveryNames
 import com.blitz.downloader.BlitzApp
 import com.blitz.downloader.api.AwemeItem
 import com.blitz.downloader.api.AwemeMapper
@@ -36,6 +42,10 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -93,6 +103,167 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
     private val imageSelections = mutableMapOf<String, Set<Int>>()
 
     private var hideDownloaded: Boolean = false
+    private val recoveryRepo get() = getApplication<BlitzApp>().mediaRecovery
+    private var recovery = ListRecoveryPanel()
+    private var recoveryIndex: ListPageRecovery? = null
+    private val recoveryWork = Mutex()
+    private val flagRefresh = Mutex()
+    private var preparation: Job? = null
+    @Volatile private var recoveryGeneration = 0L
+    private var matching: Job? = null
+    private val loadedPages = mutableListOf<LoadedRecoveryPage>()
+    private var backgroundPages: List<LoadedRecoveryPage>? = null
+    private var nextLocalPage = 0
+    private var sourceRevision = 0L
+    private val browseListService get() = getApplication<BlitzApp>().browseListService
+
+    internal val indexedRecovery by lazy {
+        LikedRecoveryController(viewModelScope, recoveryRepo) { page, result ->
+            emit(ListDownloadEvent.IndexMatchCompleted(page, result))
+            if (result.added > 0) viewModelScope.launch { refreshAfterRecovery() }
+        }
+    }
+
+    fun setRecoveryEnabled(enabled: Boolean) {
+        if (enabled == recovery.enabled) return
+        if (enabled) indexedRecovery.stop()
+        backgroundPages = null
+        cancelMatching()
+        preparation?.cancel()
+        preparation = null
+        recoveryIndex = null
+        recovery = ListRecoveryPanel(enabled = enabled)
+        if (enabled) prepareRecovery() else publish()
+    }
+
+    /** 用户明确提交已经显示的分页。后来的响应只留在普通浏览缓存，等待下一次提交。 */
+    fun matchBrowsedPages() {
+        if (recovery.enabled || backgroundPages != null || nextLocalPage >= loadedPages.size) return
+        backgroundPages = loadedPages.toList()
+        if (recoveryIndex != null && recovery.ready) processLoadedPages() else prepareRecovery()
+    }
+
+    fun stopBackgroundMatch() {
+        if (backgroundPages == null) return
+        backgroundPages = null
+        cancelMatching()
+        preparation?.cancel()
+        preparation = null
+        recoveryIndex = null
+        recovery = ListRecoveryPanel()
+        publishRecoveryProgress()
+    }
+
+    private fun cancelMatching() {
+        recoveryGeneration++
+        matching?.cancel()
+        matching = null
+    }
+
+    fun recoverySourceChanged(keepIndexOwner: String? = null) {
+        indexedRecovery.clear(keepIndexOwner)
+        sourceRevision++
+        stopBackgroundMatch()
+        loadedPages.clear()
+        nextLocalPage = 0
+        cancelMatching()
+        recovery = ListRecoveryPanel(enabled = recovery.enabled, ready = recovery.ready, preparing = recovery.preparing,
+            error = recovery.error.takeUnless { recovery.ready })
+        publishRecoveryProgress()
+    }
+
+    // 换源或关闭后，等待旧任务释放本地扫描与写回资源。浏览协程不持有此锁。
+    private suspend fun <T> localRecoveryIO(block: suspend () -> T): T = withContext(Dispatchers.IO) {
+        recoveryWork.withLock { block() }
+    }
+
+    fun prepareRecovery(tree: Uri? = null, rescan: Boolean = false) {
+        if ((!recovery.enabled && backgroundPages == null) || preparation?.isActive == true) return
+        cancelMatching()
+        if (rescan && backgroundPages == null) nextLocalPage = 0
+        recoveryIndex = null
+        recovery = ListRecoveryPanel(enabled = recovery.enabled, preparing = true)
+        publish()
+        preparation = viewModelScope.launch {
+            try {
+                recoveryIndex = localRecoveryIO {
+                    tree?.let(recoveryRepo.access::grant)
+                    recoveryRepo.initialize()
+                    recoveryRepo.access.list(RecoveryNames.root)
+                    if (rescan || recoveryRepo.dao.lastCompleteScan() == null) recoveryRepo.scan()
+                    val session = checkNotNull(recoveryRepo.dao.lastCompleteScan()).sessionId
+                    ListPageRecovery.open(recoveryRepo, session)
+                }
+                recovery = recovery.copy(ready = true, preparing = false)
+                publish()
+                processLoadedPages()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                recovery = recovery.copy(preparing = false, error = e.message ?: "无法准备本地索引")
+                publish()
+            }
+        }
+    }
+
+    fun retryRecoveryPage() {
+        if (recovery.error == null || !recovery.ready) return
+        recovery = recovery.copy(error = null)
+        processLoadedPages()
+    }
+
+    /** 普通浏览提交固定批次；离线入口使用当前缓存。两种本地任务共用一个顺序写回器。 */
+    private fun processLoadedPages() {
+        val pages = backgroundPages ?: loadedPages.toList().takeIf { recovery.enabled } ?: return
+        if (!recovery.ready || recovery.error != null || matching?.isActive == true) return
+        val index = recoveryIndex ?: return
+        if (nextLocalPage >= pages.size) return
+        val generation = recoveryGeneration
+        matching = viewModelScope.launch {
+            val guard = { check(generation == recoveryGeneration) { "本次恢复已结束" } }
+            try {
+                val claims = localRecoveryIO { index.batchClaims(pages) }
+                while (nextLocalPage < pages.size) {
+                    val page = pages[nextLocalPage]
+                    recovery = recovery.copy(page = nextLocalPage + 1, total = page.items.size,
+                        processed = 0, writing = false, totals = null)
+                    publishRecoveryProgress()
+                    val totals = localRecoveryIO {
+                        index.process(page, guard, claims) { count, writing ->
+                            withContext(Dispatchers.Main) {
+                                guard()
+                                recovery = recovery.copy(processed = count, writing = writing)
+                                publishRecoveryProgress()
+                            }
+                        }
+                    }
+                    guard()
+                    nextLocalPage++
+                    recovery = recovery.copy(totals = totals, writing = false)
+                    publishRecoveryProgress()
+                    emit(ListDownloadEvent.RecoveryPageCompleted(nextLocalPage, totals))
+                    if (totals.added > 0) refreshAfterRecovery()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                if (generation == recoveryGeneration) {
+                    recovery = recovery.copy(writing = false, error = e.message ?: "本页恢复失败")
+                }
+            } finally {
+                if (generation == recoveryGeneration) {
+                    matching = null
+                    if (nextLocalPage >= pages.size) backgroundPages = null
+                    publishRecoveryProgress()
+                }
+            }
+        }
+    }
+
+    private suspend fun refreshAfterRecovery() {
+        try {
+            reapplyDownloadedFlags(readOnly = true)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { emit(ListDownloadEvent.ListLoadFailed("本页匹配已完成，下载标记刷新失败：${e.message.orEmpty()}")) }
+    }
 
     /**
      * 是否处于「查看 TA 的 Post」模式。
@@ -168,6 +339,18 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
         get() = (getApplication<Application>() as BlitzApp).likedListIndexRepository
 
     init {
+        viewModelScope.launch {
+            recoveryRepo.dao.authorAliases().distinctUntilChanged().drop(1).collect {
+                cancelMatching()
+                preparation?.cancel()
+                preparation = null
+                backgroundPages = null
+                recoveryIndex = null
+                nextLocalPage = 0
+                recovery = ListRecoveryPanel(enabled = recovery.enabled)
+                if (recovery.enabled) prepareRecovery() else publishRecoveryProgress()
+            }
+        }
         // 下载服务写库成功后就地刷新列表（打角标 + 取消勾选）。
         // 收集放在 ViewModel 里：它比 Fragment 活得久，页面重建期间不会漏事件。
         // 但**不能**因此删掉 onScreenResumed 的整表回查——进程被杀的场景仍然存在。
@@ -375,6 +558,7 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
      * @param rawUrl 地址栏原始输入（收藏夹模式下不使用）。
      */
     fun parseAndLoad(rawUrl: String?, kind: ListKindChoice) {
+        if (recovery.enabled) return
         if (kind == ListKindChoice.CollectsFolder) {
             if (DouyinApiClient.globalCookie.isNullOrBlank()) {
                 emit(ListDownloadEvent.NeedLoginForCollection)
@@ -441,6 +625,7 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadNextListPage() {
+        if (recovery.enabled) return
         if (likedIndexOwnerSecUserId != null) {
             // 本地缓存耗尽但服务端 cursor 尚可续拉时，也必须进入 loadLikedIndexPage。
             if (!canLoadMore()) return
@@ -467,11 +652,14 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 滚动分页的前置判定：Fragment 的滚动监听里先问这个，避免每次滚动都进协程。 */
     fun canLoadMore(): Boolean =
-        if (likedIndexOwnerSecUserId != null) !likedBrowseSwitching && likedBrowseRestore == null && !listLoadingMore && (likedIndexOffset < likedIndexTotal || likedIndexHasMore)
+        if (recovery.enabled) false
+        else if (likedIndexOwnerSecUserId != null) !likedBrowseSwitching && likedBrowseRestore == null && !listLoadingMore && (likedIndexOffset < likedIndexTotal || likedIndexHasMore)
         else listApiMode != ListApiMode.None && !listLoadingMore && listHasMore
 
     /** 一个入口完成首次加载或恢复；只有显式重置才清除已有记录。 */
     fun continueLikedBrowse(rawUrl: String?, reset: Boolean = false) {
+        if (recovery.enabled) setRecoveryEnabled(false)
+        if (reset) indexedRecovery.clear()
         val raw = rawUrl?.trim().orEmpty()
         if (raw.isBlank()) { emit(ListDownloadEvent.UrlInputEmpty); return }
         listLoadJob?.cancel()
@@ -504,7 +692,7 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
         anchorSaveJob?.join()
         val session = likedIndexRepo.session(owner) ?: return
         val anchorIndex = likedIndexRepo.anchorIndex(owner, session).coerceAtMost((count - 1).coerceAtLeast(0))
-        resetListBatchState(ListApiMode.UserLike, owner, null)
+        resetListBatchState(ListApiMode.UserLike, owner, null, keepIndexOwner = owner)
         likedIndexOffset = com.blitz.downloader.data.LikedBrowsePosition.windowStart(anchorIndex)
         likedIndexOwnerSecUserId = owner // reset only clears transient UI state; index identity remains explicit.
         likedIndexTotal = count
@@ -552,10 +740,16 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
         com.blitz.downloader.data.LikedIndexMedia.restore(item)
 
     private suspend fun runCollectsFolderPickFlow() {
+        if (recovery.enabled) return
         status = ListStatus.CollectsLoading
         publish()
-        val folders = DouyinListApi.fetchAllCollectsFolders().getOrElse { e ->
+        val folders = DouyinListApi.fetchAllCollectsFolders(browseListService).getOrElse { e ->
             handleListLoadError(e) { runCollectsFolderPickFlow() }
+            return
+        }
+        if (recovery.enabled) {
+            status = ListStatus.Idle
+            publish()
             return
         }
         if (folders.isEmpty()) {
@@ -569,6 +763,7 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 用户在收藏夹选择弹窗里选定某个收藏夹。 */
     fun onCollectsFolderPicked(folder: DouyinCollectsFolderRow) {
+        if (recovery.enabled) return
         resetListBatchState(
             ListApiMode.CollectsVideo,
             secUserId = null,
@@ -585,7 +780,9 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
         secUserId: String?,
         mixId: String?,
         collectsId: String? = null,
+        keepIndexOwner: String? = null,
     ) {
+        recoverySourceChanged(keepIndexOwner)
         listApiMode = mode
         listSecUserId = secUserId
         listMixId = mixId
@@ -619,36 +816,40 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 隐藏已下载后可见项不足一屏且还有下一页时，需要自动多拉几页。 */
     private fun needsAutoFillMorePages(): Boolean =
-        hideDownloaded &&
+        !recovery.enabled && hideDownloaded &&
             listApiMode != ListApiMode.None &&
             listHasMore &&
             visibleItems().size < AUTO_FILL_MIN_VISIBLE
 
     /** 拉取单页；返回 false 表示未加载（重入/参数缺失）或加载失败，调用方不应继续续拉。 */
     private suspend fun fetchListPageOnce(isFirstPage: Boolean): Boolean {
-        if (listLoadingMore) return false
+        if (recovery.enabled || listLoadingMore) return false
         listLoadingMore = true
         var ok = false
         try {
             status = ListStatus.Loading
             publish()
+            val snapshotRevision = sourceRevision
+            val eligible = listApiMode == ListApiMode.UserPost || listApiMode == ListApiMode.UserLike || listApiMode == ListApiMode.UserCollection ||
+                listApiMode == ListApiMode.CollectsVideo
+            val scope = if (eligible) recoveryRepo.scope() else ""
+            val source = listOfNotNull(listApiMode.name, listCollectsId ?: listSecUserId).joinToString("/") + " · " + cursorFor(isFirstPage)
+            val listSource = RecoveryListSource(listSourceTypeForCurrentMode(), listCollectsId.orEmpty(), listCollectsName)
             val result = when (listApiMode) {
                 ListApiMode.UserPost -> {
                     val sid = listSecUserId ?: return false
-                    DouyinListApi.fetchUserPostPage(
-                        secUserId = sid,
-                        maxCursor = cursorFor(isFirstPage),
-                    )
+                    getApplication<BlitzApp>().browseAuthorPosts(sid, cursorFor(isFirstPage))
                 }
                 ListApiMode.UserLike -> {
                     val sid = listSecUserId ?: return false
                     DouyinListApi.fetchUserLikePage(
+                        service = browseListService,
                         secUserId = sid,
                         maxCursor = cursorFor(isFirstPage),
                     )
                 }
                 ListApiMode.UserCollection ->
-                    DouyinListApi.fetchUserCollectionPage(cursor = cursorFor(isFirstPage))
+                    DouyinListApi.fetchUserCollectionPage(cursor = cursorFor(isFirstPage), service = browseListService)
                 ListApiMode.MixAweme -> {
                     val mid = listMixId ?: return false
                     DouyinListApi.fetchMixAwemePage(mixId = mid, cursor = cursorFor(isFirstPage))
@@ -657,11 +858,13 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
                     val cid = listCollectsId ?: return false
                     DouyinListApi.fetchCollectsVideoPage(
                         collectsId = cid,
+                        service = browseListService,
                         cursor = cursorFor(isFirstPage),
                     )
                 }
                 ListApiMode.None -> return false
             }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             val preferredResolution = AppSettings.getVideoQualityPreference(getApplication()).targetResolution
             result.fold(
                 onSuccess = { page ->
@@ -677,6 +880,11 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
                     reapplyDownloadedFlags()
                     status = loadedStatus()
                     publish()
+                    if (eligible && snapshotRevision == sourceRevision) {
+                        loadedPages += LoadedRecoveryPage.capture(page.items, source, scope, listSource)
+                        publishRecoveryProgress()
+                        if (recovery.enabled) processLoadedPages()
+                    }
                     ok = true
                 },
                 onFailure = { e ->
@@ -685,6 +893,7 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
             )
         } finally {
             listLoadingMore = false
+            publish()
         }
         return ok
     }
@@ -742,20 +951,21 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
     // 已下载标记
     // -----------------------------------------------------------------------
 
-    private suspend fun reapplyDownloadedFlags() {
-        if (items.isEmpty()) return
-        val ids = items.map { it.id }
+    private suspend fun reapplyDownloadedFlags(readOnly: Boolean = false) = flagRefresh.withLock {
+        if (items.isEmpty()) return@withLock
+        val ids = items.map { it.id }.toSet()
         val downloaded = withContext(Dispatchers.IO) {
-            downloadedRepo.getDownloadedAwemeIdSet(ids)
+            downloadedRepo.getDownloadedAwemeIdSet(ids.toList())
         }
         val likedDownloadedIds = items.filter { it.id in downloaded && it.userDigged == 1 }.map { it.id }
-        if (likedDownloadedIds.isNotEmpty()) {
+        if (!readOnly && !recovery.enabled && likedDownloadedIds.isNotEmpty()) {
             withContext(Dispatchers.IO) {
                 downloadedRepo.ensureLikeRelationForAwemeIds(likedDownloadedIds)
             }
         }
         for (i in items.indices) {
             val v = items[i]
+            if (v.id !in ids) continue
             val isDl = v.id in downloaded
             if (v.isDownloaded != isDl) items[i] = v.copy(isDownloaded = isDl)
             if (isDl) {
@@ -763,7 +973,7 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
                 imageSelections.remove(v.id)
             }
         }
-        if (listApiMode != ListApiMode.None && status !is ListStatus.Loading) status = loadedStatus()
+        if (status is ListStatus.Loaded) status = loadedStatus()
         publish()
     }
 
@@ -833,17 +1043,7 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
             else -> AppConfig.MY_SEC_USER_ID
         }
         val metas = downloadable.associate { item ->
-            val userRelation = when (listApiMode) {
-                ListApiMode.UserLike ->
-                    DownloadedVideoRepository.buildUserRelationFromLike(item.collectStat)
-                ListApiMode.UserCollection ->
-                    DownloadedVideoRepository.buildUserRelationFromCollection(item.userDigged, "collect")
-                ListApiMode.CollectsVideo ->
-                    DownloadedVideoRepository.buildUserRelationFromCollection(item.userDigged, folderName)
-                ListApiMode.UserPost, ListApiMode.MixAweme ->
-                    DownloadedVideoRepository.buildUserRelationFromPost(item.userDigged, item.collectStat)
-                else -> ""
-            }
+            val userRelation = DownloadedVideoRepository.listUserRelation(sourceType, item.userDigged, item.collectStat, folderName)
             item.id to DownloadRecordMeta(
                 downloadType = sourceType,
                 userName = item.authorNickname,
@@ -1054,6 +1254,17 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
         hidden = if (hideDownloaded) items.count { it.isDownloaded } else 0,
     )
 
+    private fun recoveryPanel() = recovery.copy(
+        cachedPages = backgroundPages?.size ?: loadedPages.size,
+        backgroundActive = backgroundPages != null,
+        availablePages = if (recovery.enabled || backgroundPages != null) 0 else loadedPages.size - nextLocalPage,
+        canRetry = recovery.ready && recovery.error != null && matching?.isActive != true,
+    )
+
+    private fun publishRecoveryProgress() {
+        _uiState.value = _uiState.value.copy(recovery = recoveryPanel())
+    }
+
     private fun publish() {
         val visible = visibleItems()
         val selectedCount = items.count { it.id in selectedIds }
@@ -1069,6 +1280,7 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
             selectedCount = selectedCount,
             hiddenCount = if (hideDownloaded) items.count { it.isDownloaded } else 0,
             hideDownloaded = hideDownloaded,
+            recovery = recoveryPanel(),
             isAuthorPostsMode = authorPostsMode,
             isUserPostMode = listApiMode == ListApiMode.UserPost,
             canDownload = selectedCount > 0,
@@ -1123,7 +1335,26 @@ sealed interface ListStatus {
 
 data class LikedBrowseRestore(val token: Long, val awemeId: String?, val sourcePosition: Long?, val offsetPx: Int)
 
+data class ListRecoveryPanel(
+    val enabled: Boolean = false,
+    val preparing: Boolean = false,
+    val ready: Boolean = false,
+    val page: Int = 0,
+    val total: Int = 0,
+    val processed: Int = 0,
+    val writing: Boolean = false,
+    val totals: RecoveryPageTotals? = null,
+    val error: String? = null,
+    val canRetry: Boolean = false,
+    val cachedPages: Int = 0,
+    val backgroundActive: Boolean = false,
+    val availablePages: Int = 0,
+) {
+    val visible get() = enabled || backgroundActive || availablePages > 0 || totals != null
+}
+
 data class ListDownloadUiState(
+    val recovery: ListRecoveryPanel = ListRecoveryPanel(),
     val likedBrowseRestore: LikedBrowseRestore? = null,
     val visibleItems: List<VideoItemUiModel> = emptyList(),
     val totalCount: Int = 0,
@@ -1150,6 +1381,8 @@ enum class CookiePasteResult { CLIPBOARD_EMPTY, OK, INVALID }
 
 /** ViewModel 主动发起的一次性事件（导航 / 弹窗 / 提示）。 */
 sealed interface ListDownloadEvent {
+    data class IndexMatchCompleted(val page: Int, val result: com.blitz.downloader.data.IndexMatchProgress) : ListDownloadEvent
+    data class RecoveryPageCompleted(val page: Int, val totals: RecoveryPageTotals) : ListDownloadEvent
     data class CookieSynced(val result: CookieSyncResult) : ListDownloadEvent
     data class CookiePasted(val result: CookiePasteResult) : ListDownloadEvent
     data class ShowPhotoSelection(

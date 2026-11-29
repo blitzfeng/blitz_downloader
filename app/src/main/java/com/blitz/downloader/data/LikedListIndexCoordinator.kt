@@ -67,27 +67,38 @@ class LikedListIndexCoordinator(private val repository: LikedListIndexRepository
     ): LikedListIndexSessionEntity {
         var session = initial
         if (session.state == LikedListIndexSessionState.RUNNING) {
+            val scope = repository.observationScope()
             val cursor = session.nextCursor
             val page = DouyinListApi.fetchUserLikePage(session.ownerSecUserId, cursor, PAGE_SIZE)
                 .getOrElse { return requireRecovery(session, it.message ?: "请求点赞列表失败") }
             LikedListIndexPolicy.continuationError(cursor, page.nextCursor, page.items.size, page.hasMore)
                 ?.let { return requireRecovery(session, it) }
-            session = checkpoint(session, page)
+            session = checkpoint(session, page, scope.takeIf { it == repository.observationScope() }.orEmpty())
             onCheckpoint(session)
         }
         return session
     }
 
-    private suspend fun checkpoint(
+    internal suspend fun checkpoint(
         old: LikedListIndexSessionEntity,
         page: DouyinListPage,
+        scope: String,
     ): LikedListIndexSessionEntity {
         val stable = page.items.mapNotNull { aweme -> AwemeMapper.resolveStableAwemeId(aweme).takeIf { it.isNotBlank() }?.let { aweme to it } }
         val known = repository.existingIds(old.ownerSecUserId, stable.map { it.second })
         val insertIds = LikedListIndexPolicy.newIds(stable.map { it.second }, known)
         val awemesById = stable.associate { it.second to it.first }
-        val inserts = insertIds.mapIndexed { index, id -> awemesById.getValue(id).toIndexItem(old.sourceKey, id, old.nextSourcePosition + index) }
-            .toList()
+        val now = System.currentTimeMillis()
+        val gson = com.google.gson.Gson()
+        fun observed(id: String, position: Long): LikedListIndexItemEntity {
+            val item = awemesById.getValue(id)
+            return item.toIndexItem(old.sourceKey, id, position).copy(
+                recoveryScope = scope, recoveryObservedAt = now,
+                recoveryDetailJson = item.listRecoveryDetail()?.let(gson::toJson),
+            )
+        }
+        val inserts = insertIds.mapIndexed { index, id -> observed(id, old.nextSourcePosition + index) }
+        val overlaps = known.map { observed(it, 0) }
         val expectedCount = old.indexedCount + inserts.size
         val terminal = LikedListIndexPolicy.terminalState(page.hasMore)
         return old.copy(
@@ -97,7 +108,7 @@ class LikedListIndexCoordinator(private val repository: LikedListIndexRepository
             indexedCount = expectedCount,
             lastSuccessfulPageAtMillis = System.currentTimeMillis(),
             recoveryError = null,
-        ).also { repository.checkpoint(it, inserts) }
+        ).also { repository.checkpoint(it, inserts, overlaps) }
     }
 
     private suspend fun requireRecovery(session: LikedListIndexSessionEntity, reason: String): LikedListIndexSessionEntity =

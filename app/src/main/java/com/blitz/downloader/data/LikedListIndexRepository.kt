@@ -1,13 +1,11 @@
 package com.blitz.downloader.data
 
-import android.content.Context
 import com.blitz.downloader.data.db.AppDatabase
-import com.blitz.downloader.data.db.LikedListIndexDao
 import com.blitz.downloader.data.db.LikedListIndexItemEntity
 import com.blitz.downloader.data.db.LikedListIndexSessionEntity
 
-class LikedListIndexRepository(context: Context) {
-    private val dao: LikedListIndexDao = AppDatabase.getInstance(context).likedListIndexDao()
+class LikedListIndexRepository(db: AppDatabase, internal val observationScope: () -> String) {
+    private val dao = db.likedListIndexDao()
 
     fun sourceKey(ownerSecUserId: String, collectionId: String? = null): String =
         likedListIndexSourceKey(ownerSecUserId, collectionId)
@@ -17,8 +15,9 @@ class LikedListIndexRepository(context: Context) {
         dao.getBySourceOrder(sourceKey(ownerSecUserId), limit, offset)
     suspend fun createTimeOrder(ownerSecUserId: String, limit: Int, offset: Int) =
         dao.getByCreateTimeAsc(sourceKey(ownerSecUserId), limit, offset)
-    suspend fun checkpoint(session: LikedListIndexSessionEntity, items: List<LikedListIndexItemEntity>) =
-        dao.checkpointPage(session, items)
+    suspend fun checkpoint(session: LikedListIndexSessionEntity, items: List<LikedListIndexItemEntity>,
+                           overlaps: List<LikedListIndexItemEntity> = emptyList()) =
+        dao.checkpointPage(session, items, overlaps)
     suspend fun replace(session: LikedListIndexSessionEntity) = dao.replaceSession(session)
     suspend fun existingIds(ownerSecUserId: String, awemeIds: List<String>): Set<String> =
         dao.existingAwemeIds(sourceKey(ownerSecUserId), awemeIds).toSet()

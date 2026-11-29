@@ -88,7 +88,12 @@ class RecoveryDocumentsTest {
         val path = RecoveryNames.root + "/videos/example.mp4"
         assertEquals(video.length(),access.list(RecoveryNames.root + "/videos").single().size)
         assertArrayEquals(sample,access.stream(path).use { it.readBytes() })
+        val videoUri = access.uri(path)
+        assertTrue(com.blitz.downloader.util.VideoFrameExtractor.analysisCover(context, null, videoUri)!!.isNotEmpty())
+        assertTrue(com.blitz.downloader.util.VideoFrameExtractor.extract(context, videoUri, null).isNotEmpty())
         assertTrue(access.videoSize(path)!!.width > 0)
+        val missing = runCatching { access.open(RecoveryNames.root + "/videos/已移走.mp4").close() }.exceptionOrNull()
+        assertTrue(missing is MissingRecoveryMedia && missing.message.orEmpty().contains("已移走.mp4"))
         verifySamplingCancellation(access,fixture,root,path)
         val db = AppDatabase.open(app,"docs-${UUID.randomUUID()}.db")
         try {
@@ -127,7 +132,7 @@ class RecoveryDocumentsTest {
             val manifest = File(root,"recovery-backups/operation/batch/recovery-manifest.json")
             assertTrue(manifest.isFile)
             val dbFile = File(manifest.parentFile,"blitz_downloader.db")
-            assertEquals(32, DatabaseSnapshot.validate(dbFile).version)
+            assertEquals(36, DatabaseSnapshot.validate(dbFile).version)
             val moved = File(manifest.parentFile,"moved-fixture.db")
             assertTrue(dbFile.renameTo(moved))
             assertTrue(runCatching { backup.verify(published) }.isFailure)

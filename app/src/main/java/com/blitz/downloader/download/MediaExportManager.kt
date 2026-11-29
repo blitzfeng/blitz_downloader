@@ -1,5 +1,6 @@
 package com.blitz.downloader.download
 
+import com.blitz.downloader.model.hasUnknownHistory
 import android.content.Context
 import android.media.MediaScannerConnection
 import android.os.Environment
@@ -93,7 +94,7 @@ object MediaExportManager {
         val out = ArrayList<ExportFile>()
         for (e in entities) {
             if (e.filePath.isBlank()) continue
-            if (e.downloadType == com.blitz.downloader.data.DownloadSourceType.RECOVERED) {
+            if (e.hasUnknownHistory) {
                 val record = checkNotNull(recovery.dao.provenance(e.awemeId)) { "缺少已确认文件清单" }
                 val inputs = recovery.gson.fromJson(record.inputsJson,com.blitz.downloader.model.RecoveryInputs::class.java)
                 for (path in inputs.members) {

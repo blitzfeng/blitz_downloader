@@ -13,6 +13,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.blitz.downloader.data.BatchReviewSelection
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.blitz.downloader.BlitzApp
@@ -51,6 +53,7 @@ data class TagReviewGroup(
 data class BatchTagReviewUiState(
     val isLoading: Boolean = true,
     val hasBatches: Boolean = false,
+    val fromSelection: Boolean = false,
     val allVideos: List<DownloadedVideoEntity> = emptyList(),
     val sessionVideos: List<DownloadedVideoEntity> = emptyList(),
     val analysisItems: List<BatchAnalysisItemEntity> = emptyList(),
@@ -85,12 +88,14 @@ sealed interface BatchTagReviewEvent {
     data class ActionFailed(val reason: String) : BatchTagReviewEvent
 }
 
-class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
+class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : AndroidViewModel(app) {
 
     private val db = (getApplication<Application>() as BlitzApp).database
     private val preferenceCases = AiPreferenceCases(db)
     private val batchDao = db.downloadBatchDao()
     private val sessionDao = db.batchAnalysisDao()
+    private val selectionKey = savedState.get<String>(BatchReviewSelection.EXTRA)
+    private var selectedIds: List<String>? = null
     private val stateMutex = Mutex()
     private val gson = Gson()
     private var loadedLatestBatchId: Long? = null
@@ -278,9 +283,9 @@ class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
 
     /** All state mutations and DB refreshes are serialized, including service updates. */
     private suspend fun reloadLocked() {
-        val batches = withContext(Dispatchers.IO) { batchDao.getRecentBatches(2) }
+        val batches = if (selectionKey == null) batchDao.getRecentBatches(2) else emptyList()
         val latestBatchId = batches.firstOrNull()?.id
-        loadedSourceBatchIds = batches.joinToString("|") { it.id.toString() }
+        loadedSourceBatchIds = selectionKey ?: batches.joinToString("|") { it.id.toString() }
         if (latestBatchId != loadedLatestBatchId) {
             loadedLatestBatchId = latestBatchId
             _uiState.value = _uiState.value.copy(excludedAwemeIds = emptySet(), editFilter = TagEditFilter.ALL, conflictingVideoIds = emptySet())
@@ -293,15 +298,14 @@ class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         val latest = batchVideos.getOrElse(0) { emptyList() }
-        val candidates = BatchReviewLogic.mergeBatchVideos(latest, batchVideos.getOrElse(1) { emptyList() })
         val storedSession = withContext(Dispatchers.IO) { sessionDao.latestSession() }
         var session = storedSession?.takeIf {
-            BatchReviewLogic.matchesLatestBatch(it.sourceBatchIds, latestBatchId)
+            matchesSource(it, latestBatchId)
         }
-        if (storedSession == null) {
+        if (selectionKey == null && storedSession == null) {
             // Upgrade compatibility: only known successful pending rows, never fabricated failures.
             val videos = batchVideos.flatten().distinctBy { it.awemeId }.filter { it.mediaType == "video" }
-            val rows = withContext(Dispatchers.IO) { pendingDao.getByAwemeIds(videos.map { it.awemeId }) }
+            val rows = withContext(Dispatchers.IO) { videos.map { it.awemeId }.chunked(500).flatMap { pendingDao.getByAwemeIds(it) } }
             if (rows.isNotEmpty()) {
                 val legacy = BatchAnalysisSessionEntity(java.util.UUID.randomUUID().toString(),
                     System.currentTimeMillis(), batches.joinToString("|") { it.id.toString() }, finished = true, isLegacy = true)
@@ -330,6 +334,14 @@ class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
         }
         currentSession = session
         val items = withContext(Dispatchers.IO) { session?.let { sessionDao.items(it.id) }.orEmpty() }
+        val candidates = if (selectionKey == null) {
+            BatchReviewLogic.mergeBatchVideos(latest, batchVideos.getOrElse(1) { emptyList() })
+        } else withContext(Dispatchers.IO) {
+            val ids = selectedIds ?: (BatchReviewSelection.read(getApplication(), selectionKey)
+                ?: items.map { it.awemeId }).also { selectedIds = it }
+            val byId = videoRepo.getByAwemeIds(ids).associateBy { it.awemeId }
+            ids.mapNotNull(byId::get).filter { it.mediaType == "video" }
+        }
         val currentVideos = withContext(Dispatchers.IO) { videoRepo.getByAwemeIds(items.map { it.awemeId }).associateBy { it.awemeId } }
         val sessionVideos = items.map { currentVideos[it.awemeId] ?: gson.fromJson(it.videoJson, DownloadedVideoEntity::class.java) }
         sessionPendingRows.clear()
@@ -344,7 +356,7 @@ class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
         val videoChanges = items.associate { it.awemeId to changesByAnalysis[it.analysisId].orEmpty() }
         val parentMap = withContext(Dispatchers.IO) { tagRepo.getParentMap() }
         val existing = withContext(Dispatchers.IO) {
-            videoTagDao.getTagsForVideos(sessionVideos.map { it.awemeId })
+            tagsForVideos(sessionVideos.map { it.awemeId })
                 .groupBy({ it.awemeId }, { it.tagName }).mapValues { it.value.toSet() }
         }
         // Results can arrive while an earlier group is already confirmed/skipped.
@@ -396,10 +408,10 @@ class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         _uiState.value = _uiState.value.copy(
-            hasBatches = batches.isNotEmpty(), allVideos = candidates, sessionVideos = sessionVideos,
+            fromSelection = selectionKey != null, hasBatches = batches.isNotEmpty(), allVideos = candidates, sessionVideos = sessionVideos,
             analysisItems = items, groups = groups, allTags = allTags, parentMap = parentMap,
             latestBatchCount = latest.count(BatchReviewLogic::isEligibleForAnalysis),
-            prevBatchUnlabeledCount = candidates.count { v -> latest.none { it.awemeId == v.awemeId } },
+            prevBatchUnlabeledCount = if (selectionKey != null) 0 else candidates.size - latest.count(BatchReviewLogic::isEligibleForAnalysis),
             excludedAwemeIds = _uiState.value.excludedAwemeIds.intersect(candidates.map { it.awemeId }.toSet()),
             videoExistingTags = existing,
             videoSuggestedTags = items.associate { it.awemeId to it.suggestedTags.split('|').filter(String::isNotBlank).toSet() },
@@ -407,6 +419,13 @@ class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
             isReviewCompleted = session?.isLegacy != true && BatchReviewLogic.isSessionReviewCompleted(items, session?.finished == true, allGroups),
         )
     }
+
+    private fun matchesSource(session: BatchAnalysisSessionEntity, latestBatchId: Long?): Boolean =
+        if (selectionKey != null) session.sourceBatchIds == selectionKey
+        else BatchReviewLogic.matchesLatestBatch(session.sourceBatchIds, latestBatchId)
+
+    private suspend fun tagsForVideos(ids: Collection<String>) =
+        ids.chunked(500).flatMap { videoTagDao.getTagsForVideos(it) }
 
     /** 手动入口保留；校验与标签保存共用锁，防止交错读取。 */
     fun validateTags() {
@@ -433,12 +452,12 @@ class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
                 val items = sessionDao.items(expectedSession.id)
                 // 排队期间可能有新下载、迟到的分析结果或其他页面改动审核状态。
                 if (session == null || session != expectedSession || !session.finished || session.isLegacy ||
-                    !BatchReviewLogic.matchesLatestBatch(session.sourceBatchIds, latestBatchId) ||
+                    !matchesSource(session, latestBatchId) ||
                     items != _uiState.value.analysisItems || items.isEmpty() || items.any { !it.isTerminal }
                 ) return@withTransaction null
 
                 val tags = tagRepo.getAvailableTagEntities()
-                val actualTags = videoTagDao.getTagsForVideos(items.map { it.awemeId }.distinct())
+                val actualTags = tagsForVideos(items.map { it.awemeId }.distinct())
                     .groupBy({ it.awemeId }, { it.tagName }).mapValues { it.value.toSet() }
                 val allowed = _uiState.value.videoTagChanges.mapValues { (_, changes) ->
                     changes.filter { it.action == "coexist" && it.reason.isNotBlank() }
@@ -480,7 +499,13 @@ class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
                 val oldSession = currentSession
                 var committed = false
                 try {
-                    db.withTransaction { block(); persistReview() }
+                    db.withTransaction {
+                        check(currentSession == null || sessionDao.latestSession()?.id == currentSession?.id) {
+                            "分析会话已更新，请重新打开"
+                        }
+                        block()
+                        persistReview()
+                    }
                     committed = true
                     // Once committed, a refresh failure must not roll back the in-memory decision.
                     val refreshed = try {
@@ -572,7 +597,7 @@ class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
 
                 if (selectedIds.isNotEmpty()) {
                     // 查询打标前已有标签，记录本次确认真正新追加的标签（含级联父标签），供撤销时精准回滚
-                    val beforeTags = videoTagDao.getTagsForVideos(selectedIds.toList())
+                    val beforeTags = tagsForVideos(selectedIds.toList())
                         .groupBy({ it.awemeId }, { it.tagName })
                         .mapValues { it.value.toSet() }
 
@@ -629,7 +654,7 @@ class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
 
                 // 若用户在撤销后取消了某些视频的勾选（纠偏排除误打标签的视频），将该标签从这些视频中删除
                 if (unselectedIds.isNotEmpty()) {
-                    videoTagDao.deleteTagFromVideos(unselectedIds, tagName)
+                    unselectedIds.chunked(500).forEach { videoTagDao.deleteTagFromVideos(it, tagName) }
                     unselectedIds.forEach { recordGroupSource(it, tagName, PreferenceSource.HUMAN_REMOVE) }
                 }
                 processedGroupNames.add(tagName)
@@ -649,7 +674,7 @@ class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
 
             withContext(Dispatchers.IO) {
                 if (tagName in autoProcessedGroupNames && groupVideoIds.isNotEmpty()) {
-                    videoTagDao.deleteTagFromVideos(groupVideoIds, tagName)
+                    groupVideoIds.chunked(500).forEach { videoTagDao.deleteTagFromVideos(it, tagName) }
                 }
                 groupVideoIds.forEach { recordGroupSource(it, tagName, PreferenceSource.SKIPPED) }
                 appliedCascadedTagsByGroup[tagName] = emptyMap()
@@ -673,12 +698,12 @@ class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 // 精准回滚本次确认写入的标签（包含子标签及其级联父标签）
                 val affectedVideoIds = mutableSetOf<String>()
-                val stillOwned = videoTagDao.getTagsForVideos(
+                val stillOwned = tagsForVideos(
                     removed.values.flatten().distinct(),
                 ).filter { it.tagName == tagName }.map { it.awemeId }.toSet()
                 for ((tag, ids) in cascadedAdded) {
                     if (ids.isNotEmpty()) {
-                        videoTagDao.deleteTagFromVideos(ids, tag)
+                        ids.chunked(500).forEach { videoTagDao.deleteTagFromVideos(it, tag) }
                         affectedVideoIds.addAll(ids)
                     }
                     // 如果该父标签此前因级联完全打标而自动进入已处理，连带解除其已处理状态
@@ -694,7 +719,7 @@ class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 if (affectedVideoIds.isNotEmpty()) {
-                    downloadedVideoDao.decrementTagEditCount(affectedVideoIds.toList())
+                    affectedVideoIds.chunked(500).forEach { downloadedVideoDao.decrementTagEditCount(it) }
                 }
                 groupVideoIds.forEach { id ->
                     recordGroupSource(id, tagName, PreferenceSource.SKIPPED, forceRevision = true)
@@ -738,7 +763,7 @@ class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun checkAndRecordFeedbacks() {
-        val pendingRows = pendingDao.getByAwemeIds(sessionPendingRows.keys)
+        val pendingRows = sessionPendingRows.keys.chunked(500).flatMap { pendingDao.getByAwemeIds(it) }
         if (pendingRows.isEmpty()) return
 
         val allTagEntities = tagRepo.getAvailableTagEntities()
@@ -773,7 +798,10 @@ class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
                     val videos = withContext(Dispatchers.IO) {
                         val ids = _uiState.value.allVideos.map { it.awemeId }
                         val fresh = videoRepo.getByAwemeIds(ids).associateBy { it.awemeId }
-                        BatchReviewLogic.filterVideosForAnalysis(ids.mapNotNull(fresh::get), _uiState.value.excludedAwemeIds)
+                        val rows = ids.mapNotNull(fresh::get)
+                        val excluded = _uiState.value.excludedAwemeIds
+                        if (selectionKey == null) BatchReviewLogic.filterVideosForAnalysis(rows, excluded)
+                        else rows.filter { it.mediaType == "video" && it.awemeId !in excluded }
                     }
                     if (videos.isEmpty()) {
                         _events.emit(BatchTagReviewEvent.ShowToast("没有待分析的视频"))
@@ -781,13 +809,13 @@ class BatchTagReviewViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     val session = BatchAnalysisSessionEntity(java.util.UUID.randomUUID().toString(), System.currentTimeMillis(),
                         loadedSourceBatchIds)
-                    val started = AiBatchAnalysisService.start(context, videos.map { it.awemeId }, session.id) {
+                    val started = AiBatchAnalysisService.start(context, videos.map { it.awemeId }, session.id, selectionKey) {
                         db.withTransaction {
                             sessionDao.saveSession(session)
                             sessionDao.saveItems(videos.mapIndexed { index, video ->
                                 BatchAnalysisItemEntity(session.id, video.awemeId, index, gson.toJson(video))
                             })
-                            pendingDao.deleteByAwemeIds(videos.map { it.awemeId })
+                            videos.map { it.awemeId }.chunked(500).forEach { pendingDao.deleteByAwemeIds(it) }
                         }
                     }
                     if (!started) {

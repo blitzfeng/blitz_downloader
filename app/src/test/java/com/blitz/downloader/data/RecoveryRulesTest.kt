@@ -24,6 +24,17 @@ class RecoveryRulesTest {
         assertFalse(RecoveryNames.shortLink("https://v.douyin.com.other.test/Test_id/"))
     }
 
+    @Test fun reviewingOldCandidateOnlyOffersTheExactLocalCover() {
+        val main = "${RecoveryNames.root}/videos/作者_描述.mp4"
+        val cover = "${RecoveryNames.root}/covers/作者_描述.jpg"
+        val wrong = "${RecoveryNames.root}/covers/作者_描述（1）.jpg"
+        val old = RecoveryInputs(main, listOf(main), wrong, coverOptions = listOf(cover, wrong))
+        val filtered = old.exactVideoCoverOptions()
+        assertNull(filtered.cover)
+        assertEquals(listOf(cover), filtered.coverOptions)
+        assertEquals(emptyList<String>(), old.copy(coverOptions = null).exactVideoCoverOptions().coverOptions)
+    }
+
     @Test fun independentFramesAndSamplesAreRequired() {
         assertEquals(0,framePairScore(listOf(0,-1),listOf(-1,0)))
         assertEquals(129,framePairScore(listOf(0,0),listOf(0,1)))

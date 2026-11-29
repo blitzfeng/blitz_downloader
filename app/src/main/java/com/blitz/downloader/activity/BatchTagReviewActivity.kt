@@ -2,7 +2,7 @@ package com.blitz.downloader.activity
 
 import com.blitz.downloader.ui.AiAnalysisLogSheet
 import android.os.Bundle
-import android.os.Environment
+import com.blitz.downloader.data.DownloadedMediaReadResolver
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -107,7 +107,6 @@ import com.blitz.downloader.viewmodel.TagEditFilter
 import com.blitz.downloader.viewmodel.TagReviewGroup
 import com.blitz.downloader.llm.TagChangeSuggestion
 import com.blitz.downloader.llm.TagChangeSuggestions
-import java.io.File
 
 /**
  * 批量下载后的 AI 标签整理页面（Compose / Material 3）。
@@ -243,10 +242,7 @@ fun BatchTagReviewScreen(
             },
             onDismiss = { editingVideo = null },
             onPlayVideo = {
-                val storageRoot = Environment.getExternalStorageDirectory()
-                @Suppress("DEPRECATION")
-                val file = File(storageRoot, targetVideo.filePath)
-                if (!file.exists()) {
+                if (DownloadedMediaReadResolver(context).status(targetVideo.filePath) != DownloadedMediaReadResolver.Status.READABLE) {
                     Toast.makeText(context, R.string.player_file_not_found, Toast.LENGTH_SHORT).show()
                 } else {
                     viewModel.markVideoWatched(targetVideo.awemeId)
@@ -264,10 +260,7 @@ fun BatchTagReviewScreen(
 
     val onPlayVideo: (TagReviewGroup, DownloadedVideoEntity) -> Unit = remember(viewModel, context) {
         { group, currentVideo ->
-            val storageRoot = Environment.getExternalStorageDirectory()
-            @Suppress("DEPRECATION")
-            val file = File(storageRoot, currentVideo.filePath)
-            if (!file.exists()) {
+            if (DownloadedMediaReadResolver(context).status(currentVideo.filePath) != DownloadedMediaReadResolver.Status.READABLE) {
                 Toast.makeText(context, R.string.player_file_not_found, Toast.LENGTH_SHORT).show()
             } else {
                 viewModel.markVideoWatched(currentVideo.awemeId)
@@ -346,7 +339,7 @@ fun BatchTagReviewScreen(
             } else if (uiState.allVideos.isEmpty() && uiState.sessionVideos.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = stringResource(R.string.batch_tag_review_empty),
+                        text = stringResource(if (uiState.fromSelection) R.string.review_selection_empty else R.string.batch_tag_review_empty),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -424,6 +417,7 @@ private fun BatchHeaderSection(
                             excludedCount,
                         )
                     }
+                    uiState.fromSelection -> stringResource(R.string.review_selected_count, totalCount)
                     else -> {
                         stringResource(
                             R.string.batch_tag_review_total_items,
@@ -471,7 +465,7 @@ private fun BatchHeaderSection(
                 ValidateTagsButton(uiState, onValidate, Modifier.testTag("review_validate"))
             }
 
-            if (uiState.isAnalyzing && uiState.analysisProgress.total > 0) {
+            if (uiState.isAnalyzing && uiState.analysisItems.any { !it.isTerminal } && uiState.analysisProgress.total > 0) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -934,9 +928,7 @@ private fun VideoItemThumbnail(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val storageRoot = Environment.getExternalStorageDirectory()
-    @Suppress("DEPRECATION")
-    val coverFile = File(storageRoot, video.coverPath)
+    val coverFile = remember(context, video.coverPath) { DownloadedMediaReadResolver(context).model(video.coverPath) }
 
     val borderColor = when {
         !isProcessed && isChecked -> MaterialTheme.colorScheme.primary
@@ -1244,8 +1236,7 @@ private fun CandidateCoverGridItem(
     onToggle: () -> Unit,
 ) {
     val context = LocalContext.current
-    val storageRoot = Environment.getExternalStorageDirectory()
-    val coverFile = File(storageRoot, video.coverPath)
+    val coverFile = remember(context, video.coverPath) { DownloadedMediaReadResolver(context).model(video.coverPath) }
 
     Box(
         modifier = Modifier
@@ -1430,9 +1421,7 @@ private fun SingleVideoTagEditSheet(
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val storageRoot = Environment.getExternalStorageDirectory()
-                @Suppress("DEPRECATION")
-                val coverFile = File(storageRoot, video.coverPath)
+                val coverFile = remember(context, video.coverPath) { DownloadedMediaReadResolver(context).model(video.coverPath) }
 
                 Box(
                     modifier = Modifier

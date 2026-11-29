@@ -70,6 +70,9 @@ interface DownloadedVideoDao {
     @Query("SELECT * FROM downloaded_videos WHERE awemeId = :awemeId LIMIT 1")
     suspend fun getByAwemeId(awemeId: String): DownloadedVideoEntity?
 
+    @Query("SELECT filePath FROM downloaded_videos WHERE filePath != '' UNION SELECT coverPath FROM downloaded_videos WHERE coverPath != ''")
+    suspend fun referencedMediaPaths(): List<String>
+
     @Query("SELECT * FROM downloaded_videos ORDER BY createdAtMillis DESC")
     suspend fun getAll(): List<DownloadedVideoEntity>
 

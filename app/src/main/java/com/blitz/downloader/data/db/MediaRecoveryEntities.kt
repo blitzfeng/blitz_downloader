@@ -70,6 +70,8 @@ data class RecoveryWork(
     val attempts: Int = 0,
     val httpCode: Int = 0,
     val elapsedMs: Long = 0,
+    /** 同账号已观察到的列表来源和抖音关系，独立于文件确认指纹。 */
+    val relationJson: String? = null,
 )
 
 @Entity(
@@ -162,3 +164,11 @@ data class RecoveryRecord(
     val inputsJson: String,
     val unknownHistory: String = "downloadTime,watched,exports,tagEdits",
 )
+
+/** 记录用户已提交的分页中出现过的昵称和作者 ID，同昵称可以对应多个账号。 */
+@Entity(tableName = "media_recovery_author", primaryKeys = ["nickname", "secUserId"])
+data class RecoveryAuthor(val nickname: String, val secUserId: String)
+
+/** 用户指定同一组旧文件名属于哪个作者，独立于分页观察到的昵称。 */
+@Entity(tableName = "media_recovery_author_alias", primaryKeys = ["fileAuthor"])
+data class RecoveryAuthorAlias(val fileAuthor: String, val nickname: String, val secUserId: String)

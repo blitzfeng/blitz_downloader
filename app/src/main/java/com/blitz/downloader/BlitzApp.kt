@@ -20,6 +20,11 @@ open class BlitzApp : Application() {
 
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
 
+    internal open suspend fun browseAuthorPosts(author: String, cursor: Long) =
+        com.blitz.downloader.api.DouyinListApi.fetchUserPostPage(author, cursor)
+
+    internal open val browseListService get() = com.blitz.downloader.api.DouyinApiClient.api
+
     open val mediaRecovery by lazy {
         val access = com.blitz.downloader.data.RecoveryMediaAccess(this)
         com.blitz.downloader.data.MediaRecoveryRepository(database, access,
@@ -35,10 +40,10 @@ open class BlitzApp : Application() {
         VideoTagRepository(this)
     }
 
-    val likedListIndexRepository: LikedListIndexRepository by lazy { LikedListIndexRepository(this) }
+    val likedListIndexRepository: LikedListIndexRepository by lazy { LikedListIndexRepository(database) { mediaRecovery.scope() } }
 
     /** 复用 AI repository；Gemini/Vertex 的 HTTP 客户端由 provider 内部共享。 */
-    val aiTagSuggestionRepository: AiTagSuggestionRepository by lazy {
+    open val aiTagSuggestionRepository: AiTagSuggestionRepository by lazy {
         AiTagSuggestionRepository(this)
     }
 
