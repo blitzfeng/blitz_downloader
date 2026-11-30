@@ -3,11 +3,23 @@ package com.blitz.downloader.activity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.*
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.ViewMatchers.withContentDescription
+import androidx.test.espresso.matcher.ViewMatchers.withId
+import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.platform.app.InstrumentationRegistry
 import com.blitz.downloader.BlitzApp
+import com.blitz.downloader.R
+import com.blitz.downloader.viewmodel.ListDownloadViewModel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import com.blitz.downloader.data.db.RecoveryAuthor
+import com.blitz.downloader.data.db.RecoveryCandidate
+import com.blitz.downloader.data.db.RecoveryWork
+import com.blitz.downloader.model.RecoveryInputs
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -16,21 +28,88 @@ import java.io.File
 class MediaRecoveryScreenTest {
     @get:Rule val screen = createAndroidComposeRule<MediaRecoveryActivity>()
 
+    @Test fun unmatchedDeletionRequiresConfirmationInBothOrders() {
+        val app = screen.activity.application as com.blitz.downloader.RecoveryValidationApp
+        val dao = app.database.mediaRecoveryDao()
+        val path = "Download/bDouyin/videos/测试作者_重复（1）.mp4"
+        val file = File(app.fixture, path).also { it.parentFile!!.mkdirs(); it.writeText("合成重复作品") }
+        val remote = "remote-" + System.nanoTime()
+        val list = screen.onNode(hasScrollToIndexAction())
+        fun delete(key: String) {
+            val tag = "delete-unmatched-$key"
+            list.performScrollToNode(hasTestTag(tag))
+            screen.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
+        }
+        try {
+            val session = runBlocking {
+                app.mediaRecovery.scan()
+                dao.lastCompleteScan()!!.sessionId.also { id ->
+                    dao.insertWorks(listOf(RecoveryWork(id, remote)))
+                    dao.insert(RecoveryCandidate(id, remote, "", "{}", "", "", "REMOTE_ONLY"))
+                }
+            }
+            list.performScrollToNode(hasText("未匹配"))
+            screen.onNodeWithText("未匹配").performClick()
+            fun openFilePrompt() {
+                delete(path)
+                screen.waitUntil(20000) { screen.onAllNodesWithText("确认永久删除").fetchSemanticsNodes().isNotEmpty() }
+                screen.onNodeWithText(path).assertExists()
+                screen.onNodeWithText("播放视频核对").assertExists()
+            }
+            openFilePrompt()
+            screen.onNodeWithText("取消").performClick()
+            assertTrue(file.isFile)
+            assertNotNull(runBlocking { dao.file(session, path) })
+            openFilePrompt()
+            screen.onNodeWithText("确认永久删除").performClick()
+            screen.waitUntil(20000) { runBlocking { dao.file(session, path) == null } }
+            assertFalse(file.exists())
+            list.performScrollToNode(hasText("原顺序"))
+            screen.onNodeWithText("原顺序").performClick()
+            delete(remote)
+            screen.onNodeWithText("作品 ID · $remote").assertExists()
+            screen.onNodeWithText("确认移除记录").performClick()
+            screen.waitUntil(20000) { runBlocking { dao.work(session, remote) == null } }
+            assertEquals(0, runBlocking { dao.unmatchedCounts(session).first().remoteWorks })
+        } finally { file.delete() }
+    }
+
     @Test fun unmatchedTabShowsAuthorCountAndCanReturnToOriginalOrder() {
         val app = screen.activity.application as com.blitz.downloader.RecoveryValidationApp
-        val files = listOf("排序作者_一.mp4","排序作者_二.mp4","小作者_一.mp4").map { name ->
+        val files = ((1..51).map { "排序作者_作品$it.mp4" } + "小作者_一.mp4").map { name ->
             File(app.fixture, "${com.blitz.downloader.model.RecoveryNames.root}/videos/$name")
         }
         try {
             for (file in files) { file.parentFile!!.mkdirs(); file.writeText("排序样例") }
-            runBlocking { app.mediaRecovery.scan() }
+            val dao = app.database.mediaRecoveryDao()
+            val session = runBlocking {
+                app.mediaRecovery.scan()
+                dao.lastCompleteScan()!!.sessionId.also { id ->
+                    dao.insertWorks(listOf(RecoveryWork(id, "fixture-remote")))
+                    dao.insert(RecoveryCandidate(id, "fixture-remote", "", "{}", "", "", "REMOTE_ONLY"))
+                }
+            }
+            fun assertSummary(total: Int, local: Int, remote: Int) {
+                val summary = "未匹配共 $total 项 · 本地文件 $local 个 · 仅远端作品 $remote 个"
+                screen.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(summary))
+                screen.onNodeWithText(summary).assertExists()
+            }
+            assertSummary(53, 52, 1)
             screen.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("未匹配"))
             screen.onNodeWithText("未匹配").performClick()
-            screen.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("排序作者 · 未匹配视频 2 个"))
-            screen.onNodeWithText("排序作者 · 未匹配视频 2 个").assertExists()
+            screen.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("待关联库内作者 2 位"))
+            screen.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("排序作者 · 未匹配视频 51 个"))
             screen.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("原顺序"))
             screen.onNodeWithText("原顺序").performClick()
             screen.onNodeWithText("原顺序").assertIsSelected()
+            runBlocking {
+                val file = dao.unboundPaths(session).first().first()
+                dao.markReferenced(session, listOf(file.logicalPath))
+                val inputs = RecoveryInputs(file.logicalPath, listOf(file.logicalPath))
+                dao.insert(RecoveryCandidate(session, "fixture-remote", file.logicalPath,
+                    app.mediaRecovery.gson.toJson(inputs), "", "", "CONFIRMED"))
+            }
+            assertSummary(51, 51, 0)
         } finally { files.forEach { it.delete() } }
     }
 
@@ -73,8 +152,9 @@ class MediaRecoveryScreenTest {
         val dao = app.database.mediaRecoveryDao()
         val token = System.nanoTime().toString()
         val oldName = "旧昵称$token"
-        val chosen = RecoveryAuthor("新昵称$token", "第二个账号$token")
-        val other = chosen.copy(secUserId = "第一个账号$token")
+        val chosen = RecoveryAuthor("新昵称$token", "second-$token")
+        val other = chosen.copy(secUserId = "first-$token")
+        val nicknameOnly = RecoveryAuthor("仅昵称$token", "")
         val file = File(app.fixture, "${com.blitz.downloader.model.RecoveryNames.root}/videos/${oldName}_作品.mp4")
         file.parentFile!!.mkdirs()
         file.writeText("分组测试")
@@ -84,22 +164,46 @@ class MediaRecoveryScreenTest {
             screen.onNodeWithTag(tag).performClick()
         }
         fun alias() = runBlocking { dao.authorAliases().first().find { it.fileAuthor == oldName } }
+        val vm = screen.runOnIdle {
+            androidx.lifecycle.ViewModelProvider(screen.activity)[com.blitz.downloader.viewmodel.MediaRecoveryViewModel::class.java]
+        }
+        fun awaitAlias(id: String?) {
+            screen.waitUntil(20000) {
+                assertTrue(vm.error.value, vm.error.value.isEmpty())
+                alias()?.secUserId == id
+            }
+        }
         try {
-            runBlocking { dao.rememberAuthors(listOf(chosen, other)); app.mediaRecovery.scan() }
+            runBlocking { dao.rememberAuthors(listOf(chosen, other, nicknameOnly)); app.mediaRecovery.scan() }
             screen.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("未匹配"))
             screen.onNodeWithText("未匹配").performClick()
+            val posts = "author-posts-$oldName"
             open()
             screen.onNodeWithText("关闭").performClick()
             assertNull(alias())
             open()
             screen.onNodeWithText("搜索昵称或作者 ID").performTextInput(chosen.nickname)
             screen.onNodeWithText(other.secUserId).assertExists()
-            screen.onNodeWithText(chosen.secUserId).performClick()
-            screen.waitUntil(10000) { alias()?.secUserId == chosen.secUserId }
-            screen.onNodeWithText("已关联 · " + chosen.nickname).assertExists()
+            screen.onNodeWithText(chosen.secUserId).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            awaitAlias(chosen.secUserId)
+            screen.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(posts))
+            screen.onNodeWithTag(posts).performClick()
+            onView(withId(R.id.etUrlInput)).check(matches(withText(ListDownloadViewModel.authorPostsUrl(chosen.secUserId))))
+            screen.waitUntil(30000) { app.lastPostsAuthor == chosen.secUserId }
+            onView(withContentDescription("返回恢复页")).perform(click())
+            screen.waitUntil(30000) { screen.activityRule.scenario.state == androidx.lifecycle.Lifecycle.State.RESUMED }
+            screen.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(posts))
+            screen.onNodeWithTag(posts).assertIsDisplayed()
+            screen.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("待关联库内作者 0 位"))
+            open()
+            screen.onNodeWithText("搜索昵称或作者 ID").performTextInput(nicknameOnly.nickname)
+            screen.onNodeWithText("仅昵称，可按作者恢复").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            awaitAlias("")
+            screen.onNodeWithTag(posts).assertDoesNotExist()
             open()
             screen.onNodeWithText("解除关联").performClick()
-            screen.waitUntil(10000) { alias() == null }
+            awaitAlias(null)
+            screen.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("待关联库内作者 1 位"))
         } finally { file.delete() }
     }
 

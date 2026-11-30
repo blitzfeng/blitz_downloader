@@ -69,9 +69,9 @@ data class AuthorPostsRequest(
  * | [pendingDownloadListTab] | [com.blitz.downloader.fragment.DownloadFragment] | [consumePendingDownloadListTab] |
  * | [authorPostsRequest] | [com.blitz.downloader.fragment.ListDownloadFragment] | [consumeAuthorPostsRequest] |
  */
-class ShellNavViewModel : ViewModel() {
+class ShellNavViewModel(initialAuthor: AuthorPostsRequest? = null) : ViewModel() {
 
-    private val _authorPostsRequest = MutableStateFlow<AuthorPostsRequest?>(null)
+    private val _authorPostsRequest = MutableStateFlow(initialAuthor)
 
     /**
      * 待处理的作者作品请求。**唯一消费者**是

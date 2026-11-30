@@ -20,8 +20,11 @@ internal class ListPageRecovery private constructor(
             ListPageRecovery(repo, session, repo.dao.files(session), repo.dao.loadAuthorAliases())
     }
 
-    suspend fun checkAuthorAliases() {
+    private val indexedFileCount = files.size
+
+    suspend fun checkIndexCurrent() {
         check(aliases.rows == dao.authorAliases().first()) { "作者关联已变化，请重新提交匹配" }
+        check(dao.scannedFileCount(session) == indexedFileCount) { "扫描清单已变化，请重新打开列表匹配" }
     }
 
     private val index = ListRecoveryIndex(files, aliases)
@@ -73,7 +76,7 @@ internal class ListPageRecovery private constructor(
         val ready = mutableListOf<RecoveryCandidate>()
         var totals = RecoveryPageTotals()
         repo.exclusive {
-            checkAuthorAliases()
+            checkIndexCurrent()
             repo.completeSession(session)
             repo.gated(session) {
                 val existing = updateExisting(page, verify)

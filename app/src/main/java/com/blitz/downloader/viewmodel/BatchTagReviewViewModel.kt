@@ -11,6 +11,7 @@ import com.blitz.downloader.model.BatchReviewLogic
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import com.blitz.downloader.data.BatchReviewSelection
@@ -193,7 +194,10 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
             }
         }
         viewModelScope.launch {
-            combine(sessionDao.observeSession(), sessionDao.observeItems(), batchDao.observeRecentBatches()) { _, _, _ -> Unit }
+            combine(
+                sessionDao.observeSession(), sessionDao.observeItems(), batchDao.observeRecentBatches(),
+                db.tagDao().observeCategoryOnlyNames().distinctUntilChanged(),
+            ) { _, _, _, _ -> Unit }
                 .collect { reloadPendingGroups() }
         }
         viewModelScope.launch {
@@ -333,6 +337,20 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
             restoreReview(session?.let { gson.fromJson(it.reviewJson, ReviewState::class.java) } ?: ReviewState())
         }
         currentSession = session
+        val categoryOnly = withContext(Dispatchers.IO) { tagRepo.getCategoryOnlyTags() }
+        val review = reviewState()
+        val filteredReview = review.copy(
+            processed = review.processed - categoryOnly,
+            applied = (review.applied - categoryOnly).mapValues { (_, tags) -> tags - categoryOnly },
+            automatic = review.automatic - categoryOnly,
+            undone = review.undone - categoryOnly,
+            selections = review.selections - categoryOnly,
+            removed = (review.removed.orEmpty() - categoryOnly).mapValues { (_, tags) -> tags - categoryOnly },
+        )
+        if (review != filteredReview) {
+            restoreReview(filteredReview)
+            persistReview()
+        }
         val items = withContext(Dispatchers.IO) { session?.let { sessionDao.items(it.id) }.orEmpty() }
         val candidates = if (selectionKey == null) {
             BatchReviewLogic.mergeBatchVideos(latest, batchVideos.getOrElse(1) { emptyList() })
@@ -347,14 +365,15 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
         sessionPendingRows.clear()
         items.filter { it.status == BatchAnalysisItemEntity.SUCCEEDED && it.analysisId != null }.forEach {
             sessionPendingRows[it.awemeId] = AiTagSuggestionPendingEntity(it.awemeId, it.analysisId!!,
-                it.reviewTags ?: it.suggestedTags, session?.createdAtMillis ?: 0L)
+                BatchReviewLogic.reviewableTags(it.reviewTags ?: it.suggestedTags, categoryOnly).joinToString("|"),
+                session?.createdAtMillis ?: 0L)
         }
-        val allTags = withContext(Dispatchers.IO) { tagRepo.getAvailableTags() }
+        val allTags = withContext(Dispatchers.IO) { tagRepo.getAssignableTags() }
         val changesByAnalysis = withContext(Dispatchers.IO) {
             aiRepo.tagChangesForAnalyses(items.mapNotNull { it.analysisId })
         }
         val videoChanges = items.associate { it.awemeId to changesByAnalysis[it.analysisId].orEmpty() }
-        val parentMap = withContext(Dispatchers.IO) { tagRepo.getParentMap() }
+        val parentMap = withContext(Dispatchers.IO) { tagRepo.getAssignableParentMap() }
         val existing = withContext(Dispatchers.IO) {
             tagsForVideos(sessionVideos.map { it.awemeId })
                 .groupBy({ it.awemeId }, { it.tagName }).mapValues { it.value.toSet() }
@@ -363,7 +382,7 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
         val incoming = items.filter { it.status == BatchAnalysisItemEntity.SUCCEEDED && it.awemeId !in knownSuccessfulIds }
         if (incoming.isNotEmpty()) {
             for (item in incoming) {
-                for (tag in item.suggestedTags.split('|').filter(String::isNotBlank)) {
+                for (tag in BatchReviewLogic.reviewableTags(item.suggestedTags, categoryOnly)) {
                     processedGroupNames.remove(tag)
                     autoProcessedGroupNames.remove(tag)
                     groupSelections[tag]?.add(item.awemeId)
@@ -414,7 +433,7 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
             prevBatchUnlabeledCount = if (selectionKey != null) 0 else candidates.size - latest.count(BatchReviewLogic::isEligibleForAnalysis),
             excludedAwemeIds = _uiState.value.excludedAwemeIds.intersect(candidates.map { it.awemeId }.toSet()),
             videoExistingTags = existing,
-            videoSuggestedTags = items.associate { it.awemeId to it.suggestedTags.split('|').filter(String::isNotBlank).toSet() },
+            videoSuggestedTags = items.associate { it.awemeId to BatchReviewLogic.reviewableTags(it.suggestedTags, categoryOnly).toSet() },
             videoTagChanges = videoChanges,
             isReviewCompleted = session?.isLegacy != true && BatchReviewLogic.isSessionReviewCompleted(items, session?.finished == true, allGroups),
         )
@@ -591,9 +610,11 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
             val unselectedIds = group.videos.map { it.awemeId }.toSet() - selectedIds
 
             withContext(Dispatchers.IO) {
+                val categoryOnly = tagRepo.getCategoryOnlyTags()
+                if (tagName in categoryOnly) return@withContext
                 val parentMap = tagRepo.getParentMap()
                 val ancestors = com.blitz.downloader.model.TagHierarchy.ancestorsOf(tagName, parentMap)
-                val allTagsToAdd = listOf(tagName) + ancestors
+                val allTagsToAdd = listOf(tagName) + ancestors.filterNot(categoryOnly::contains)
 
                 if (selectedIds.isNotEmpty()) {
                     // 查询打标前已有标签，记录本次确认真正新追加的标签（含级联父标签），供撤销时精准回滚
@@ -673,6 +694,7 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
             val groupVideoIds = group?.videos?.map { it.awemeId } ?: emptyList()
 
             withContext(Dispatchers.IO) {
+                if (tagName in tagRepo.getCategoryOnlyTags()) return@withContext
                 if (tagName in autoProcessedGroupNames && groupVideoIds.isNotEmpty()) {
                     groupVideoIds.chunked(500).forEach { videoTagDao.deleteTagFromVideos(it, tagName) }
                 }
@@ -696,12 +718,14 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
             val groupVideoIds = group.videos.map { it.awemeId }.toSet()
 
             withContext(Dispatchers.IO) {
+                val categoryOnly = tagRepo.getCategoryOnlyTags()
+                if (tagName in categoryOnly) return@withContext
                 // 精准回滚本次确认写入的标签（包含子标签及其级联父标签）
                 val affectedVideoIds = mutableSetOf<String>()
                 val stillOwned = tagsForVideos(
                     removed.values.flatten().distinct(),
                 ).filter { it.tagName == tagName }.map { it.awemeId }.toSet()
-                for ((tag, ids) in cascadedAdded) {
+                for ((tag, ids) in cascadedAdded - categoryOnly) {
                     if (ids.isNotEmpty()) {
                         ids.chunked(500).forEach { videoTagDao.deleteTagFromVideos(it, tag) }
                         affectedVideoIds.addAll(ids)
@@ -712,7 +736,7 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
                         autoProcessedGroupNames.remove(tag)
                     }
                 }
-                for ((oldTag, ids) in removed) {
+                for ((oldTag, ids) in removed - categoryOnly) {
                     for (id in ids.intersect(stillOwned)) {
                         tagRepo.addTag(id, oldTag)
                         affectedVideoIds.add(id)
@@ -723,7 +747,7 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
                 }
                 groupVideoIds.forEach { id ->
                     recordGroupSource(id, tagName, PreferenceSource.SKIPPED, forceRevision = true)
-                    removed.filterValues { id in it }.keys.forEach { old ->
+                    (removed - categoryOnly).filterValues { id in it }.keys.forEach { old ->
                         recordGroupSource(id, old, PreferenceSource.SKIPPED, forceRevision = true)
                     }
                 }
@@ -736,7 +760,8 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
                     db.tagPreferenceDao().recomputeAll(System.currentTimeMillis())
                     val pendingToRestore = sessionPendingRows.filterKeys { it in groupVideoIds }.values
                     for (pending in pendingToRestore) {
-                        pendingDao.upsert(pending)
+                        pendingDao.upsert(pending.copy(suggestedTags =
+                            BatchReviewLogic.reviewableTags(pending.suggestedTags, categoryOnly).joinToString("|")))
                     }
                 }
             }
@@ -767,10 +792,16 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
         if (pendingRows.isEmpty()) return
 
         val allTagEntities = tagRepo.getAvailableTagEntities()
-        val tagNameToId = allTagEntities.associate { it.tagName to it.id }
+        val tagNameToId = allTagEntities.filterNot { it.categoryOnly }.associate { it.tagName to it.id }
+        val categoryOnly = allTagEntities.filter { it.categoryOnly }.mapTo(mutableSetOf()) { it.tagName }
 
         for (row in pendingRows) {
-            val suggestedTags = row.suggestedTags.split('|').filter { it.isNotBlank() }.toSet()
+            val suggestedTags = BatchReviewLogic.reviewableTags(row.suggestedTags, categoryOnly)
+            if (suggestedTags.isEmpty() && row.suggestedTags.isNotBlank()) {
+                // 仅作分类的建议不会产生人工反馈。
+                pendingDao.deleteByAwemeId(row.awemeId)
+                continue
+            }
             val allProcessed = suggestedTags.all { it in processedGroupNames }
             if (allProcessed) {
                 // 该视频涉及的全部建议分组已处理完
@@ -847,7 +878,8 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
     fun saveSingleVideoTags(awemeId: String, newTags: List<String>) {
         edit("save") {
             withContext(Dispatchers.IO) {
-                val normalizedTags = newTags.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                val categoryOnly = tagRepo.getCategoryOnlyTags()
+                val normalizedTags = newTags.map { it.trim() }.filter { it.isNotEmpty() && it !in categoryOnly }.distinct()
                 check(videoRepo.getByAwemeIds(listOf(awemeId)).isNotEmpty()) { "视频记录不存在" }
                 val changed = tagRepo.setTagsAsUserEdit(awemeId, normalizedTags)
                 if (!changed) return@withContext

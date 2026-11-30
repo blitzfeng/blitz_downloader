@@ -1,6 +1,6 @@
 # BlitzDownloader 数据库设计文档
 
-> **当前版本：v32**
+> **当前版本：v37**
 > 实现文件：`app/src/main/java/com/blitz/downloader/data/db/`
 
 ---
@@ -30,6 +30,7 @@
 
 | 版本 | 关键变更 |
 |------|---------|
+| v37 | Room 增量迁移为 `tags` 增加 `categoryOnly INTEGER NOT NULL DEFAULT 0`。启用时由标签仓库在事务中清理该父标签的视频关联 |
 | v32 | v31→v32 使用 Room 增量自动迁移，仅新增七张 `media_recovery_*` 表及索引，主库没有破坏式迁移兜底。详见 [失联记录恢复](../../docs/media-recovery.md) |
 | v31 | 显式迁移新增偏好案例、学习任务、任务节点与规则版本四张表，保留全部旧表 |
 | v30 | 新增 `ai_reference_exclusion(awemeId TEXT PRIMARY KEY NOT NULL, excludedAtMillis INTEGER NOT NULL)`，排除规则随数据库备份；v29→v30 为纯新增表迁移 |
@@ -283,6 +284,7 @@ SELECT tagName, COUNT(*) AS count FROM video_tags GROUP BY tagName ORDER BY coun
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `tagName` | TEXT PK | 标签名，主键唯一 |
+| `categoryOnly` | INTEGER (布尔值) | 默认 `0`。设为 `1` 时保留分类结构与子标签规则，排除该标签的视频关联 |
 | `sortOrder` | INTEGER | 展示排列顺序，数值越小越靠前；用户在标签管理页拖拽后持久化（v8 新增） |
 | `parentTagName` | TEXT | 上级标签名，空字符串 = 无上级（顶层）；构成森林，每个标签至多一个上级（v17 新增）。**只是勾选界面的默认值来源与 AI 建议的上下文，不是写入约束**——打了子标签不强制要求同时有父标签，反之亦然，任何标签写入路径都不会因为这个字段自动补充别的标签 |
 | `id` | INTEGER | 稳定数值标识，`tagName` 改名不受影响，**非主键**（v18 新增）。`0` = 尚未分配——迁移前的历史标签与早期版本靠原始 SQL 预插入的默认标签迁移后都是 `0`，新建标签由 `VideoTagRepository.createTag` 自动分配（`MAX(id)+1`），历史数据靠设置页「补齐标签 ID」一次性回填（`VideoTagRepository.backfillTagIds`，幂等、只处理 `id=0` 的行）。唯一用途是给 `ai-tag-suggestions` 的反馈记录/准确率统计等新表做外键，避免改名导致历史关联错配 |

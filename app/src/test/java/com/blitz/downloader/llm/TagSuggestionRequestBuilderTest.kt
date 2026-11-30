@@ -7,6 +7,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TagSuggestionRequestBuilderTest {
+    @Test
+    fun categoryOnlyParentProvidesContextButCannotBeSuggested() {
+        val style = TagEntity("风格", id = 23, description = "综合判断", isExclusive = true)
+        val tags = listOf(
+            style.copy(categoryOnly = true),
+            TagEntity("性感", id = 26, parentTagName = "风格"),
+            TagEntity("颜值", id = 15, isExclusive = true),
+            TagEntity("可爱", id = 2, parentTagName = "颜值"),
+        )
+        val request = TagSuggestionRequestBuilder.build(
+            coverImage = ImagePart(byteArrayOf(), false), keyFrames = emptyList(), desc = "", tags = tags,
+            existingTagNames = setOf("风格", "性感"),
+            fewShotExamples = listOf(FewShotExample("历史", listOf("风格", "性感"))),
+        )
+        val prompt = TagSuggestionRequestBuilder.buildTagSuggestionPrompt(request)
+        assertEquals(setOf("性感", "颜值", "可爱"), request.tagVocabulary.map { it.name }.toSet())
+        assertEquals(listOf("性感"), request.existingTags.map { it.name })
+        assertEquals(listOf("性感"), request.fewShotExamples.single().confirmedTagNames)
+        assertTrue(prompt.contains("【分类：风格】"))
+        assertTrue(prompt.contains("综合判断"))
+        assertTrue(prompt.contains("[ID: 15] 颜值"))
+        assertTrue(!prompt.contains("[ID: 23]"))
+
+        val child = TagCandidate(26, 0.91f, tagName = "性感")
+        val parent = TagCandidate(23, 0.92f, tagName = "风格")
+        assertEquals(setOf(23L, 26L), TagSuggestionRequestBuilder.resolveCandidatesWithParentHierarchy(
+            listOf(child), listOf(style, tags[1]),
+        ).map { it.tagId }.toSet())
+        assertEquals(listOf(child), TagSuggestionRequestBuilder.resolveCandidatesWithParentHierarchy(
+            listOf(parent, child), tags,
+        ))
+    }
+
 
     private val cover = ImagePart(jpegBytes = ByteArray(0), hasFace = false)
 

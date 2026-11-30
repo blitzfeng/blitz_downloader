@@ -48,6 +48,71 @@ class RecoveryWorkflowTest {
     }
     @org.junit.After fun close() { db.close() }
 
+    @Test fun deleteOnlyConfirmedDuplicateAndReconcileMissingScanRow(): Unit = runBlocking {
+        val original = file("videos/作者_同名.mp4", "视频")
+        val copy = file("videos/作者_同名（1）.mp4", "视频")
+        val cover = file("covers/作者_同名.jpg", "封面")
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val cached = ListPageRecovery.open(repo, session)
+        val path = copy.relativeTo(storage).invariantSeparatorsPath
+        val plan = repo.previewFileDeletion(session, path)
+        val modified = copy.lastModified()
+        copy.writeText("变化")
+        assertTrue(copy.setLastModified(modified))
+        assertTrue(runCatching { repo.deleteUnmatched(plan) }.isFailure)
+        assertNotNull(dao.file(session, path))
+        copy.writeText("视频")
+        assertTrue(copy.setLastModified(modified))
+        repo.deleteUnmatched(plan)
+        assertFalse(copy.exists())
+        assertTrue(original.isFile && cover.isFile)
+        assertNull(dao.file(session, path))
+        assertTrue(runCatching { cached.checkIndexCurrent() }.isFailure)
+        val remaining = original.relativeTo(storage).invariantSeparatorsPath
+        assertTrue(original.delete())
+        val cleanup = repo.previewFileDeletion(session, remaining)
+        assertNull(cleanup.digest)
+        repo.deleteUnmatched(cleanup)
+        assertEquals(0, dao.unmatchedCounts(session).first().localFiles)
+    }
+
+    @Test fun deleteRechecksDownloadAndConfirmedAlbumMember(): Unit = runBlocking {
+        val image = file("images/作者_图集_02.jpg", "图片")
+        val path = image.relativeTo(storage).invariantSeparatorsPath
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val plan = repo.previewFileDeletion(session, path)
+        dao.insertWorks(listOf(RecoveryWork(session, work)))
+        val first = path.replace("_02.jpg", "_01.jpg")
+        val inputs = RecoveryInputs(first, listOf(first, path))
+        val confirmed = RecoveryCandidate(session, work, first, repo.gson.toJson(inputs), "", "", "CONFIRMED")
+        dao.insert(confirmed)
+        assertTrue(runCatching { repo.deleteUnmatched(plan) }.isFailure)
+        assertTrue(image.isFile)
+        dao.deleteCandidate(confirmed)
+        db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId = work, downloadType = "post",
+            userName = "作者", mediaType = "image", filePath = first))
+        assertTrue(runCatching { repo.deleteUnmatched(plan) }.isFailure)
+        assertNotNull(dao.file(session, path))
+        assertTrue(image.isFile)
+    }
+
+    @Test fun remoteDeletionRejectsWorkDownloadedSinceDialogOpened(): Unit = runBlocking {
+        file("videos/相同标题.mp4", "另一个文件")
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        dao.insertWorks(listOf(RecoveryWork(session, work)))
+        val candidate = RecoveryCandidate(session, work, "", "{}", "", "", "REMOTE_ONLY")
+        dao.insert(candidate)
+        val plan = UnmatchedDeletion.Remote(candidate)
+        db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId = work, downloadType = "post", userName = "作者"))
+        assertTrue(runCatching { repo.deleteUnmatched(plan) }.isFailure)
+        assertNotNull(db.downloadedVideoDao().getByAwemeId(work))
+        assertEquals(candidate, dao.candidates(session, work).single())
+        assertEquals(1, dao.unboundPaths(session).first().size)
+    }
+
     private suspend fun prepare(vararg ids: String): RecoveryPreview {
         ids.forEach { file("videos/作者_描述_${it}.mp4","").writeBytes(video) }
         repo.initialize()

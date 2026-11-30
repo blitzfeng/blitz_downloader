@@ -36,18 +36,25 @@ object TagSuggestionRequestBuilder {
         preferenceTextExamples: List<MultimodalEvidenceSample> = emptyList(),
     ): TagSuggestionRequest {
         // 过滤未启用 AI 分析的标签（如「不导出」、「图片」等）
-        val activeTags = tags.filter { it.enableAi }
+        val activeTags = tags.filter { it.enableAi && !it.categoryOnly }
         val allTagsByName = tags.associateBy { it.tagName }
-        val nameToId = activeTags.associate { it.tagName to it.id }
-        val parentEntitiesByName = activeTags.associateBy { it.tagName }
         val parentNamesWithChildren = activeTags.filter { it.parentTagName.isNotBlank() }.map { it.parentTagName }.toSet()
+        val groups = tags.filter { it.categoryOnly && it.tagName in parentNamesWithChildren }
+        val parentsByName = (activeTags + groups).associateBy { it.tagName }
+        val excludedNames = tags.filter { it.categoryOnly }.mapTo(mutableSetOf()) { it.tagName }
+        fun MultimodalEvidenceSample.withAssignableTags() = copy(
+            acceptedTagNames = acceptedTagNames.filterNot(excludedNames::contains),
+            rejectedTagNames = rejectedTagNames.filterNot(excludedNames::contains),
+        )
+        fun List<MultimodalEvidenceSample>.filterExamples() = map { it.withAssignableTags() }
+            .filter { it.acceptedTagNames.isNotEmpty() || it.rejectedTagNames.isNotEmpty() }
 
         val vocabulary = activeTags.map { tag ->
             val isParent = tag.tagName in parentNamesWithChildren
             val isExclusiveCategory = if (isParent) {
                 tag.isExclusive
             } else {
-                parentEntitiesByName[tag.parentTagName]?.isExclusive ?: false
+                parentsByName[tag.parentTagName]?.isExclusive ?: false
             }
 
             TagWordEntry(
@@ -55,7 +62,7 @@ object TagSuggestionRequestBuilder {
                 name = tag.tagName,
                 description = tag.description,
                 parentTagId = if (includeParentHierarchy && tag.parentTagName.isNotBlank()) {
-                    nameToId[tag.parentTagName]
+                    parentsByName[tag.parentTagName]?.id
                 } else {
                     null
                 },
@@ -68,12 +75,18 @@ object TagSuggestionRequestBuilder {
             keyFrames = keyFrames,
             desc = desc,
             tagVocabulary = vocabulary,
-            authorProfile = authorProfile?.toContext(),
+            authorProfile = authorProfile?.toContext()?.let { profile ->
+                profile.copy(topTags = profile.topTags.filterNot { it.tagName in excludedNames })
+            },
             preferenceProfileText = preferenceProfileText?.takeIf { it.isNotBlank() },
-            fewShotExamples = fewShotExamples,
-            preferenceTextExamples = preferenceTextExamples,
-            multimodalEvidenceSamples = multimodalEvidenceSamples,
-            existingTags = tags.filter { it.tagName in existingTagNames }.map { tag ->
+            fewShotExamples = fewShotExamples.map { it.copy(confirmedTagNames = it.confirmedTagNames.filterNot(excludedNames::contains)) }
+                .filter { it.confirmedTagNames.isNotEmpty() },
+            preferenceTextExamples = preferenceTextExamples.filterExamples(),
+            multimodalEvidenceSamples = multimodalEvidenceSamples.filterExamples(),
+            categoryOnlyGroups = if (includeParentHierarchy) groups.map { tag ->
+                TagWordEntry(tag.id, tag.tagName, tag.description, isExclusiveCategory = tag.isExclusive, isParent = true)
+            } else emptyList(),
+            existingTags = tags.filter { !it.categoryOnly && it.tagName in existingTagNames }.map { tag ->
                 TagWordEntry(
                     tag.id, tag.tagName, tag.description,
                     parentTagId = allTagsByName[tag.parentTagName]?.id,
@@ -126,7 +139,9 @@ object TagSuggestionRequestBuilder {
         } else {
             request.existingTags.forEach {
                 val category = it.parentTagId?.let { parent ->
-                    "（上级标签 ID: $parent，互斥分类: ${it.isExclusiveCategory}）"
+                    val group = request.categoryOnlyGroups.firstOrNull { it.tagId == parent }
+                    if (group != null) "（所属分类：${group.name}）"
+                    else "（上级标签 ID: $parent，互斥分类: ${it.isExclusiveCategory}）"
                 }.orEmpty()
                 appendLine("- [ID: ${it.tagId}] ${it.name}$category")
             }
@@ -134,11 +149,12 @@ object TagSuggestionRequestBuilder {
         }
         appendLine()
         appendLine("【可选标签词表与分类规则】")
-        appendLine("（大模型只需输出具体命中的标签 ID 与名称，系统本地会自动继承对应的父分类，无需重复推理父分类）：")
+        appendLine("只输出命中的可选标签。仅作分类的标题只提供判断规则，子标签均不符合时整组留空。")
         appendLine()
 
         val vocabulary = request.tagVocabulary
-        val parents = vocabulary.filter { it.isParent }
+        val parents = vocabulary.filter { it.isParent } + request.categoryOnlyGroups
+        val categoryOnlyIds = request.categoryOnlyGroups.mapTo(mutableSetOf()) { it.tagId }
         val nonParents = vocabulary.filter { !it.isParent }
         val childrenByParentId = nonParents.filter { it.parentTagId != null }.groupBy { it.parentTagId!! }
         val standaloneTags = nonParents.filter { it.parentTagId == null }
@@ -159,9 +175,13 @@ object TagSuggestionRequestBuilder {
                         appendLine("  - [ID: ${child.tagId}] ${child.name}$descStr")
                     }
                 }
-                appendLine("  [分类兜底单选项]：")
                 val parentDescStr = if (parent.description.isNotBlank()) "（说明：${parent.description}）" else ""
-                appendLine("  - [ID: ${parent.tagId}] ${parent.name}$parentDescStr：若人物/画面整体符合该分类大类特征，但气质或风格偏向其他非典型类型（例如颜值出众但属于清冷、端庄、知性、英气等未列入子标签的具体风格），或没有特定子风格偏向，请直接选择此父标签 [ID: ${parent.tagId}] 本身作为兜底单选项！")
+                if (parent.tagId in categoryOnlyIds) {
+                    appendLine("  仅作分类$parentDescStr。子标签均不匹配时整组留空。")
+                } else {
+                    appendLine("  [分类兜底单选项]：")
+                    appendLine("  - [ID: ${parent.tagId}] ${parent.name}$parentDescStr：若人物/画面整体符合该分类大类特征，但没有符合的具体子风格，可选择此父标签作为兜底项。")
+                }
                 appendLine()
             }
         }
@@ -173,7 +193,8 @@ object TagSuggestionRequestBuilder {
             normalParents.forEach { parent ->
                 val children = childrenByParentId[parent.tagId].orEmpty()
                 val parentDesc = if (parent.description.isNotBlank()) " - 说明：${parent.description}" else ""
-                appendLine("【分类：${parent.name}】[ID: ${parent.tagId}]$parentDesc")
+                val candidate = if (parent.tagId in categoryOnlyIds) "（仅作分类）" else "[ID: ${parent.tagId}]"
+                appendLine("【分类：${parent.name}】$candidate$parentDesc")
                 children.forEach { child ->
                     val descStr = if (child.description.isNotBlank()) "（说明：${child.description}）" else ""
                     appendLine("  - [ID: ${child.tagId}] ${child.name}$descStr")
@@ -236,7 +257,7 @@ object TagSuggestionRequestBuilder {
             val entity = (if (candidate.tagName.isNotBlank()) tagByName[candidate.tagName] else null)
                 ?: tagById[candidate.tagId]
                 ?: return@mapNotNull null
-            if (!entity.enableAi) return@mapNotNull null
+            if (!entity.enableAi || entity.categoryOnly) return@mapNotNull null
             candidate.copy(tagId = entity.id, tagName = entity.tagName)
         }
 
@@ -251,7 +272,7 @@ object TagSuggestionRequestBuilder {
         for (candidate in candidateMap.values.toList()) {
             val entity = tagById[candidate.tagId] ?: continue
             if (entity.parentTagName.isBlank()) continue
-            val parentEntity = tagByName[entity.parentTagName]?.takeIf { it.enableAi } ?: continue
+            val parentEntity = tagByName[entity.parentTagName]?.takeIf { it.enableAi && !it.categoryOnly } ?: continue
 
             val existingParent = candidateMap[parentEntity.id]
             if (existingParent != null) {

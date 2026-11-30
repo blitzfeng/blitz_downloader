@@ -125,6 +125,34 @@ class RecoveryMediaAccess internal constructor(
 
     fun stream(path: String) = ParcelFileDescriptor.AutoCloseInputStream(open(path))
 
+    /** 仅删除未匹配行指向的单个媒体文件。目录不能作为删除目标。 */
+    internal fun deleteUnmatchedFile(path: String) {
+        val folder = path.substringBeforeLast('/').removePrefix(RecoveryNames.root + "/")
+        require(folder in setOf("videos", "images") &&
+            RecoveryNames.parse(folder, path.substringAfterLast('/'))?.kind in setOf("VIDEO", "IMAGE"))
+        if (canUseFile()) {
+            val file = local(path)
+            check(file.isFile) { "文件已改变，请重新扫描" }
+            check(file.delete()) { "无法删除文件，请检查目录写权限" }
+            if (fixtureStorage == null) try {
+                android.media.MediaScannerConnection.scanFile(context, arrayOf(file.path), null, null)
+            } catch (e: RuntimeException) {
+                android.util.Log.w("RecoveryMediaAccess", "媒体库刷新失败", e)
+            }
+        } else {
+            val document = uri(path)
+            val fields = arrayOf(Docs.Document.COLUMN_DOCUMENT_ID, Docs.Document.COLUMN_MIME_TYPE, Docs.Document.COLUMN_FLAGS)
+            val deletable = resolver.query(document, fields, null, null, null)?.use { cursor ->
+                cursor.moveToFirst() && cursor.getString(0) == "primary:$path" &&
+                    cursor.getString(1)?.let { it != Docs.Document.MIME_TYPE_DIR } == true &&
+                    cursor.getInt(2) and Docs.Document.FLAG_SUPPORTS_DELETE != 0
+            }
+            check(deletable == true) { "该文件不可删除，请重新授权 bDouyin 目录的读写权限" }
+            check(Docs.deleteDocument(resolver, document)) { "系统未能删除此文件，请检查目录写权限" }
+            check(definitelyMissing(path)) { "无法核实系统已删除文件，请检查目录后重试" }
+        }
+    }
+
     internal fun readableCover(path: String): Boolean = try {
         imageSize(path) != null
     } catch (_: java.io.IOException) {

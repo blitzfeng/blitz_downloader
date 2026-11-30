@@ -48,6 +48,7 @@ data class TagSuggestionRequest(
     val onNetworkUpdate: ((LlmNetworkMetrics) -> Unit)? = null,
     val existingTags: List<TagWordEntry> = emptyList(),
     val preferenceTextExamples: List<MultimodalEvidenceSample> = emptyList(),
+    val categoryOnlyGroups: List<TagWordEntry> = emptyList(),
 )
 
 /** 单个视觉维度的可见证据；`visibility` 取值 "high"/"medium"/"low"/"none"。 */

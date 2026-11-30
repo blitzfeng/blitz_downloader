@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TagDao {
@@ -27,6 +28,21 @@ interface TagDao {
     /** 返回所有标签名，按 [TagEntity.sortOrder] 升序（相同时按字典序）。 */
     @Query("SELECT tagName FROM tags ORDER BY sortOrder ASC, tagName ASC")
     suspend fun getAll(): List<String>
+
+    @Query("SELECT tagName FROM tags WHERE categoryOnly = 0 ORDER BY sortOrder ASC, tagName ASC")
+    suspend fun getAssignableNames(): List<String>
+
+    @Query("SELECT tagName FROM tags WHERE categoryOnly = 1")
+    suspend fun getCategoryOnlyNames(): List<String>
+
+    @Query("SELECT tagName FROM tags WHERE categoryOnly = 1 ORDER BY tagName")
+    fun observeCategoryOnlyNames(): Flow<List<String>>
+
+    @Query("SELECT categoryOnly FROM tags WHERE tagName = :tagName")
+    suspend fun isCategoryOnly(tagName: String): Boolean?
+
+    @Query("UPDATE tags SET description = :description, enableAi = :enableAi, isExclusive = :isExclusive, categoryOnly = :categoryOnly WHERE tagName = :tagName")
+    suspend fun updateConfiguration(tagName: String, description: String, enableAi: Boolean, isExclusive: Boolean, categoryOnly: Boolean)
 
     /** 返回所有标签实体，按 sortOrder 升序，供管理页展示与重排序使用。 */
     @Query("SELECT * FROM tags ORDER BY sortOrder ASC, tagName ASC")

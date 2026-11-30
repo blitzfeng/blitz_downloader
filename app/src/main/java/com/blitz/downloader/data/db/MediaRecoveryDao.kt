@@ -8,6 +8,16 @@ import androidx.room.Update
 import com.blitz.downloader.data.LOCAL_FILE_PREFIX
 import kotlinx.coroutines.flow.Flow
 
+private const val UNBOUND_FILES = """ FROM media_recovery_file WHERE sessionId=:id
+    AND kind IN ('VIDEO','IMAGE') AND referenced=0 AND awemeId IS NULL"""
+
+private const val REMOTE_ONLY_WORKS = """ FROM media_recovery_candidate c
+    JOIN media_recovery_work w ON w.sessionId=c.sessionId AND w.awemeId=c.awemeId
+    WHERE c.sessionId=:id AND c.state='REMOTE_ONLY'
+    AND NOT EXISTS(SELECT 1 FROM downloaded_videos d WHERE d.awemeId=c.awemeId)
+    AND NOT EXISTS(SELECT 1 FROM media_recovery_candidate chosen WHERE chosen.sessionId=:id
+        AND chosen.awemeId=c.awemeId AND chosen.state IN ('CONFIRMED','APPLIED','ALREADY_PRESENT'))"""
+
 @Dao
 interface MediaRecoveryDao {
     @Insert suspend fun insert(session: RecoverySession)
@@ -115,19 +125,37 @@ interface MediaRecoveryDao {
     suspend fun deleteUnmatchedPlaceholder(id: String, work: String): Int
     @Query("DELETE FROM media_recovery_candidate WHERE sessionId=:id AND awemeId=:work AND state NOT IN ('EXCLUDED','CONFIRMED','APPLIED','ALREADY_PRESENT')")
     suspend fun resetListSuggestions(id: String, work: String)
-    @Query("SELECT * FROM media_recovery_file WHERE sessionId=:id AND kind IN ('VIDEO','IMAGE') AND referenced=0 AND awemeId IS NULL ORDER BY logicalPath LIMIT 50 OFFSET :offset")
+    @Query("SELECT *" + UNBOUND_FILES + " ORDER BY logicalPath LIMIT 50 OFFSET :offset")
     fun unbound(id: String, offset: Int): Flow<List<RecoveryFile>>
-    @Query("""SELECT logicalPath, kind FROM media_recovery_file WHERE sessionId=:id
-        AND kind IN ('VIDEO','IMAGE') AND referenced=0 AND awemeId IS NULL""")
+    @Query("SELECT logicalPath, kind" + UNBOUND_FILES)
     fun unboundPaths(id: String): Flow<List<UnboundPath>>
 
-    @Query("""SELECT c.*, w.detailJson FROM media_recovery_candidate c
-        JOIN media_recovery_work w ON w.sessionId=c.sessionId AND w.awemeId=c.awemeId
-        WHERE c.sessionId=:id AND c.state='REMOTE_ONLY'
-        AND NOT EXISTS(SELECT 1 FROM downloaded_videos d WHERE d.awemeId=c.awemeId)
-        AND NOT EXISTS(SELECT 1 FROM media_recovery_candidate chosen WHERE chosen.sessionId=:id
-            AND chosen.awemeId=c.awemeId AND chosen.state IN ('CONFIRMED','APPLIED','ALREADY_PRESENT'))""")
+    @Query("DELETE" + UNBOUND_FILES + " AND logicalPath=:path")
+    suspend fun deleteUnboundFile(id: String, path: String): Int
+
+    @Query("SELECT COUNT(*) FROM media_recovery_file WHERE sessionId=:id")
+    suspend fun scannedFileCount(id: String): Int
+
+    @Query("""SELECT * FROM media_recovery_candidate WHERE sessionId=:id
+        AND groupKey!='' AND state!='EXCLUDED'""")
+    suspend fun fileCandidates(id: String): List<RecoveryCandidate>
+
+    @androidx.room.Delete
+    suspend fun deleteCandidate(candidate: RecoveryCandidate): Int
+
+    @Query("SELECT c.*" + REMOTE_ONLY_WORKS + " AND c.awemeId=:work AND c.groupKey=''")
+    suspend fun unmatchedRemote(id: String, work: String): RecoveryCandidate?
+
+    @Query("""DELETE FROM media_recovery_work WHERE sessionId=:id AND awemeId=:work
+        AND NOT EXISTS (SELECT 1 FROM media_recovery_candidate WHERE sessionId=:id AND awemeId=:work)""")
+    suspend fun deleteWorkWithoutCandidates(id: String, work: String)
+
+    @Query("SELECT c.*, w.detailJson" + REMOTE_ONLY_WORKS)
     fun remoteOnly(id: String): Flow<List<UnmatchedWork>>
+
+    @Query("SELECT (SELECT COUNT(*)" + UNBOUND_FILES + ") AS localFiles, " +
+        "(SELECT COUNT(*)" + REMOTE_ONLY_WORKS + ") AS remoteWorks")
+    fun unmatchedCounts(id: String): Flow<UnmatchedCounts>
 
     @Query("""SELECT userName FROM downloaded_videos WHERE userName!=''
         UNION SELECT authorNickname FROM liked_list_index_item WHERE authorNickname!=''
@@ -178,4 +206,5 @@ interface MediaRecoveryDao {
 }
 
 data class UnboundPath(val logicalPath: String, val kind: String)
+data class UnmatchedCounts(val localFiles: Int, val remoteWorks: Int)
 data class UnmatchedWork(@androidx.room.Embedded val candidate: RecoveryCandidate, val detailJson: String?)

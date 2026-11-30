@@ -24,6 +24,19 @@ class MediaRecoveryViewModel(app: Application): AndroidViewModel(app) {
     val selected = MutableStateFlow<List<RecoveryCandidate>>(emptyList())
     val preview = MutableStateFlow<RecoveryPreview?>(null)
     val authorPlan = MutableStateFlow<LocalAuthorPlan?>(null)
+    internal val deletion = MutableStateFlow<UnmatchedDeletion?>(null)
+    val deletionError = MutableStateFlow<String?>(null)
+    fun previewFileDeletion(id: String, path: String) = perform(onFailure = { deletionError.value = it }) {
+        deletion.value = repo.previewFileDeletion(id, path)
+    }
+    internal fun confirmDeletion(plan: UnmatchedDeletion) = perform(onFailure = {
+        deletion.value = null
+        deletionError.value = it
+    }) {
+        check(deletion.value == plan) { "请重新选择要删除的作品" }
+        repo.deleteUnmatched(plan)
+        deletion.value = null
+    }
     val aliasPicker = MutableStateFlow<String?>(null)
     val authorAliases = dao.authorAliases()
     val authorDirectory = dao.authorDirectory()
@@ -48,6 +61,7 @@ class MediaRecoveryViewModel(app: Application): AndroidViewModel(app) {
     }
     fun counts(id: String) = combine(dao.workCount(id),dao.successCount(id)) { works,success -> works to success }
     fun pendingConfirmed(id: String) = dao.pendingConfirmed(id)
+    fun unmatchedCounts(id: String) = dao.unmatchedCounts(id).distinctUntilChanged()
     fun page(id: String, states: List<String>, offset: Int) = dao.page(id,states,offset)
     fun inputs(candidate: RecoveryCandidate) = if (candidate.groupKey.isBlank()) null else
         repo.gson.fromJson(candidate.inputsJson, com.blitz.downloader.model.RecoveryInputs::class.java).exactVideoCoverOptions()
@@ -114,12 +128,12 @@ class MediaRecoveryViewModel(app: Application): AndroidViewModel(app) {
             repo.gson.toJson(report,it)
         }
     }
-    private fun perform(block: suspend () -> Unit) {
+    private fun perform(onFailure: (String) -> Unit = { error.value = it }, block: suspend () -> Unit) {
         if (!localBusy.compareAndSet(false,true)) return
         viewModelScope.launch(Dispatchers.IO) {
             try { error.value = ""; block() }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error.value = e.localizedMessage?.take(150) ?: "操作失败" }
+            catch (e: Exception) { onFailure(e.localizedMessage?.take(150) ?: "操作失败") }
             finally { localBusy.value = false }
         }
     }

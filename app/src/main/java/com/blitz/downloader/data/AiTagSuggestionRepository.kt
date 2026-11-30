@@ -61,7 +61,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
     private val aiReferenceDao = db.aiReferenceDao()
     private val preferenceRepository by lazy { (appContext as? com.blitz.downloader.BlitzApp)?.aiPreferenceRepository ?: AiPreferenceRepository(appContext, db) }
 
-    private val videoTagRepository = VideoTagRepository(appContext)
+    private val videoTagRepository = VideoTagRepository(appContext, db)
     private fun configuredProviders(): List<LlmProvider> = AppSettings.getAiConnections(appContext)
         .filter { it.validationError == null }
         .map(providerFor)
@@ -75,7 +75,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
     suspend fun tagChangesForAnalyses(ids: List<Long>): Map<Long, List<TagChangeSuggestion>> {
         val analyses = ids.distinct().chunked(900).flatMap { videoAiAnalysisDao.getByIds(it) }
         val tags = videoTagRepository.getAvailableTagEntities()
-        val names = tags.associate { it.id to it.tagName }
+        val names = tags.filterNot { it.categoryOnly }.associate { it.id to it.tagName }
         return analyses.associate { analysis ->
             val candidates = SuggestedTagCodec.decode(analysis.suggestedTagIds).values.mapNotNull { detail ->
                 val name = names[detail.tagId] ?: return@mapNotNull null
@@ -338,9 +338,15 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         }
 
         // 解析建议结果，并根据 parentId / parentTagName 在本地自动继承与补齐父标签
+        val latestTags = videoTagRepository.getAvailableTagEntities()
         val deduplicatedCandidates = runCatching {
-            val resolved = TagSuggestionRequestBuilder.resolveCandidatesWithParentHierarchy(response.candidates, tags)
-            TagChangeSuggestions.validate(resolved, tags, currentTagNames)
+            val requestedIds = request.tagVocabulary.mapTo(mutableSetOf()) { it.tagId }
+            val allowedTags = latestTags.map { tag ->
+                if (tag.id in requestedIds) tag else tag.copy(enableAi = false)
+            }
+            val resolved = TagSuggestionRequestBuilder.resolveCandidatesWithParentHierarchy(response.candidates, allowedTags)
+            val categoryOnlyNames = latestTags.filter { it.categoryOnly }.mapTo(mutableSetOf()) { it.tagName }
+            TagChangeSuggestions.validate(resolved, latestTags, currentTagNames - categoryOnlyNames)
         }.getOrElse { error ->
             val failure = response.diagnostics?.let { LlmResponseException(error.message.orEmpty(), it) } ?: error
             AiAnalysisLogStore.updateEntry(logId) { it.withFailure(failure, System.currentTimeMillis() - startTime) }
@@ -422,7 +428,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
                 visualFeatureProfile = response.visualFeatureProfile,
                 candidateTagIds = deduplicatedCandidates.map { it.tagId },
                 candidateTagNames = deduplicatedCandidates.map { it.tagName },
-                tagChanges = TagChangeSuggestions.describe(deduplicatedCandidates, tags),
+                tagChanges = TagChangeSuggestions.describe(deduplicatedCandidates, latestTags),
             ),
         )
     }
@@ -436,14 +442,16 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
      * `analysisId` 查不到对应分析记录时静默返回，不抛异常——理论上不应发生（结果契约保证
      * 只有真正发起过建议才会带这个 id），但防御性处理优于崩溃。
      */
-    suspend fun recordFeedback(analysisId: Long, confirmedTagIds: Set<Long>, @Suppress("UNUSED_PARAMETER") refreshProfile: Boolean = false) {
-        val analysis = videoAiAnalysisDao.getById(analysisId) ?: return
-        val suggested = SuggestedTagCodec.decode(analysis.suggestedTagIds)
+    suspend fun recordFeedback(analysisId: Long, confirmedTagIds: Set<Long>, @Suppress("UNUSED_PARAMETER") refreshProfile: Boolean = false) = db.withTransaction {
+        val analysis = videoAiAnalysisDao.getById(analysisId) ?: return@withTransaction
+        val excludedIds = videoTagRepository.getAvailableTagEntities().filter { it.categoryOnly }.mapTo(mutableSetOf()) { it.id }
+        val suggested = SuggestedTagCodec.decode(analysis.suggestedTagIds).filterKeys { it !in excludedIds }
+        val confirmed = confirmedTagIds - excludedIds
         val now = System.currentTimeMillis()
 
         val rows = mutableListOf<VideoTagFeedbackEntity>()
         for ((tagId, detail) in suggested) {
-            val kind = if (tagId in confirmedTagIds) AiTagFeedbackKind.ACCEPTED else AiTagFeedbackKind.REJECTED
+            val kind = if (tagId in confirmed) AiTagFeedbackKind.ACCEPTED else AiTagFeedbackKind.REJECTED
             rows += VideoTagFeedbackEntity(
                 awemeId = analysis.awemeId,
                 analysisId = analysisId,
@@ -454,7 +462,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
                 createdAtMillis = now,
             )
         }
-        for (tagId in confirmedTagIds - suggested.keys) {
+        for (tagId in confirmed - suggested.keys) {
             rows += VideoTagFeedbackEntity(
                 awemeId = analysis.awemeId,
                 analysisId = analysisId,
@@ -465,12 +473,9 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
                 createdAtMillis = now,
             )
         }
-        db.withTransaction {
-            videoTagFeedbackDao.deleteByAnalysisId(analysisId)
-            if (rows.isNotEmpty()) videoTagFeedbackDao.insertAll(rows)
-            tagPreferenceDao.recomputeAll(now)
-        }
-
+        videoTagFeedbackDao.deleteByAnalysisId(analysisId)
+        if (rows.isNotEmpty()) videoTagFeedbackDao.insertAll(rows)
+        tagPreferenceDao.recomputeAll(now)
     }
 
     private suspend fun getMultimodalEvidenceSamplesForAuthor(

@@ -26,8 +26,11 @@ class RecoveryValidationApp : BlitzApp() {
     }
 
     var fixturePosts: List<com.blitz.downloader.api.AwemeItem> = emptyList()
-    override suspend fun browseAuthorPosts(author: String, cursor: Long) =
-        Result.success(com.blitz.downloader.api.DouyinListPage(fixturePosts, false, 0, 0))
+    @Volatile var lastPostsAuthor: String? = null
+    override suspend fun browseAuthorPosts(author: String, cursor: Long): Result<com.blitz.downloader.api.DouyinListPage> {
+        lastPostsAuthor = author
+        return Result.success(com.blitz.downloader.api.DouyinListPage(fixturePosts, false, 0, 0))
+    }
 
     var listTransport: com.blitz.downloader.api.DouyinApiService? = null
     override val browseListService get() = checkNotNull(listTransport) { "验证包需要提供合成列表响应" }

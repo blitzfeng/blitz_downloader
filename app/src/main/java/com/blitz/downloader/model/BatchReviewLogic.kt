@@ -11,6 +11,10 @@ import com.blitz.downloader.viewmodel.TagReviewGroup
  */
 object BatchReviewLogic {
 
+    /** 旧会话用竖线存储建议，按完整标签名过滤，保留其余建议的顺序。 */
+    fun reviewableTags(encoded: String, categoryOnly: Set<String>): List<String> =
+        encoded.split('|').filter { it.isNotBlank() && it !in categoryOnly }
+
     /** 仅检查互斥父标签的直属子项；不推断祖先，也不按 AI 参与状态过滤。 */
     fun findConflictingVideos(
         tags: List<com.blitz.downloader.data.db.TagEntity>,

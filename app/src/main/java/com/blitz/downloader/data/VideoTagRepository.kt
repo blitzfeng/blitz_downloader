@@ -91,10 +91,10 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
             parseFolderNames(mapping.collectFolderNames).any { it.equals(name, ignoreCase = true) }
         }.map { it.tagName }
 
-        val assigned = matchedTags.ifEmpty {
+        val assigned = assignable(matchedTags.ifEmpty {
             createTag(name)
             listOf(name)
-        }
+        })
         val before = videoTagDao.getTagsForVideo(awemeId).toSet()
         addTags(awemeId, assigned)
         preferenceCases.update(awemeId, (assigned.toSet() - before).associateWith {
@@ -134,6 +134,36 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
      */
     suspend fun getAvailableTags(): List<String> = tagDao.getAll()
 
+    suspend fun getAssignableTags(): List<String> = tagDao.getAssignableNames()
+
+    suspend fun getCategoryOnlyTags(): Set<String> = tagDao.getCategoryOnlyNames().toSet()
+
+    suspend fun categoryAssignmentCount(tagName: String): Int = videoTagDao.countByTag(tagName)
+
+    /** 返回新的影响数量时，调用方须重新确认，配置和关联会保持原样。 */
+    suspend fun saveTagConfiguration(
+        tagName: String,
+        description: String,
+        enableAi: Boolean,
+        isExclusive: Boolean,
+        categoryOnly: Boolean,
+        confirmedCount: Int = 0,
+    ): Int? = db.withTransaction {
+        val wasCategoryOnly = checkNotNull(tagDao.isCategoryOnly(tagName))
+        if (categoryOnly && !wasCategoryOnly) {
+            check(tagDao.getChildren(tagName).isNotEmpty())
+            val count = categoryAssignmentCount(tagName)
+            if (count > confirmedCount) return@withTransaction count
+        }
+        tagDao.updateConfiguration(tagName, description.trim(), enableAi, isExclusive, categoryOnly)
+        if (categoryOnly && !wasCategoryOnly) {
+            videoTagDao.deleteTagFromAllVideos(tagName)
+            authorTagFrequencyDao.recompute()
+        }
+        invalidateTagSemantics()
+        null
+    }
+
     /**
      * 全量标签实体（含 [TagEntity.id]/[TagEntity.description]/[TagEntity.parentTagName]），
      * 供 `ai-tag-suggestions` 组装标签词表使用——[getAvailableTags] 只返回名字，AI 建议需要
@@ -170,6 +200,11 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
     /** [tagName] 的完整祖先链，从近到远（父、祖父……）；没有上级则为空列表。 */
     suspend fun getAncestors(tagName: String): List<String> =
         TagHierarchy.ancestorsOf(tagName, getParentMap())
+
+    suspend fun getAssignableParentMap(): Map<String, String> {
+        val categories = getCategoryOnlyTags()
+        return getParentMap().filterValues { it !in categories }
+    }
 
     /** [tagName] 的全部后代（不限层级）；设置上级标签时用于过滤候选列表，防止选出环。 */
     suspend fun getDescendants(tagName: String): Set<String> =
@@ -264,22 +299,30 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
     // ──────────────────── 视频打标签（video_tags 表） ────────────────────
 
     /** 为视频添加单个标签；重复调用幂等。 */
-    suspend fun addTag(awemeId: String, tagName: String) {
-        videoTagDao.insert(VideoTagEntity(awemeId = awemeId, tagName = tagName.trim()))
-    }
+    suspend fun addTag(awemeId: String, tagName: String) = addTags(awemeId, listOf(tagName))
 
     /** 为视频批量添加标签；已存在的自动跳过。 */
-    suspend fun addTags(awemeId: String, tagNames: Collection<String>) {
-        videoTagDao.insertAll(tagNames.map { VideoTagEntity(awemeId = awemeId, tagName = it.trim()) })
+    suspend fun addTags(awemeId: String, tagNames: Collection<String>) = db.withTransaction {
+        insertTags(awemeId, assignable(tagNames))
     }
 
     /**
      * 用新标签集合**覆盖**某视频的所有标签（先清空再写入）。
      * 用于标签编辑确认保存场景。
      */
-    suspend fun setTags(awemeId: String, tagNames: Collection<String>) {
+    suspend fun setTags(awemeId: String, tagNames: Collection<String>) = db.withTransaction {
+        val normalized = assignable(tagNames)
         videoTagDao.deleteAllForVideo(awemeId)
-        videoTagDao.insertAll(tagNames.map { VideoTagEntity(awemeId = awemeId, tagName = it.trim()) })
+        insertTags(awemeId, normalized)
+    }
+
+    private suspend fun assignable(names: Collection<String>): Set<String> = assignable(names, getCategoryOnlyTags())
+
+    private fun assignable(names: Collection<String>, excluded: Set<String>): Set<String> =
+        names.map { it.trim() }.filterTo(mutableSetOf()) { it.isNotEmpty() && it !in excluded }
+
+    private suspend fun insertTags(awemeId: String, names: Collection<String>) {
+        videoTagDao.insertAll(names.map { VideoTagEntity(awemeId = awemeId, tagName = it) })
     }
 
     // ──────────────── 用户编辑标签（额外累加 tagEditCount） ────────────────
@@ -300,17 +343,20 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         analysisId: Long? = null,
         captureDiff: Boolean = true,
     ): Boolean = db.withTransaction {
-        val normalized = tagNames.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val excluded = getCategoryOnlyTags()
+        val normalized = assignable(tagNames, excluded)
         val before = videoTagDao.getTagsForVideo(awemeId).toSet()
-        setTags(awemeId, normalized)
+        videoTagDao.deleteAllForVideo(awemeId)
+        insertTags(awemeId, normalized)
         val changed = before != normalized
         if (changed) incrementTagEditCount(listOf(awemeId))
         val additions = (normalized - before).associateWith { PreferenceJudgment.POSITIVE to PreferenceSource.HUMAN_ADD }
         val removals = (before - normalized).associateWith { PreferenceJudgment.NEGATIVE to PreferenceSource.HUMAN_REMOVE }
         val diff = if (captureDiff) additions + removals else emptyMap()
-        if (diff.isNotEmpty() || decisions.isNotEmpty()) {
+        val applicableDecisions = (diff + decisions).filterKeys { it !in excluded }
+        if (applicableDecisions.isNotEmpty()) {
             backfillTagIds()
-            preferenceCases.update(awemeId, diff + decisions, analysisId)
+            preferenceCases.update(awemeId, applicableDecisions, analysisId)
         }
         changed
     }
@@ -324,7 +370,7 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
      * @return 实际被计数（标签有变化）的视频条数。
      */
     suspend fun addTagsAsUserEdit(awemeIds: Collection<String>, tagNames: Collection<String>): Int = db.withTransaction {
-        val normalized = tagNames.map { it.trim() }.filter { it.isNotEmpty() }
+        val normalized = assignable(tagNames)
         if (normalized.isEmpty()) return@withTransaction 0
         backfillTagIds()
         val changedIds = mutableListOf<String>()
@@ -332,8 +378,8 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
             // 逐条比对而非一次 IN 查询：批量选择可能上千条，避开 SQLite 变量上限。
             val before = videoTagDao.getTagsForVideo(awemeId).toSet()
             if (normalized.any { it !in before }) changedIds += awemeId
-            addTags(awemeId, normalized)
-            preferenceCases.update(awemeId, (normalized.toSet() - before).associateWith {
+            insertTags(awemeId, normalized)
+            preferenceCases.update(awemeId, (normalized - before).associateWith {
                 PreferenceJudgment.POSITIVE to PreferenceSource.HUMAN_ADD
             })
         }

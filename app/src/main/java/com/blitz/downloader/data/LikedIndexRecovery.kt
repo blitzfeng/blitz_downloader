@@ -114,7 +114,7 @@ internal class LikedIndexRecovery(private val repo: MediaRecoveryRepository) {
             }
             repo.db.withTransaction {
                 verify()
-                index.checkAuthorAliases()
+                index.checkIndexCurrent()
                 repo.completeSession(session)
                 val marked = rows.filter { row ->
                     dao.mark(source, row.awemeId, row.sourcePosition, row.recoveryObservedAt, scan) == 1

@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import com.blitz.downloader.data.LOCAL_FILE_PREFIX
+import com.blitz.downloader.data.UnmatchedDeletion
 import com.blitz.downloader.download.BatchDownloadCoordinator.fileNameAuthor
 import com.blitz.downloader.data.db.*
 import com.blitz.downloader.model.RecoveryDetail
@@ -29,6 +30,9 @@ import com.blitz.downloader.service.MediaRecoveryService
 import com.blitz.downloader.service.MediaRecoveryService.Action
 import com.blitz.downloader.ui.theme.BlitzTheme
 import com.blitz.downloader.ui.RecoveryFloatingActionSetting
+import com.blitz.downloader.ui.UnmatchedActions
+import com.blitz.downloader.ui.UnmatchedDeleteButton
+import com.blitz.downloader.ui.UnmatchedDeletionDialog
 import com.blitz.downloader.viewmodel.MediaRecoveryViewModel
 
 @Composable
@@ -64,6 +68,41 @@ private fun AuthorAliasPicker(oldName: String, previous: RecoveryAuthorAlias?, a
         dismissButton = { if (previous != null) TextButton(onClick = { choose(null) }, enabled = enabled) { Text("解除关联") } })
 }
 
+@Composable
+private fun UnmatchedAuthorHeader(
+    author: String, videos: Int, alias: RecoveryAuthorAlias?, enabled: Boolean,
+    linkAuthor: () -> Unit, openPosts: (RecoveryAuthorAlias) -> Unit, recover: () -> Unit,
+) {
+    val canLink = author.isNotBlank() && videos > 0
+    Column(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().clickable(enabled = enabled && canLink, onClick = linkAuthor)
+            .testTag("link-author-$author").padding(vertical = 6.dp)) {
+            Text(if (author.isBlank()) "作者未知" else "$author · 未匹配视频 $videos 个",
+                style = MaterialTheme.typography.titleSmall)
+            if (canLink) {
+                val label = when {
+                    alias == null -> "关联库内作者"
+                    alias.secUserId.isBlank() -> "已关联 · ${alias.nickname}（仅昵称，缺少作者 ID）"
+                    else -> "已关联 · ${alias.nickname}"
+                }
+                Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (alias != null && alias.secUserId.isNotBlank()) {
+                TextButton(onClick = { openPosts(alias) }, modifier = Modifier.testTag("author-posts-$author")) {
+                    Text("查看 Posts")
+                }
+            }
+            if (canLink) {
+                TextButton(enabled = enabled, onClick = recover, modifier = Modifier.testTag("recover-author-$author")) {
+                    Text("按作者恢复")
+                }
+            }
+        }
+    }
+}
+
 class MediaRecoveryActivity : AppCompatActivity() {
     private val vm by viewModels<MediaRecoveryViewModel>()
     private val readPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -85,6 +124,8 @@ class MediaRecoveryActivity : AppCompatActivity() {
         val selected by vm.selected.collectAsState()
         val preview by vm.preview.collectAsState()
         val authorPlan by vm.authorPlan.collectAsState()
+        val deletion by vm.deletion.collectAsState()
+        val deletionError by vm.deletionError.collectAsState()
         val aliasPicker by vm.aliasPicker.collectAsState()
         val aliases by vm.authorAliases.collectAsState(emptyList())
         val aliasesByPrefix = remember(aliases) { aliases.associateBy { it.fileAuthor } }
@@ -102,6 +143,7 @@ class MediaRecoveryActivity : AppCompatActivity() {
         val session = if (usePrevious) previous else latest
         val id = session?.sessionId.orEmpty()
         val counts by remember(id) { vm.counts(id) }.collectAsState(0 to 0)
+        val unmatched by key(id) { remember { vm.unmatchedCounts(id) }.collectAsState(initial = null) }
         val confirmed by key(id) { remember { vm.pendingConfirmed(id) }.collectAsState(emptyList()) }
         val groups = listOf(listOf("READY","CONFIRMED","APPLIED"),listOf("REVIEW","STALE"),
             listOf("REMOTE_ONLY"),listOf("REMOTE_UNAVAILABLE","AUTH_REQUIRED","RATE_LIMITED","INVALID_RESPONSE","NETWORK_ERROR","ID_MISMATCH"),listOf("EXCLUDED"))
@@ -111,11 +153,19 @@ class MediaRecoveryActivity : AppCompatActivity() {
             remember { if (rankedMode) vm.rankedUnmatched(id) else kotlinx.coroutines.flow.flowOf(emptyList()) }
                 .collectAsState(emptyList())
         }
-        LaunchedEffect(rankedMode, ranked.size) {
-            if (rankedMode && ranked.isNotEmpty()) page = page.coerceAtMost(ranked.lastIndex / 50)
+        val unmatchedPageItems = unmatched?.let {
+            if (byAuthor) it.localFiles + it.remoteWorks else maxOf(it.localFiles, it.remoteWorks)
+        }
+        LaunchedEffect(tab, unmatchedPageItems) {
+            if (tab == 2 && unmatchedPageItems != null)
+                page = page.coerceAtMost((unmatchedPageItems - 1).coerceAtLeast(0) / 50)
         }
         val start = (page * 50).coerceAtMost(ranked.size)
         val rankedPage = ranked.subList(start, (start + 50).coerceAtMost(ranked.size))
+        val unlinkedAuthors = remember(ranked, aliasesByPrefix) {
+            ranked.asSequence().filter { it.videos > 0 }.map { it.entry.author }.distinct()
+                .count { fileNameAuthor(it) !in aliasesByPrefix }
+        }
         val rows by remember(id,tab,page,rankedMode) { if (rankedMode) kotlinx.coroutines.flow.flowOf(emptyList()) else vm.page(id,groups[tab],page*50) }.collectAsState(emptyList())
         val files by remember(id,page,tab,rankedMode) { if (tab == 2 && !rankedMode) vm.unbound(id,page*50) else kotlinx.coroutines.flow.flowOf(emptyList()) }.collectAsState(emptyList())
         val failures by remember(id,page) { vm.errors(id,page*50) }.collectAsState(emptyList())
@@ -138,6 +188,9 @@ class MediaRecoveryActivity : AppCompatActivity() {
                     item { Text("当前下载记录 $downloads 条 · 已恢复 ${past.sumOf { it.inserted }} 条",style = MaterialTheme.typography.titleMedium) }
                     item { Text("恢复保护已开启，自动备份与过期清理已暂停。") }
                     item { Text("已扫描 ${session?.fileCount ?: 0} 个文件 · ${counts.first} 个作品 ID · ${counts.second} 个有效详情 · ${confirmed.size} 个已确认关联") }
+                    unmatched?.let { remaining -> item {
+                        Text("未匹配共 ${remaining.localFiles + remaining.remoteWorks} 项 · 本地文件 ${remaining.localFiles} 个 · 仅远端作品 ${remaining.remoteWorks} 个")
+                    } }
                     if (confirmed.isNotEmpty()) item {
                         Button(enabled = enabled, onClick = { vm.writeConfirmed(id, confirmed) }) {
                             Text("写入全部已确认（${confirmed.size}）")
@@ -178,6 +231,7 @@ class MediaRecoveryActivity : AppCompatActivity() {
                             Button(enabled = enabled && selected.isNotEmpty(),onClick = vm::prepare) { Text("预览写回（${selected.size}）") }
                         } }
                         if (tab == 2) item {
+                            if (byAuthor) Text("待关联库内作者 $unlinkedAuthors 位")
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 FilterChip(selected = byAuthor, onClick = { byAuthor = true; page = 0 },
                                     label = { Text("作者视频数 ↓") })
@@ -189,33 +243,20 @@ class MediaRecoveryActivity : AppCompatActivity() {
                             rankedPage.forEachIndexed { i, rankedRow ->
                                 val entry = rankedRow.entry
                                 if (i == 0 || rankedPage[i - 1].entry.author != entry.author) item {
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                        val canLink = entry.author.isNotBlank() && rankedRow.videos > 0
-                                        val alias = aliasesByPrefix[fileNameAuthor(entry.author)]
-                                        Column(Modifier.weight(1f).clickable(enabled = enabled && canLink) {
-                                            vm.error.value = ""
-                                            vm.aliasPicker.value = entry.author
-                                        }.testTag("link-author-" + entry.author).padding(vertical = 6.dp)) {
-                                            Text(if (entry.author.isBlank()) "作者未知" else "${entry.author} · 未匹配视频 ${rankedRow.videos} 个",
-                                                style = MaterialTheme.typography.titleSmall)
-                                            if (canLink) Text(alias?.let {
-                                                if (it.secUserId.isBlank()) "已关联 · ${it.nickname}（仅昵称）" else "已关联 · ${it.nickname}"
-                                            } ?: "关联库内作者",
-                                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                                        }
-                                        if (entry.author.isNotBlank() && rankedRow.videos > 0) {
-                                            TextButton(enabled = enabled, onClick = { vm.previewAuthor(id, entry.author) },
-                                                modifier = Modifier.testTag("recover-author-" + entry.author)) {
-                                                Text("按作者恢复")
-                                            }
-                                        }
-                                    }
+                                    val author = entry.author
+                                    val alias = if (author.isBlank()) null else aliasesByPrefix[fileNameAuthor(author)]
+                                    UnmatchedAuthorHeader(author, rankedRow.videos, alias, enabled,
+                                        linkAuthor = { vm.error.value = ""; vm.aliasPicker.value = author },
+                                        openPosts = { target -> startActivity(RecoveryAuthorPostsActivity.intentFor(
+                                            this@MediaRecoveryActivity, target.secUserId, target.nickname)) },
+                                        recover = { vm.previewAuthor(id, author) })
                                 }
                                 item(key = entry.key) {
                                     val path = entry.file?.logicalPath
-                                    if (path != null) TextButton(enabled = enabled, onClick = { bind = path }) {
-                                        Text("补充作品链接 · ${path.substringAfterLast('/')}")
-                                    } else entry.remote?.let { c -> TextButton(onClick = { detail = c }) { Text("查看作品 · ${c.awemeId}") } }
+                                    if (path != null) UnmatchedActions("补充作品链接 · ${path.substringAfterLast('/')}",
+                                        path, enabled, { bind = path }, { vm.previewFileDeletion(id, path) })
+                                    else entry.remote?.let { c -> UnmatchedActions("查看作品 · ${c.awemeId}",
+                                        c.awemeId, enabled, { detail = c }, { vm.deletion.value = UnmatchedDeletion.Remote(c) }) }
                                 }
                             }
                         }
@@ -226,20 +267,37 @@ class MediaRecoveryActivity : AppCompatActivity() {
                                 trailingContent = { Row {
                                     if (c.state == "CONFIRMED") Checkbox(c in selected,{ vm.toggle(c) },modifier = Modifier.testTag("write-select-" + c.awemeId),enabled = enabled)
                                     TextButton(onClick = { detail = c }, modifier = Modifier.testTag("view-" + c.awemeId)) { Text("查看") }
+                                    if (c.state == "REMOTE_ONLY") UnmatchedDeleteButton(c.awemeId, enabled) {
+                                        vm.deletion.value = UnmatchedDeletion.Remote(c)
+                                    }
                                 } })
                         }
                         if (tab == 2 && !rankedMode) items(files,key = { it.logicalPath }) { f ->
-                            TextButton(enabled = enabled,onClick = { bind = f.logicalPath }) { Text("补充作品链接 · ${f.logicalPath.substringAfterLast('/')}") }
+                            UnmatchedActions("补充作品链接 · ${f.logicalPath.substringAfterLast('/')}", f.logicalPath,
+                                enabled, { bind = f.logicalPath }, { vm.previewFileDeletion(id, f.logicalPath) })
                         }
                         if (tab == 3) items(failures,key = { it.awemeId }) { w -> Text("${w.awemeId} · ${label(w.state)} · HTTP ${w.httpCode} · ${w.elapsedMs} ms") }
                         item { Row {
                             TextButton(enabled = page > 0,onClick = { page-- }) { Text("上一页") }
                             Text("第 ${page+1} 页")
-                            TextButton(enabled = if (rankedMode) (page + 1) * 50 < ranked.size else rows.size == 50 || tab == 2 && files.size == 50 || tab == 3 && failures.size == 50,onClick = { page++ }) { Text("下一页") }
+                            TextButton(enabled = if (tab == 2) (page + 1) * 50 < (unmatchedPageItems ?: 0)
+                                else rows.size == 50 || tab == 3 && failures.size == 50,onClick = { page++ }) { Text("下一页") }
                         } }
                     }
                 }
             }
+        }
+        deletion?.takeIf { it.session == id }?.let { plan ->
+            UnmatchedDeletionDialog(plan, enabled, preview = { kind, path ->
+                if (kind == "VIDEO") startActivity(VideoPlayerActivity.createFileIntent(this, path))
+                else startActivity(Intent(this, ImageViewerActivity::class.java)
+                    .putExtra(ImageViewerActivity.EXTRA_FILE_PATH, path)
+                    .putStringArrayListExtra(ImageViewerActivity.EXTRA_MEMBERS, arrayListOf(path)))
+            }, cancel = { vm.deletion.value = null }, confirm = { vm.confirmDeletion(plan) })
+        }
+        deletionError?.let { message ->
+            AlertDialog(onDismissRequest = { vm.deletionError.value = null }, title = { Text("删除未完成") },
+                text = { Text(message) }, confirmButton = { TextButton(onClick = { vm.deletionError.value = null }) { Text("关闭") } })
         }
         aliasPicker?.let { oldName ->
             val authors by vm.authorDirectory.collectAsState(emptyList())

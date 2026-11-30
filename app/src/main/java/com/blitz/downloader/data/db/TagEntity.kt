@@ -51,4 +51,7 @@ data class TagEntity(
      * 为 true 时，Prompt 约束模型至多选择 1 项（或选择父标签自身作为兜底项）。
      */
     val isExclusive: Boolean = false,
+    /** 保留分类和子标签规则，只允许将具体标签应用到视频。 */
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    val categoryOnly: Boolean = false,
 )

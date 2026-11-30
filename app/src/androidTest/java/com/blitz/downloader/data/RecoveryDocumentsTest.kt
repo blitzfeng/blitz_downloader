@@ -24,6 +24,7 @@ class RecoveryDocumentsTest {
     private class Fixture(private val root: File): DocumentsProvider() {
         val rootId = "primary:" + RecoveryNames.root
         var failCreate = false
+        var allowDelete = false
         var onVideoOpen: (() -> Unit)? = null
         var onVideoClose: (() -> Unit)? = null
         fun file(id: String): File {
@@ -44,7 +45,8 @@ class RecoveryDocumentsTest {
                     Docs.Document.COLUMN_DISPLAY_NAME -> f.name
                     Docs.Document.COLUMN_SIZE -> f.length()
                     Docs.Document.COLUMN_LAST_MODIFIED -> f.lastModified()
-                    Docs.Document.COLUMN_FLAGS -> Docs.Document.FLAG_DIR_SUPPORTS_CREATE or Docs.Document.FLAG_SUPPORTS_WRITE
+                    Docs.Document.COLUMN_FLAGS -> Docs.Document.FLAG_DIR_SUPPORTS_CREATE or Docs.Document.FLAG_SUPPORTS_WRITE or
+                        (if (allowDelete) Docs.Document.FLAG_SUPPORTS_DELETE else 0)
                     Docs.Document.COLUMN_MIME_TYPE -> if (f.isDirectory) Docs.Document.MIME_TYPE_DIR else "application/octet-stream"
                     else -> null
                 } })
@@ -66,6 +68,10 @@ class RecoveryDocumentsTest {
             val id = "$parentDocumentId/$displayName"
             check(if (mimeType == Docs.Document.MIME_TYPE_DIR) file(id).mkdir() else file(id).createNewFile())
             return id
+        }
+        override fun deleteDocument(documentId: String) {
+            val target = file(documentId)
+            check(allowDelete && target.isFile && target.delete())
         }
     }
     @Test fun documentStreamsBackupAndRevocation(): Unit = runBlocking {
@@ -142,6 +148,17 @@ class RecoveryDocumentsTest {
             fixture.failCreate = true
             assertTrue(runCatching { backup.publish(b.copy(batchId = "failed")) }.isFailure)
             assertFalse(File(root,"recovery-backups/operation/failed/recovery-manifest.json").exists())
+            val duplicate = File(video.parentFile, "example（1）.mp4").also { it.writeBytes(sample) }
+            val duplicatePath = RecoveryNames.root + "/videos/" + duplicate.name
+            repo.scan()
+            val session = dao.lastCompleteScan()!!.sessionId
+            val plan = repo.previewFileDeletion(session, duplicatePath)
+            assertTrue(runCatching { repo.deleteUnmatched(plan) }.isFailure)
+            assertTrue(duplicate.isFile && dao.file(session, duplicatePath) != null)
+            fixture.allowDelete = true
+            repo.deleteUnmatched(plan)
+            assertTrue(video.isFile && !duplicate.exists())
+            assertNull(dao.file(session, duplicatePath))
             grant = null
             assertTrue(runCatching { access.stream(path).close() }.exceptionOrNull() is SecurityException)
             assertFalse(access.definitelyMissing(path))

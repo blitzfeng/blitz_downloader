@@ -71,7 +71,7 @@ class ManageVideoViewModel(app: Application) : ManageTabViewModel(app) {
     fun requestTagEditor(awemeId: String, currentTags: List<String>) {
         viewModelScope.launch {
             val (allTags, parentMap) = withContext(Dispatchers.IO) {
-                tagRepo.getAvailableTags() to tagRepo.getParentMap()
+                tagRepo.getAssignableTags() to tagRepo.getAssignableParentMap()
             }
             if (allTags.isEmpty()) {
                 emit(ManageTabEvent.NoTagsAvailable)
@@ -98,14 +98,14 @@ class ManageVideoViewModel(app: Application) : ManageTabViewModel(app) {
         if (awemeIds.isEmpty()) return
         viewModelScope.launch {
             val (allTags, parentMap) = withContext(Dispatchers.IO) {
-                tagRepo.getAvailableTags() to tagRepo.getParentMap()
+                tagRepo.getAssignableTags() to tagRepo.getAssignableParentMap()
             }
             if (allTags.isEmpty()) {
                 emit(ManageTabEvent.NoTagsAvailable)
                 return@launch
             }
             val preChecked = withContext(Dispatchers.IO) { resolveHighFrequencyPreCheckedTags(awemeIds) }
-            emit(ManageTabEvent.ShowBatchTagPicker(awemeIds, allTags, preChecked, parentMap))
+            emit(ManageTabEvent.ShowBatchTagPicker(awemeIds, allTags, preChecked.intersect(allTags.toSet()), parentMap))
         }
     }
 

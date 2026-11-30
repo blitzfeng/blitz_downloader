@@ -47,6 +47,9 @@ interface VideoTagDao {
     @Query("SELECT awemeId FROM video_tags WHERE tagName = :tagName")
     suspend fun getAwemeIdsByTag(tagName: String): List<String>
 
+    @Query("SELECT COUNT(*) FROM video_tags WHERE tagName = :tagName")
+    suspend fun countByTag(tagName: String): Int
+
     /** 按标签筛选，直接返回完整视频实体列表，按下载时间倒序。 */
     @Query(
         """

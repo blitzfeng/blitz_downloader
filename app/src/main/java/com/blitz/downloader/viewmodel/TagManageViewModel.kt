@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.blitz.downloader.BlitzApp
 import com.blitz.downloader.data.VideoTagRepository
+import com.blitz.downloader.data.db.TagEntity
 import com.google.gson.GsonBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -136,15 +137,40 @@ class TagManageViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 保存标签的描述、参与 AI 分析开关与互斥单选开关。 */
-    fun setTagAiConfig(tagName: String, description: String, enableAi: Boolean, isExclusive: Boolean) {
+    fun editTagConfiguration(tagName: String) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                repo.setTagDescription(tagName, description)
-                repo.setTagEnableAi(tagName, enableAi)
-                repo.setTagIsExclusive(tagName, isExclusive)
+            val event = withContext(Dispatchers.IO) {
+                val tags = repo.getAvailableTagEntities()
+                val tag = tags.firstOrNull { it.tagName == tagName } ?: return@withContext null
+                TagManageEvent.EditTagConfiguration(
+                    tag, tags.any { it.parentTagName == tagName }, repo.categoryAssignmentCount(tagName),
+                )
             }
-            emit(TagManageEvent.TagAiConfigSet(tagName, description, enableAi, isExclusive))
+            event?.let(::emit)
+        }
+    }
+
+    /** 保存标签设置，配置与已有父标签关联在同一事务内更新。 */
+    fun setTagAiConfig(
+        tagName: String, description: String, enableAi: Boolean, isExclusive: Boolean,
+        categoryOnly: Boolean, confirmedCount: Int,
+    ) {
+        viewModelScope.launch {
+            try {
+                val count = withContext(Dispatchers.IO) {
+                    repo.saveTagConfiguration(tagName, description, enableAi, isExclusive, categoryOnly, confirmedCount)
+                }
+                if (count == null) {
+                    emit(TagManageEvent.TagAiConfigSet(tagName, description, enableAi, isExclusive))
+                } else {
+                    val draft = TagEntity(tagName, description = description, enableAi = enableAi, isExclusive = isExclusive)
+                    emit(TagManageEvent.EditTagConfiguration(draft, true, count, startCategoryOnly = true))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emit(TagManageEvent.TagConfigurationFailed)
+            }
         }
     }
 
@@ -216,6 +242,7 @@ class TagManageViewModel(app: Application) : AndroidViewModel(app) {
                         sortOrder = index,
                         enableAi = e.enableAi,
                         isExclusive = e.isExclusive,
+                        categoryOnly = e.categoryOnly,
                     )
                 }
                 GsonBuilder().setPrettyPrinting().serializeNulls().create().toJson(exportList) to exportList.size
@@ -240,6 +267,14 @@ private data class TagsLoadResult(
 )
 
 sealed interface TagManageEvent {
+    data class EditTagConfiguration(
+        val tag: TagEntity,
+        val hasChildren: Boolean,
+        val assignmentCount: Int,
+        val startCategoryOnly: Boolean = tag.categoryOnly,
+    ) : TagManageEvent
+    data object TagConfigurationFailed : TagManageEvent
+
     data class TagsLoaded(
         val tags: List<String>,
         val parentMap: Map<String, String>,
@@ -297,5 +332,6 @@ data class TagExportItem(
     val sortOrder: Int,
     val enableAi: Boolean = true,
     val isExclusive: Boolean = false,
+    val categoryOnly: Boolean = false,
 )
 

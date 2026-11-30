@@ -88,7 +88,9 @@ class TagManageActivity : AppCompatActivity() {
             val description = bundle.getString(TagDescriptionDialogFragment.RESULT_DESCRIPTION).orEmpty()
             val enableAi = bundle.getBoolean(TagDescriptionDialogFragment.RESULT_ENABLE_AI, true)
             val isExclusive = bundle.getBoolean(TagDescriptionDialogFragment.RESULT_IS_EXCLUSIVE, false)
-            viewModel.setTagAiConfig(tagName, description, enableAi, isExclusive)
+            val categoryOnly = bundle.getBoolean(TagDescriptionDialogFragment.RESULT_CATEGORY_ONLY)
+            val confirmedCount = bundle.getInt(TagDescriptionDialogFragment.RESULT_CONFIRMED_COUNT)
+            viewModel.setTagAiConfig(tagName, description, enableAi, isExclusive, categoryOnly, confirmedCount)
         }
 
         lifecycleScope.launch {
@@ -109,6 +111,13 @@ class TagManageActivity : AppCompatActivity() {
 
     private fun handleEvent(event: TagManageEvent) {
         when (event) {
+            is TagManageEvent.EditTagConfiguration -> TagDescriptionDialogFragment.show(
+                activity = this, tagName = event.tag.tagName, currentDescription = event.tag.description,
+                enableAi = event.tag.enableAi, isExclusive = event.tag.isExclusive, hasChildren = event.hasChildren,
+                categoryOnly = event.tag.categoryOnly, assignmentCount = event.assignmentCount,
+                startCategoryOnly = event.startCategoryOnly,
+            )
+            TagManageEvent.TagConfigurationFailed -> toast(getString(R.string.tag_configuration_save_failed))
             is TagManageEvent.TagsLoaded ->
                 adapter.submitList(
                     list = event.tags,
@@ -202,16 +211,7 @@ class TagManageActivity : AppCompatActivity() {
             onEdit = { pos, name -> showEditTagDialog(pos, name) },
             onDelete = { pos, name -> showDeleteTagDialog(pos, name) },
             onSetParent = { pos, name -> viewModel.requestParentPicker(pos, name) },
-            onEditDescription = { _, name, desc, enableAi, isExclusive, hasChildren ->
-                TagDescriptionDialogFragment.show(
-                    activity = this,
-                    tagName = name,
-                    currentDescription = desc,
-                    enableAi = enableAi,
-                    isExclusive = isExclusive,
-                    hasChildren = hasChildren,
-                )
-            },
+            onEditDescription = { _, name, _, _, _, _ -> viewModel.editTagConfiguration(name) },
             onMapFolder = { pos, name -> showMapFolderDialog(pos, name) },
         )
 

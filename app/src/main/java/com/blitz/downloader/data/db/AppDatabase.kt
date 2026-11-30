@@ -40,9 +40,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RecoveryAuthor::class,
         RecoveryAuthorAlias::class,
     ],
-    version = 36,
+    version = 37,
     autoMigrations = [androidx.room.AutoMigration(from = 31, to = 32), androidx.room.AutoMigration(from = 33, to = 34),
-        androidx.room.AutoMigration(from = 34, to = 35), androidx.room.AutoMigration(from = 35, to = 36)],
+        androidx.room.AutoMigration(from = 34, to = 35), androidx.room.AutoMigration(from = 35, to = 36),
+        androidx.room.AutoMigration(from = 36, to = 37)],
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {

@@ -60,14 +60,17 @@ class TagDescriptionDialogFragment : ComposeDialogFragment() {
             currentEnableAi = currentEnableAi,
             currentIsExclusive = currentIsExclusive,
             hasChildren = hasChildren,
-            onConfirm = { description, enableAi, isExclusive ->
-                finishWith(description, enableAi, isExclusive)
+            currentCategoryOnly = requireArguments().getBoolean(RESULT_CATEGORY_ONLY),
+            startCategoryOnly = requireArguments().getBoolean(ARG_START_CATEGORY_ONLY),
+            assignmentCount = requireArguments().getInt(RESULT_CONFIRMED_COUNT),
+            onConfirm = { description, enableAi, isExclusive, categoryOnly, count ->
+                finishWith(description, enableAi, isExclusive, categoryOnly, count)
             },
             onCancel = { dismiss() },
         )
     }
 
-    private fun finishWith(description: String, enableAi: Boolean, isExclusive: Boolean) {
+    private fun finishWith(description: String, enableAi: Boolean, isExclusive: Boolean, categoryOnly: Boolean, count: Int) {
         parentFragmentManager.setFragmentResult(
             REQUEST_KEY,
             Bundle().apply {
@@ -75,6 +78,8 @@ class TagDescriptionDialogFragment : ComposeDialogFragment() {
                 putString(RESULT_DESCRIPTION, description)
                 putBoolean(RESULT_ENABLE_AI, enableAi)
                 putBoolean(RESULT_IS_EXCLUSIVE, isExclusive)
+                putBoolean(RESULT_CATEGORY_ONLY, categoryOnly)
+                putInt(RESULT_CONFIRMED_COUNT, count)
             },
         )
         dismiss()
@@ -86,6 +91,8 @@ class TagDescriptionDialogFragment : ComposeDialogFragment() {
         const val RESULT_DESCRIPTION = "description"
         const val RESULT_ENABLE_AI = "enableAi"
         const val RESULT_IS_EXCLUSIVE = "isExclusive"
+        const val RESULT_CATEGORY_ONLY = "categoryOnly"
+        const val RESULT_CONFIRMED_COUNT = "confirmedCount"
 
         /** 单条描述的最大字符数，控制发给 AI 建议服务的标签词表体积。 */
         const val MAX_LENGTH = 200
@@ -95,6 +102,7 @@ class TagDescriptionDialogFragment : ComposeDialogFragment() {
         private const val ARG_ENABLE_AI = "arg_enable_ai"
         private const val ARG_IS_EXCLUSIVE = "arg_is_exclusive"
         private const val ARG_HAS_CHILDREN = "arg_has_children"
+        private const val ARG_START_CATEGORY_ONLY = "arg_start_category_only"
         private const val TAG = "TagDescriptionDialogFragment"
 
         /**
@@ -107,6 +115,9 @@ class TagDescriptionDialogFragment : ComposeDialogFragment() {
             enableAi: Boolean = true,
             isExclusive: Boolean = false,
             hasChildren: Boolean = false,
+            categoryOnly: Boolean = false,
+            assignmentCount: Int = 0,
+            startCategoryOnly: Boolean = categoryOnly,
         ) {
             TagDescriptionDialogFragment().apply {
                 arguments = Bundle().apply {
@@ -115,6 +126,9 @@ class TagDescriptionDialogFragment : ComposeDialogFragment() {
                     putBoolean(ARG_ENABLE_AI, enableAi)
                     putBoolean(ARG_IS_EXCLUSIVE, isExclusive)
                     putBoolean(ARG_HAS_CHILDREN, hasChildren)
+                    putBoolean(RESULT_CATEGORY_ONLY, categoryOnly)
+                    putBoolean(ARG_START_CATEGORY_ONLY, startCategoryOnly)
+                    putInt(RESULT_CONFIRMED_COUNT, assignmentCount)
                 }
             }.show(activity.supportFragmentManager, TAG)
         }
@@ -128,15 +142,35 @@ private fun TagDescriptionDialogContent(
     currentEnableAi: Boolean,
     currentIsExclusive: Boolean,
     hasChildren: Boolean,
-    onConfirm: (String, Boolean, Boolean) -> Unit,
+    currentCategoryOnly: Boolean = false,
+    startCategoryOnly: Boolean = currentCategoryOnly,
+    assignmentCount: Int = 0,
+    onConfirm: (String, Boolean, Boolean, Boolean, Int) -> Unit,
     onCancel: () -> Unit,
 ) {
     var text by rememberSaveable { mutableStateOf(currentDescription) }
     var enableAi by rememberSaveable { mutableStateOf(currentEnableAi) }
     var isExclusive by rememberSaveable { mutableStateOf(currentIsExclusive) }
+    var categoryOnly by rememberSaveable { mutableStateOf(startCategoryOnly) }
+    var confirmCleanup by rememberSaveable { mutableStateOf(false) }
 
     DialogHeadline(stringResource(R.string.tag_description_dialog_title, tagName))
     Spacer(Modifier.height(12.dp))
+
+    if (confirmCleanup) {
+        Text(
+            text = stringResource(R.string.tag_category_cleanup, assignmentCount),
+            modifier = Modifier.padding(horizontal = 24.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        DialogActions(trailing = {
+            TextButton(onClick = { confirmCleanup = false }) { Text(stringResource(android.R.string.cancel)) }
+            TextButton(onClick = { onConfirm(text.trim(), enableAi, isExclusive, categoryOnly, assignmentCount) }) {
+                Text(stringResource(android.R.string.ok))
+            }
+        })
+        return
+    }
 
     // Switch row: 参与 AI 建议分析
     Row(
@@ -191,6 +225,25 @@ private fun TagDescriptionDialogContent(
         }
     }
 
+    if (hasChildren || currentCategoryOnly) {
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                Text(stringResource(R.string.tag_category_only_label), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    stringResource(R.string.tag_category_only_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = categoryOnly, onCheckedChange = { categoryOnly = it })
+        }
+    }
+
     Spacer(Modifier.height(12.dp))
     OutlinedTextField(
         value = text,
@@ -215,7 +268,10 @@ private fun TagDescriptionDialogContent(
     DialogActions(
         trailing = {
             TextButton(onClick = onCancel) { Text(stringResource(android.R.string.cancel)) }
-            TextButton(onClick = { onConfirm(text.trim(), enableAi, isExclusive) }) {
+            TextButton(onClick = {
+                if (categoryOnly && !currentCategoryOnly && assignmentCount > 0) confirmCleanup = true
+                else onConfirm(text.trim(), enableAi, isExclusive, categoryOnly, 0)
+            }) {
                 Text(stringResource(android.R.string.ok))
             }
         },
@@ -233,7 +289,7 @@ private fun TagDescriptionDialogPreview() {
                 currentEnableAi = true,
                 currentIsExclusive = true,
                 hasChildren = true,
-                onConfirm = { _, _, _ -> },
+                onConfirm = { _, _, _, _, _ -> },
                 onCancel = {},
             )
         }

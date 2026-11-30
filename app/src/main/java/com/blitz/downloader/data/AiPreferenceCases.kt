@@ -129,9 +129,12 @@ internal class AiPreferenceCases(private val db: AppDatabase) {
         fun tagFingerprints(tags: List<TagEntity>): Map<Long, String> {
             val ids = tags.associate { it.tagName to it.id }
             return tags.filter { it.id > 0 }.sortedBy { it.id }.associate { tag ->
-                tag.id to PreferenceJson.hash(PreferenceJson.encode(listOf(
+                val semantics = listOf(
                     tag.description, ids[tag.parentTagName], tag.isExclusive, tag.enableAi,
-                )))
+                )
+                tag.id to PreferenceJson.hash(PreferenceJson.encode(
+                    if (tag.categoryOnly) semantics + true else semantics,
+                ))
             }
         }
 
