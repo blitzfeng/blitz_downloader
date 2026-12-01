@@ -97,12 +97,14 @@ class TagEditDialogFragment : ComposeDialogFragment() {
                 }
             },
             onPreviewVideo = { startActivity(VideoPlayerActivity.createFileIntent(requireContext(), videoFilePath)) },
-            onConfirm = { tags, aiAnalysisId, evaluated, replacements -> finishWith(tags, aiAnalysisId, evaluated, replacements) },
+            onConfirm = { tags, aiAnalysisId, evaluated, replacements, below ->
+                finishWith(tags, aiAnalysisId, evaluated, replacements, below)
+            },
             onCancel = { dismiss() },
         )
     }
 
-    private fun finishWith(tags: List<String>, aiAnalysisId: Long?, evaluated: List<String>, replacements: List<String>) {
+    private fun finishWith(tags: List<String>, aiAnalysisId: Long?, evaluated: List<String>, replacements: List<String>, below: Boolean) {
         parentFragmentManager.setFragmentResult(
             REQUEST_KEY,
             Bundle().apply {
@@ -110,6 +112,7 @@ class TagEditDialogFragment : ComposeDialogFragment() {
                 putStringArrayList(RESULT_TAGS, ArrayList(tags))
                 putStringArrayList(RESULT_EVALUATED, ArrayList(evaluated))
                 putStringArrayList(RESULT_REPLACEMENTS, ArrayList(replacements))
+                putBoolean(RESULT_THRESHOLD_BELOW, below)
                 // 只在本次编辑用过「AI 建议」时携带，未使用时不带这个 key（与既有行为等价）
                 if (aiAnalysisId != null) putLong(RESULT_AI_ANALYSIS_ID, aiAnalysisId)
             },
@@ -129,6 +132,7 @@ class TagEditDialogFragment : ComposeDialogFragment() {
 
         /** 本次编辑用过「AI 建议」时携带，关联的 `VideoAiAnalysisEntity.id`，供宿主写入反馈样例。 */
         const val RESULT_AI_ANALYSIS_ID = "aiAnalysisId"
+        const val RESULT_THRESHOLD_BELOW = "thresholdBelow"
 
         private const val ARG_AWEME_ID = "arg_aweme_id"
         private const val ARG_SEC_USER_ID = "arg_sec_user_id"
@@ -187,7 +191,7 @@ private fun TagEditDialogContent(
     hasVideoFile: Boolean,
     onRequestAiSuggestion: (Set<String>) -> Unit,
     onPreviewVideo: () -> Unit,
-    onConfirm: (List<String>, Long?, List<String>, List<String>) -> Unit,
+    onConfirm: (List<String>, Long?, List<String>, List<String>, Boolean) -> Unit,
     onCancel: () -> Unit,
     onShowLogs: () -> Unit = {},
 ) {
@@ -196,6 +200,11 @@ private fun TagEditDialogContent(
     var suggested by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var touched by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var appliedReplacements by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var thresholdBelow by rememberSaveable { mutableStateOf(false) }
+    val success = aiState as? TagEditDialogViewModel.AiSuggestionState.Success
+    val scoped = success?.tagChanges?.firstOrNull { it.thresholdTag != null }
+    val examined = success?.examinedThresholdTag
+    val modifier = "夯"
 
     // 替换项等待显式应用；同一次分析只预勾选一次，避免转屏后覆盖用户的后续调整。
     LaunchedEffect(aiState) {
@@ -203,6 +212,7 @@ private fun TagEditDialogContent(
             val replacements = aiState.tagChanges.filter { it.action == "replace" }.map { it.tagName }.toSet()
             suggested = ArrayList(aiState.suggestedTagNames.filter { it in allTags && it !in replacements })
             appliedReplacements = arrayListOf()
+            thresholdBelow = false
             checked.addAll(suggested)
             usedAiAnalysisId = aiState.analysisId
         }
@@ -266,6 +276,14 @@ private fun TagEditDialogContent(
             }
         }
     }
+    if (examined != null && examined in checked && modifier in allTags && modifier !in currentTags) {
+        TextButton(onClick = {
+            thresholdBelow = !thresholdBelow
+            if (thresholdBelow) checked.remove(modifier)
+        }, modifier = Modifier.padding(horizontal = 24.dp)) {
+            Text(if (thresholdBelow) "撤回略低判断" else "标为略低于门槛")
+        }
+    }
     TagCheckGrid(
         allTags = allTags,
         checked = checked,
@@ -275,6 +293,7 @@ private fun TagEditDialogContent(
                 checked.remove(tag) // 取消：只影响这一个标签，不联动
             } else {
                 checked.add(tag)
+                if (tag == modifier) thresholdBelow = false
                 val parent = parentMap[tag]
                 if (!parent.isNullOrBlank()) checked.add(parent) // 选中：顺手带上父标签默认值
             }
@@ -286,8 +305,11 @@ private fun TagEditDialogContent(
             TextButton(onClick = onCancel) { Text(stringResource(android.R.string.cancel)) }
             // 覆盖语义：一个都不勾也要能确认（= 清空该记录的标签），所以不做 enabled 判断
             TextButton(onClick = {
-                onConfirm(allTags.filter { it in checked }, usedAiAnalysisId,
-                    (suggested + touched + appliedReplacements).distinct(), appliedReplacements)
+                val accepted = allTags.filter { it in checked }.filter { tag ->
+                    scoped == null || tag != scoped.tagName || tag in currentTags || scoped.thresholdTag in checked
+                }
+                onConfirm(accepted, usedAiAnalysisId,
+                    (suggested + touched + appliedReplacements).distinct(), appliedReplacements, thresholdBelow)
             }) {
                 Text(stringResource(android.R.string.ok))
             }
@@ -309,7 +331,7 @@ private fun TagEditDialogPreview() {
                 hasVideoFile = true,
                 onRequestAiSuggestion = {},
                 onPreviewVideo = {},
-                onConfirm = { _, _, _, _ -> },
+                onConfirm = { _, _, _, _, _ -> },
                 onCancel = {},
             )
         }

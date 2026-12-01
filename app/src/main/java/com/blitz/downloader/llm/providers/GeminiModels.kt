@@ -128,4 +128,5 @@ data class GeminiTagCandidatePayload(
     val action: String? = null,
     val replacesTagIds: List<Long?>? = null,
     val changeReason: String? = null,
+    val thresholdTagId: Long? = null,
 )

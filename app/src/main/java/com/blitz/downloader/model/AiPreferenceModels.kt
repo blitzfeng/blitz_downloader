@@ -24,12 +24,23 @@ data class PreferenceDecision(
     val legacyKind: String? = null,
 )
 
+data class ThresholdPreferenceDecision(
+    val ordinaryTagId: Long,
+    val modifierTagId: Long,
+    val positive: Boolean,
+    val reason: String,
+    val kind: String,
+) {
+    val tagIds get() = listOf(ordinaryTagId, modifierTagId).sorted()
+}
+
 data class PreferenceCaseStamp(val id: String, val revision: Long, val contentHash: String)
 data class PreferenceManifest(
     val cases: List<PreferenceCaseStamp>,
     val tags: Map<Long, String>,
     val strategyVersion: Int,
     val overrides: Map<String, PreferenceRuleOverride> = emptyMap(),
+    val tracksThresholdCases: Boolean? = null,
 )
 
 data class PreferenceRule(
@@ -47,6 +58,8 @@ data class PreferenceRule(
     val scopeKey: String get() = "$scope:${tagIds.joinToString(",")}"
     val body: String get() = (listOf(criteria) + positiveSignals + negativeSignals +
         replacementConditions + coexistenceConditions).joinToString("\n")
+
+    fun covers(decision: ThresholdPreferenceDecision): Boolean = scope == "threshold" && tagIds == decision.tagIds
 }
 
 data class PreferenceRuleCoverage(

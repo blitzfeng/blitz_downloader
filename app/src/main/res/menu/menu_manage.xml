@@ -79,6 +79,12 @@
         app:showAsAction="never"
         android:visible="false" />
 
+    <item
+        android:id="@+id/action_tag_threshold"
+        android:title="@string/tag_threshold_shortlist"
+        android:visible="false"
+        app:showAsAction="never" />
+
     <!-- 备份 / 恢复数据库已移到「设置」页（MainActivity Toolbar 入口）。 -->
 
     <!-- 多选模式下可见：全选 / 取消全选（文字形式常驻 Toolbar，标题动态切换） -->

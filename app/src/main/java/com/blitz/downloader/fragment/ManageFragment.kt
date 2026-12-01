@@ -579,6 +579,7 @@ class ManageFragment : Fragment() {
 
         // 标签相关的能力只有视频 Tab 具备，直接按 Tab 判定
         val onVideoTab = currentTab == ManageViewModel.TAB_VIDEO
+        menu.findItem(R.id.action_tag_threshold)?.isVisible = onVideoTab && isInSelectionMode && currentSelectionCount > 0
 
         if (isInSelectionMode) {
             // 多选操作使用当前标签页的选择范围。
@@ -727,6 +728,20 @@ class ManageFragment : Fragment() {
                         }
                     }
                 } else batchTagReviewLauncher.launch(intent)
+                true
+            }
+            R.id.action_tag_threshold -> {
+                val context = requireContext()
+                val ids = viewModel.selectedEntities(currentTab).filter { it.mediaType == "video" }.map { it.awemeId }
+                if (ids.isNotEmpty()) viewLifecycleOwner.lifecycleScope.launch {
+                    try {
+                        val key = withContext(Dispatchers.IO) { BatchReviewSelection.save(context, ids) }
+                        startActivity(Intent(context, com.blitz.downloader.activity.TagThresholdActivity::class.java)
+                            .putExtra(BatchReviewSelection.EXTRA, key))
+                    } catch (_: java.io.IOException) {
+                        Toast.makeText(context, "无法保存所选视频，请重试", Toast.LENGTH_SHORT).show()
+                    }
+                }
                 true
             }
             R.id.action_filter_author -> {

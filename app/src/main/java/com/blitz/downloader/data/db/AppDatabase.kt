@@ -39,11 +39,15 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RecoveryRecord::class,
         RecoveryAuthor::class,
         RecoveryAuthorAlias::class,
+        TagThresholdExamples::class,
+        TagThresholdReview::class,
+        TagThresholdLearningExample::class,
     ],
-    version = 37,
+    version = 39,
     autoMigrations = [androidx.room.AutoMigration(from = 31, to = 32), androidx.room.AutoMigration(from = 33, to = 34),
         androidx.room.AutoMigration(from = 34, to = 35), androidx.room.AutoMigration(from = 35, to = 36),
-        androidx.room.AutoMigration(from = 36, to = 37)],
+        androidx.room.AutoMigration(from = 36, to = 37), androidx.room.AutoMigration(from = 37, to = 38),
+        androidx.room.AutoMigration(from = 38, to = 39)],
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -81,6 +85,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun likedListIndexDao(): LikedListIndexDao
 
     abstract fun aiPreferenceDao(): AiPreferenceDao
+
+    abstract fun tagThresholdDao(): TagThresholdDao
 
     companion object {
         /** 数据库文件名；[DatabaseBackupManager] 也会用这个名字（务必保持一致）。 */

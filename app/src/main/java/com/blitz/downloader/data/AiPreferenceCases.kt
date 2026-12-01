@@ -4,12 +4,15 @@ import androidx.room.withTransaction
 import com.blitz.downloader.data.db.AiPreferenceCaseEntity
 import com.blitz.downloader.data.db.AppDatabase
 import com.blitz.downloader.data.db.TagEntity
+import com.blitz.downloader.data.db.TagThresholdLearningExample
 import com.blitz.downloader.model.PreferenceCaseStamp
 import com.blitz.downloader.model.PreferenceDecision
 import com.blitz.downloader.model.PreferenceJson
 import com.blitz.downloader.model.PreferenceJudgment
 import com.blitz.downloader.model.PreferenceManifest
 import com.blitz.downloader.model.PreferenceSource
+import com.blitz.downloader.model.ThresholdComparison
+import com.blitz.downloader.model.ThresholdPreferenceDecision
 import com.blitz.downloader.util.DownloadedMediaFileManager
 import java.io.File
 
@@ -25,10 +28,12 @@ internal data class LearningCase(
     val evidencePaths: List<String>,
     val evidence: String? = null,
     val evidenceHash: String? = null,
+    val thresholdDecisions: List<ThresholdPreferenceDecision>? = null,
 ) {
-    fun stamp() = PreferenceCaseStamp(id, revision, PreferenceJson.hash(PreferenceJson.encode(copy(
+    fun stamp(includeThreshold: Boolean = true) = PreferenceCaseStamp(id, revision, PreferenceJson.hash(PreferenceJson.encode(copy(
         analysisId = null,
         decisions = decisions.map { it.copy(modifiedAtMillis = 0, analysisId = null) },
+        thresholdDecisions = thresholdDecisions.takeIf { includeThreshold },
     ))))
 }
 
@@ -48,7 +53,9 @@ internal class AiPreferenceCases(private val db: AppDatabase) {
 
     suspend fun get(id: String, tags: List<TagEntity>): LearningCase? {
         if (dao.isExcluded(id)) return null
-        return snapshot(id, tags, dao.findCase(id))?.takeIf { it.decisions.isNotEmpty() }
+        return snapshot(id, tags, dao.findCase(id))?.takeIf {
+            it.decisions.isNotEmpty() || !it.thresholdDecisions.isNullOrEmpty()
+        }
     }
 
     suspend fun update(
@@ -111,18 +118,46 @@ internal class AiPreferenceCases(private val db: AppDatabase) {
             ?: oldFeedback.mapNotNull { it.evidenceImagePath }) + video.coverPath
         val candidates = paths.filter { it.isNotBlank() }.distinct()
         val evidence = candidates.firstNotNullOfOrNull { path -> imageStamp(path)?.let { path to it } }
+        val thresholdDecisions = thresholdDecisions(id, tags, current)
         return LearningCase(
             id, row?.revision ?: 0, analysisId, video.desc, current, decisions,
             row?.suggestedJson ?: analysisId?.let { db.videoAiAnalysisDao().getById(it)?.suggestedTagIds }.orEmpty(),
             row?.visualJson ?: analysisId?.let { dao.visual(it)?.profileJson }.orEmpty(),
-            candidates, evidence?.first, evidence?.second,
+            candidates, evidence?.first, evidence?.second, thresholdDecisions.takeIf { it.isNotEmpty() },
         )
+    }
+
+    private suspend fun thresholdDecisions(
+        id: String, tags: List<TagEntity>, current: List<Long>,
+    ): List<ThresholdPreferenceDecision> {
+        val usableIds = tags.filter { it.id in current && it.enableAi && !it.categoryOnly }.mapTo(mutableSetOf()) { it.id }
+        val modifier = tags.firstOrNull {
+            it.tagName == ThresholdComparison.MODIFIER && it.enableAi && !it.categoryOnly && it.id > 0
+        }?.id ?: return emptyList()
+        val threshold = db.tagThresholdDao()
+        val decisions = mutableMapOf<Long, ThresholdPreferenceDecision>()
+        for (example in threshold.learningExamples(id)) {
+            if (example.tagId !in usableIds) continue
+            if (example.kind == TagThresholdLearningExample.REVIEW && example.positive && modifier !in current) continue
+            decisions[example.tagId] = ThresholdPreferenceDecision(
+                example.tagId, modifier, example.positive, example.reason, example.kind,
+            )
+        }
+        for (examples in threshold.examplesUsing(id)) {
+            if (examples.tagId !in usableIds) continue
+            val upper = examples.upperVideoId == id
+            decisions[examples.tagId] = ThresholdPreferenceDecision(
+                examples.tagId, modifier, upper,
+                if (upper) examples.upperReason else examples.lowerReason, if (upper) "UPPER" else "LOWER",
+            )
+        }
+        return decisions.values.sortedBy { it.ordinaryTagId }
     }
 
     suspend fun compatible(manifest: PreferenceManifest, tags: List<TagEntity>): Boolean {
         val fingerprints = tagFingerprints(tags)
         if (!manifest.tags.all { (id, hash) -> fingerprints[id] == hash }) return false
-        return manifest.cases.all { stamp -> get(stamp.id, tags)?.stamp() == stamp }
+        return manifest.cases.all { stamp -> get(stamp.id, tags)?.stamp(manifest.tracksThresholdCases == true) == stamp }
     }
 
     companion object {

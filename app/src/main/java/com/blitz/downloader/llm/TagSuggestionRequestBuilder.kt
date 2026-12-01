@@ -119,7 +119,7 @@ object TagSuggestionRequestBuilder {
      * 包含核心主体显著原则（宁缺毋滥）、互斥单选组规则与父标签兜底项、普通分类与独立标签。
      */
     fun buildTagSuggestionPrompt(request: TagSuggestionRequest): String = buildString {
-        appendLine("你是一个短视频内容标签助手。请仔细观察后面提供的图片（第一张是待分析视频的封面，其余是从视频中抽取的关键帧），结合视频文案，完成两件事：")
+        appendLine("你是一个短视频内容标签助手。请仔细观察标明属于当前视频的封面和关键帧，结合视频文案，完成两件事：")
         appendLine("1. 输出结构化的视觉证据 visualFeatureProfile：按 face/expression/bodyAndStyling/clothing/action 五个维度，分别说明该维度在图片中是否可见（visibility: high/medium/low/none）、观察到的具体特征、以及依据的图片序号（图片序号从 0 开始，0 是封面，之后依次是关键帧）。某个维度在图片里完全看不出来时，visibility 填 \"none\"，不要编造证据。")
         appendLine("2. 从下面给出的标签词表中选择候选标签，必须返回词表中已有标签的 tagName 与对应的 tagId，不要创造新标签或返回词表之外的名字。")
         appendLine("   每个候选标签给出 confidence（0~1）与支撑该标签的图片序号 evidenceFrames。")
@@ -127,6 +127,19 @@ object TagSuggestionRequestBuilder {
         appendLine("   replace 和 coexist 必须填写基于当前图片证据的 changeReason；add 的 replacesTagIds 为空，changeReason 可为空。coexist 的 replacesTagIds 必须为空。")
         appendLine("   只能建议替换当前视频已有、且属于同一互斥父分类的直属子标签，保留其他分类与独立标签。互斥分类常规单选，满足下述反差兼具例外时允许共存，并对涉及的候选标记 coexist。")
         appendLine("   注意：evidenceFrames 只需填写观察到相关特征的少数关键图片序号，不要无脑填入全部图片序号。")
+        appendLine("普通建议的 thresholdTagId 填 0。")
+        request.threshold?.let {
+            val upper = com.blitz.downloader.model.ThresholdComparison.UPPER_LABEL
+            val lower = com.blitz.downloader.model.ThresholdComparison.LOWER_LABEL
+            appendLine()
+            appendLine("【${it.ordinaryTagName} × 夯】")
+            appendLine("同一次判断普通标签及是否够「夯」。先判「${it.ordinaryTagName}」，再把这项表现和两张独立标注的门槛参考图比较。")
+            appendLine("「$upper」代表最低可接受水准。用户理由：${it.upperReason}")
+            appendLine("「$lower」代表接近但仍低于门槛。用户理由：${it.lowerReason}")
+            it.preferenceRule?.let { rule -> appendLine("用户已启用的辅助偏好：$rule。以两条样例标定实际门槛。") }
+            appendLine("先看面容、眼神和清纯神态，再看反差。露肤只作辅助加分。首要表现低于刚达标样例或画面证据不足时，保留成立的普通标签。")
+            appendLine("只有「${it.ordinaryTagName}」已存在或本次建议，且实际达到门槛时，才返回夯 [ID: ${it.modifierTagId}]。action 填 add，thresholdTagId 填 ${it.ordinaryTagId}，changeReason 写清相对门槛的具体画面理由。evidenceFrames 只引用当前视频。")
+        }
         appendLine()
         appendLine("【核心主体原则（宁缺毋滥）】")
         appendLine("- 严格主体显著：仅当该特征/风格为画面的核心主体、特写、主要镜头语言或突出视觉看点时才允许勾选。")

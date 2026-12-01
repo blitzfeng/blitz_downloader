@@ -141,6 +141,7 @@ class ManageVideoViewModel(app: Application) : ManageTabViewModel(app) {
      */
     fun applyTagsToVideo(awemeId: String, tags: List<String>, aiAnalysisId: Long? = null,
         evaluated: List<String> = emptyList(), replacements: List<String> = emptyList(),
+        thresholdBelow: Boolean = false,
     ) {
         viewModelScope.launch {
             val database = com.blitz.downloader.BlitzApp.instance.database
@@ -168,12 +169,12 @@ class ManageVideoViewModel(app: Application) : ManageTabViewModel(app) {
                             .filter { it in tags }.forEach { put(it, PreferenceJudgment.POSITIVE to source) }
                     }
                 }
-                tagRepo.setTagsAsUserEdit(awemeId, tags, decisions, aiAnalysisId)
+                tagRepo.setTagsAsUserEdit(awemeId, tags, decisions, aiAnalysisId, thresholdBelow = thresholdBelow)
                 if (aiAnalysisId != null) {
                     val confirmedTagIds = tagRepo.getAvailableTagEntities()
                         .filter { it.tagName in tags }
                         .mapTo(mutableSetOf()) { it.id }
-                    aiTagSuggestionRepo.recordFeedback(aiAnalysisId, confirmedTagIds)
+                    aiTagSuggestionRepo.recordFeedback(aiAnalysisId, confirmedTagIds, thresholdBelow = thresholdBelow)
                 }
             }
             applyTagsToItem(awemeId, tags)

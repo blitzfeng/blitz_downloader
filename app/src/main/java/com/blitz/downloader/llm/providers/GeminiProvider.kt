@@ -99,6 +99,12 @@ class GeminiProvider(
                 }
                 add(GeminiPart(text = "【以下是当前需要分析的新视频，候选标签的 evidenceFrames 序号仅针对以下待分析图片】："))
             }
+            request.threshold?.let { threshold ->
+                add(GeminiPart(text = com.blitz.downloader.model.ThresholdComparison.UPPER_LABEL))
+                add(toGeminiPart(threshold.upperFrame, resolution = MEDIA_RESOLUTION_MEDIUM))
+                add(GeminiPart(text = com.blitz.downloader.model.ThresholdComparison.LOWER_LABEL))
+                add(toGeminiPart(threshold.lowerFrame, resolution = MEDIA_RESOLUTION_MEDIUM))
+            }
             add(GeminiPart(text = "当前待分析图片 0（封面）"))
             // 封面是唯一保证会被看到的图，也是"第一印象"，恒定用 MEDIUM，不参与按人脸降档
             add(toGeminiPart(request.coverImage, resolution = MEDIA_RESOLUTION_MEDIUM))
@@ -389,6 +395,7 @@ class GeminiProvider(
                             "action" to GeminiSchema(type = "STRING", enumValues = listOf("add", "replace", "coexist")),
                             "replacesTagIds" to GeminiSchema(type = "ARRAY", items = GeminiSchema(type = "INTEGER")),
                             "changeReason" to GeminiSchema(type = "STRING"),
+                            "thresholdTagId" to GeminiSchema(type = "INTEGER"),
                         ),
                         required = listOf("tagName", "confidence", "action", "replacesTagIds", "changeReason"),
                     ),

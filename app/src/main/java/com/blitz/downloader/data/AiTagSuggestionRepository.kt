@@ -67,6 +67,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         .map(providerFor)
     private val gson = Gson()
     private val frameExtraction = Semaphore(1)
+    private val thresholdLoader = TagThresholdSuggestionLoader(appContext.cacheDir, db)
 
     /** 设置页「测试连接」按钮用：只验证 Key/网络/模型可用，不组装标签词表、不落库。 */
     suspend fun testConnection(): Result<String> = configuredProviders().firstOrNull()?.testConnection()
@@ -82,7 +83,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
                 com.blitz.downloader.llm.TagCandidate(
                     detail.tagId, detail.confidence ?: 0f, tagName = name,
                     action = detail.action, replacesTagIds = detail.replacesTagIds, changeReason = detail.changeReason,
-                    coexistingTagIds = detail.coexistingTagIds,
+                    coexistingTagIds = detail.coexistingTagIds, thresholdTagId = detail.thresholdTagId,
                 )
             }
             analysis.id to TagChangeSuggestions.describe(candidates, tags)
@@ -107,6 +108,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         val candidateTagIds: List<Long>,
         val candidateTagNames: List<String> = emptyList(),
         val tagChanges: List<TagChangeSuggestion> = emptyList(),
+        val examinedThresholdTag: String? = null,
     )
 
     /**
@@ -173,7 +175,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         val currentTagNames = existingTagNames ?: videoTagRepository.getTagsForVideo(awemeId).toSet()
 
         preparation.enter("抽帧名额等待")
-        val keyFrames = frameExtraction.withPermit {
+        val extractedFrames = frameExtraction.withPermit {
             preparation.enter(null)
             coroutineContext.ensureActive()
             videoUri?.let { VideoFrameExtractor.extract(appContext, it, preparation::enter) }.orEmpty()
@@ -190,6 +192,13 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
             preparation.enter("规则与文本案例选择")
         }
         val preferenceProfileText = preference?.text ?: preferenceRepository.compatibleLegacySummary()
+        preparation.enter("夯门槛样例读取")
+        val thresholdReference = frameExtraction.withPermit {
+            thresholdLoader.load(awemeId, tags, preference?.thresholdRules.orEmpty())
+        }
+        val keyFrames = if (thresholdReference != null && extractedFrames.size > 6) {
+            extractedFrames.take(5) + extractedFrames.last()
+        } else extractedFrames
 
         val multimodalEvidenceSamples = if (preference == null && secUserId.isNotBlank()) {
             getMultimodalEvidenceSamplesForAuthor(secUserId, tagById)
@@ -209,10 +218,11 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
             multimodalEvidenceSamples = multimodalEvidenceSamples,
             existingTagNames = currentTagNames,
             preferenceTextExamples = preference?.examples.orEmpty(),
-        )
+        ).copy(threshold = thresholdReference)
 
         val faceCount = keyFrames.count { it.hasFace }
-        val framesSummary = "封面 1 张，关键帧 ${keyFrames.size} 张 (含人脸 $faceCount 张)"
+        val framesSummary = "封面 1 张，关键帧 ${keyFrames.size} 张 (含人脸 $faceCount 张)" +
+            if (thresholdReference != null) "，夯门槛样例 2 张" else ""
         val vocabSummary = AiAnalysisLogFormatter.formatVocabulary(request.tagVocabulary)
         val authorTagsSummary = if (authorProfile != null && authorProfile.topTags.isNotEmpty()) {
             "已下载 ${authorProfile.sampleCount} 个视频，高频标签: " + authorProfile.topTags.joinToString("、") { tag ->
@@ -346,7 +356,10 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
             }
             val resolved = TagSuggestionRequestBuilder.resolveCandidatesWithParentHierarchy(response.candidates, allowedTags)
             val categoryOnlyNames = latestTags.filter { it.categoryOnly }.mapTo(mutableSetOf()) { it.tagName }
-            TagChangeSuggestions.validate(resolved, latestTags, currentTagNames - categoryOnlyNames)
+            val existing = currentTagNames - categoryOnlyNames
+            val existingIds = latestTags.filter { it.tagName in existing }.mapTo(mutableSetOf()) { it.id }
+            val checked = TagChangeSuggestions.checkThreshold(resolved, request, existingIds)
+            TagChangeSuggestions.validate(checked, latestTags, existing)
         }.getOrElse { error ->
             val failure = response.diagnostics?.let { LlmResponseException(error.message.orEmpty(), it) } ?: error
             AiAnalysisLogStore.updateEntry(logId) { it.withFailure(failure, System.currentTimeMillis() - startTime) }
@@ -411,6 +424,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
                 suggestedTagIds = SuggestedTagCodec.encode(deduplicatedCandidates, tagIdToEvidencePath),
                 succeeded = true,
                 createdAtMillis = now,
+                examinedThresholdTagId = thresholdReference?.ordinaryTagId,
             ),
         )
         videoVisualFeatureDao.insert(
@@ -429,6 +443,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
                 candidateTagIds = deduplicatedCandidates.map { it.tagId },
                 candidateTagNames = deduplicatedCandidates.map { it.tagName },
                 tagChanges = TagChangeSuggestions.describe(deduplicatedCandidates, latestTags),
+                examinedThresholdTag = latestTags.firstOrNull { it.id == thresholdReference?.ordinaryTagId }?.tagName,
             ),
         )
     }
@@ -442,7 +457,10 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
      * `analysisId` 查不到对应分析记录时静默返回，不抛异常——理论上不应发生（结果契约保证
      * 只有真正发起过建议才会带这个 id），但防御性处理优于崩溃。
      */
-    suspend fun recordFeedback(analysisId: Long, confirmedTagIds: Set<Long>, @Suppress("UNUSED_PARAMETER") refreshProfile: Boolean = false) = db.withTransaction {
+    suspend fun recordFeedback(
+        analysisId: Long, confirmedTagIds: Set<Long>, @Suppress("UNUSED_PARAMETER") refreshProfile: Boolean = false,
+        thresholdBelow: Boolean = false,
+    ) = db.withTransaction {
         val analysis = videoAiAnalysisDao.getById(analysisId) ?: return@withTransaction
         val excludedIds = videoTagRepository.getAvailableTagEntities().filter { it.categoryOnly }.mapTo(mutableSetOf()) { it.id }
         val suggested = SuggestedTagCodec.decode(analysis.suggestedTagIds).filterKeys { it !in excludedIds }
@@ -450,7 +468,10 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         val now = System.currentTimeMillis()
 
         val rows = mutableListOf<VideoTagFeedbackEntity>()
+        val modifierId = if (analysis.examinedThresholdTagId != null) videoTagRepository.getAvailableTagEntities()
+            .firstOrNull { it.tagName == "夯" }?.id else null
         for ((tagId, detail) in suggested) {
+            if ((tagId == modifierId || detail.thresholdTagId != null) && tagId !in confirmed && !thresholdBelow) continue
             val kind = if (tagId in confirmed) AiTagFeedbackKind.ACCEPTED else AiTagFeedbackKind.REJECTED
             rows += VideoTagFeedbackEntity(
                 awemeId = analysis.awemeId,

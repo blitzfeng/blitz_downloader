@@ -102,6 +102,7 @@
         <activity android:name=".activity.RecoveryAuthorPostsActivity" android:exported="false" />
         <service android:name=".service.MediaRecoveryService" android:exported="false" android:foregroundServiceType="dataSync" />
         <activity android:name=".activity.PreferenceLearningActivity" android:exported="false" />
+        <activity android:name=".activity.TagThresholdActivity" android:exported="false" />
         <service android:name=".service.PreferenceLearningService" android:exported="false"
             android:foregroundServiceType="dataSync" />
         <service

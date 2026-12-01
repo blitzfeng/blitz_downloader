@@ -35,6 +35,17 @@ data class MultimodalEvidenceSample(
     val evidenceImage: ImagePart? = null,
 )
 
+data class TagThresholdSuggestion(
+    val ordinaryTagId: Long,
+    val ordinaryTagName: String,
+    val modifierTagId: Long,
+    val upperReason: String,
+    val lowerReason: String,
+    val upperFrame: ImagePart,
+    val lowerFrame: ImagePart,
+    val preferenceRule: String? = null,
+)
+
 /** 一次 AI 建议标签请求的完整输入。 */
 data class TagSuggestionRequest(
     val coverImage: ImagePart,
@@ -49,6 +60,7 @@ data class TagSuggestionRequest(
     val existingTags: List<TagWordEntry> = emptyList(),
     val preferenceTextExamples: List<MultimodalEvidenceSample> = emptyList(),
     val categoryOnlyGroups: List<TagWordEntry> = emptyList(),
+    val threshold: TagThresholdSuggestion? = null,
 )
 
 /** 单个视觉维度的可见证据；`visibility` 取值 "high"/"medium"/"low"/"none"。 */
@@ -80,6 +92,7 @@ data class TagCandidate(
     val replacesTagIds: List<Long> = emptyList(),
     val changeReason: String = "",
     val coexistingTagIds: List<Long> = emptyList(),
+    val thresholdTagId: Long? = null,
 )
 
 /** 一次 AI 建议标签请求的完整输出。 */

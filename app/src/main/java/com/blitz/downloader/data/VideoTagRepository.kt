@@ -7,9 +7,11 @@ import com.blitz.downloader.model.PreferenceSource
 import com.blitz.downloader.data.db.AppDatabase
 import com.blitz.downloader.data.db.DownloadedVideoEntity
 import com.blitz.downloader.data.db.TagEntity
+import com.blitz.downloader.data.db.TagThresholdLearningExample
 import com.blitz.downloader.data.db.VideoTagDao
 import com.blitz.downloader.data.db.VideoTagEntity
 import com.blitz.downloader.model.TagHierarchy
+import com.blitz.downloader.model.ThresholdComparison
 
 /**
  * 标签的完整持久化与查询入口，统一管理：
@@ -49,7 +51,7 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
      * sortOrder 自动设为当前最大值 + 1，新标签排在末尾。
      * 创建后可通过 [getAvailableTags] 查到，与任何视频无关。
      */
-    suspend fun createTag(tagName: String) {
+    suspend fun createTag(tagName: String) = db.withTransaction {
         val nextOrder = tagDao.getMaxSortOrder() + 1
         val nextId = tagDao.getMaxId() + 1
         tagDao.insert(TagEntity(tagName = tagName.trim(), sortOrder = nextOrder, id = nextId))
@@ -107,6 +109,11 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
      * 若有其他标签把它设为上级，那些标签的上级引用被清空（回到顶层），**不级联删除**它们本身。
      */
     suspend fun deleteTag(tagName: String) = db.withTransaction {
+        tagDao.getAllEntities().firstOrNull { it.tagName == tagName && it.id > 0 }?.let { tag ->
+            db.tagThresholdDao().deleteExamples(tag.id)
+            db.tagThresholdDao().deleteLearningExamples(tag.id)
+            db.tagThresholdDao().markTagDeleted(tag.id)
+        }
         tagDao.delete(tagName)
         videoTagDao.deleteTagFromAllVideos(tagName)
         tagDao.reassignChildren(oldParent = tagName, newParent = "")
@@ -342,6 +349,7 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         decisions: Map<String, Pair<PreferenceJudgment, PreferenceSource>> = emptyMap(),
         analysisId: Long? = null,
         captureDiff: Boolean = true,
+        thresholdBelow: Boolean = false,
     ): Boolean = db.withTransaction {
         val excluded = getCategoryOnlyTags()
         val normalized = assignable(tagNames, excluded)
@@ -353,12 +361,35 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         val additions = (normalized - before).associateWith { PreferenceJudgment.POSITIVE to PreferenceSource.HUMAN_ADD }
         val removals = (before - normalized).associateWith { PreferenceJudgment.NEGATIVE to PreferenceSource.HUMAN_REMOVE }
         val diff = if (captureDiff) additions + removals else emptyMap()
-        val applicableDecisions = (diff + decisions).filterKeys { it !in excluded }
+        val modifier = ThresholdComparison.MODIFIER
+        val scope = analysisId?.let { thresholdScope(awemeId, it) }
+        val applicableDecisions = (diff + decisions).filterKeys { name ->
+            name !in excluded && !(scope != null && name == modifier && modifier !in normalized && modifier !in before)
+        }
         if (applicableDecisions.isNotEmpty()) {
             backfillTagIds()
             preferenceCases.update(awemeId, applicableDecisions, analysisId)
         }
+        if (scope != null && scope.tagName in normalized) {
+            val addsModifier = modifier in normalized &&
+                (modifier !in before || decisions[modifier]?.first == PreferenceJudgment.POSITIVE)
+            if (addsModifier || (thresholdBelow && modifier !in normalized)) {
+                db.tagThresholdDao().saveLearningExamples(listOf(
+                    TagThresholdLearningExample(scope.id, awemeId, TagThresholdLearningExample.REVIEW, addsModifier, ""),
+                ))
+                sourceInvalidation.thresholdCasesChanged(setOf(awemeId))
+            }
+        }
         changed
+    }
+
+    private suspend fun thresholdScope(awemeId: String, analysisId: Long): TagEntity? {
+        val analysis = db.videoAiAnalysisDao().getById(analysisId)?.takeIf { it.awemeId == awemeId } ?: return null
+        val available = tagDao.getAllEntities().filter { it.id > 0 && !it.categoryOnly && it.enableAi }
+        val modifier = available.firstOrNull { it.tagName == ThresholdComparison.MODIFIER } ?: return null
+        val id = analysis.examinedThresholdTagId
+            ?: SuggestedTagCodec.decode(analysis.suggestedTagIds)[modifier.id]?.thresholdTagId ?: return null
+        return available.firstOrNull { it.id == id && it.id != modifier.id }
     }
 
     /**

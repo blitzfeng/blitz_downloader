@@ -22,14 +22,18 @@ data class PreferenceOverview(val cases: Int, val positive: Int, val negative: I
     val sources: Map<PreferenceSource, Int>, val photos: Int, val pending: Int, val activeVersion: Long?)
 data class PreferencePlanPreview(val id: String, val cases: Int, val images: Int, val leaves: Int,
     val mergeEstimate: Long, val providers: List<PreferenceProvider>)
-data class PreferenceSourceReview(val desc: String, val imagePath: String?, val decisions: List<PreferenceDecision>)
+data class PreferenceSourceReview(
+    val desc: String, val imagePath: String?, val decisions: List<PreferenceDecision>,
+    val thresholdDecisions: List<com.blitz.downloader.model.ThresholdPreferenceDecision> = emptyList(),
+)
 
 data class PreferenceReview(val profile: AiPreferenceRuleProfileEntity, val rules: List<PreferenceRule>,
     val overrides: Map<String, PreferenceRuleOverride>, val coverage: Map<String, PreferenceRuleCoverage>,
     val tagNames: Map<Long, String>)
 
 internal data class PreferenceContext(val version: Long, val text: String, val selected: List<String>,
-    val omitted: List<String>, val examples: List<MultimodalEvidenceSample>)
+    val omitted: List<String>, val examples: List<MultimodalEvidenceSample>,
+    val thresholdRules: Map<List<Long>, String> = emptyMap())
 
 class AiPreferenceRepository(context: Context, internal val db: AppDatabase = AppDatabase.getInstance(context)) {
     internal val dao = db.aiPreferenceDao()
@@ -55,8 +59,10 @@ class AiPreferenceRepository(context: Context, internal val db: AppDatabase = Ap
         val previous = last?.cases.orEmpty().associateBy { it.id }
         val decisions = visible.flatMap { it.decisions }
         PreferenceOverview(
-            visible.size, decisions.count { it.source.isHuman && it.judgment == PreferenceJudgment.POSITIVE },
-            decisions.count { it.source.isHuman && it.judgment == PreferenceJudgment.NEGATIVE },
+            visible.size, decisions.count { it.source.isHuman && it.judgment == PreferenceJudgment.POSITIVE } +
+                visible.sumOf { it.thresholdDecisions.orEmpty().count { sample -> sample.positive } },
+            decisions.count { it.source.isHuman && it.judgment == PreferenceJudgment.NEGATIVE } +
+                visible.sumOf { it.thresholdDecisions.orEmpty().count { sample -> !sample.positive } },
             decisions.groupingBy { it.source }.eachCount(), visible.count { it.evidence != null },
             visible.count { previous[it.id] != it.stamp() }, active?.version,
         )
@@ -86,7 +92,7 @@ class AiPreferenceRepository(context: Context, internal val db: AppDatabase = Ap
             overrides.keys.flatMap { it.substringAfter(':').split(',').mapNotNull(String::toLongOrNull) }
         val manifest = PreferenceManifest(samples.map { it.stamp() },
             AiPreferenceCases.tagFingerprints(tags).filterKeys { it in usedIds }, PreferenceLearningPolicy.VERSION,
-            old?.let { overrides(it) }.orEmpty())
+            old?.let { overrides(it) }.orEmpty(), tracksThresholdCases = true)
         val now = System.currentTimeMillis()
         db.withTransaction {
             dao.saveRun(AiPreferenceRunEntity(id, "PLANNED", PreferenceJson.encode(manifest),
@@ -118,7 +124,8 @@ class AiPreferenceRepository(context: Context, internal val db: AppDatabase = Ap
     suspend fun sourceDetails(ids: List<String>): Map<String, PreferenceSourceReview> = withContext(Dispatchers.IO) {
         val tags = db.tagDao().getAllEntities()
         ids.mapNotNull { id -> cases.get(id, tags)?.let { source ->
-            id to PreferenceSourceReview(source.desc, source.evidence?.let { AiPreferenceCases.resolve(it).path }, source.decisions)
+            id to PreferenceSourceReview(source.desc, source.evidence?.let { AiPreferenceCases.resolve(it).path },
+                source.decisions, source.thresholdDecisions.orEmpty())
         } }.toMap()
     }
 
@@ -170,9 +177,19 @@ class AiPreferenceRepository(context: Context, internal val db: AppDatabase = Ap
         val preferred = tags.filter { it.tagName in existing }.flatMap { listOf(it.tagName, it.parentTagName) }.toSet()
         val author = tags.filter { it.tagName in frequent }.flatMap { listOf(it.tagName, it.parentTagName) }.toSet()
         selecting()
-        PreferenceContextSelector.select(profile.version, currentId, allRules, overrides, coverage,
-            candidates, preferred, author) { cases.get(it, tags) }
+        PreferenceContextSelector.select(profile.version, currentId, allRules.filter { it.scope != "threshold" },
+            overrides, coverage, candidates, preferred, author) { cases.get(it, tags) }
+            .copy(thresholdRules = thresholdRules(allRules, overrides))
     }
+
+    internal suspend fun thresholdRule(ordinaryTagId: Long, modifierTagId: Long): String? = withContext(Dispatchers.IO) {
+        val profile = compatibleActive(db.tagDao().getAllEntities()) ?: return@withContext null
+        thresholdRules(rules(profile), overrides(profile))[listOf(ordinaryTagId, modifierTagId).sorted()]
+    }
+
+    private fun thresholdRules(rules: List<PreferenceRule>, overrides: Map<String, PreferenceRuleOverride>) =
+        rules.filter { it.scope == "threshold" && overrides[it.scopeKey]?.enabled != false }
+            .associate { it.tagIds to (overrides[it.scopeKey]?.text ?: it.body) }
 
     private suspend fun profileCompatible(profile: AiPreferenceRuleProfileEntity, tags: List<TagEntity>): Boolean =
         manifest(profile.manifestJson)?.let { cases.compatible(it, tags) } == true

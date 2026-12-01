@@ -8,11 +8,12 @@ data class TagChangeSuggestion(
     val replacedTags: Set<String>,
     val relatedTags: Set<String>,
     val reason: String,
+    val thresholdTag: String? = null,
 ) {
     fun description(): String = when (action) {
         "replace" -> "建议替换：${replacedTags.joinToString("、")} → $tagName\n依据：$reason"
         "coexist" -> "建议共存：${(relatedTags + tagName).joinToString("、")}\n依据：$reason"
-        else -> ""
+        else -> thresholdTag?.let { "夯 · $it\n$reason" }.orEmpty()
     }
 }
 
@@ -68,13 +69,28 @@ object TagChangeSuggestions {
         tags: List<TagEntity>,
     ): List<TagChangeSuggestion> {
         val byId = tags.associateBy { it.id }
-        return candidates.filter { it.action in setOf("replace", "coexist") }.map { candidate ->
+        return candidates.filter { it.action in setOf("replace", "coexist") || it.thresholdTagId != null }.map { candidate ->
             val related = candidate.coexistingTagIds.mapNotNull { byId[it]?.tagName }.toSet()
             TagChangeSuggestion(
                 candidate.tagName, candidate.action,
                 candidate.replacesTagIds.mapNotNull { byId[it]?.tagName }.toSet(),
-                related, candidate.changeReason,
+                related, candidate.changeReason, candidate.thresholdTagId?.let { byId[it]?.tagName },
             )
+        }
+    }
+
+    internal fun checkThreshold(
+        candidates: List<TagCandidate>, request: TagSuggestionRequest, existingIds: Set<Long>,
+    ): List<TagCandidate> {
+        val scope = request.threshold
+        val present = existingIds + candidates.map { it.tagId } - candidates.flatMap { it.replacesTagIds }.toSet()
+        return candidates.mapNotNull { candidate ->
+            if (scope == null || candidate.tagId != scope.modifierTagId) return@mapNotNull candidate.copy(thresholdTagId = null)
+            candidate.takeIf {
+                it.action == "add" && it.thresholdTagId == scope.ordinaryTagId &&
+                    scope.ordinaryTagId in present && it.changeReason.isNotBlank() &&
+                    it.evidenceFrames.any { index -> index in 0..request.keyFrames.size }
+            }?.copy(evidenceFrames = candidate.evidenceFrames.filter { it in 0..request.keyFrames.size }.distinct())
         }
     }
 

@@ -12,6 +12,13 @@ internal class PreferenceSourceInvalidation(db: AppDatabase) {
         invalidate("引用案例已变化或被排除") { manifest -> manifest.cases.any { it.id in ids } }
     }
 
+    suspend fun thresholdCasesChanged(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        invalidate("引用的夯门槛案例已变化") { manifest ->
+            manifest.tracksThresholdCases == true && manifest.cases.any { it.id in ids }
+        }
+    }
+
     suspend fun tagsChanged(fingerprints: Map<Long, String>) {
         invalidate("引用标签的定义已变化") { manifest -> manifest.tags.any { (id, hash) -> fingerprints[id] != hash } }
     }

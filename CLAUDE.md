@@ -690,7 +690,7 @@ Activity 与两个 Tab **不再直接互相引用**（旧实现靠 `findFragment
 
 **数据库结构的权威文档是 `.cursor/rules/db-schema.md`，改 `data/db/` 之前先读它。** 要点：
 
-- `AppDatabase` 当前 **version = 32**。v31 新增本地偏好案例、任务、节点检查点和规则版本。v30 新增 `ai_reference_exclusion`，持久保存历史参考排除规则；v29 增量增加 `batch_analysis_session` 与 `batch_analysis_item`，保留批量 AI 分析结果和审核状态；v23–v28 已包含点赞列表索引相关迁移。Room schema 导出到 `app/schemas/`，迁移测试验证 v28→v29 保留下载记录、标签及 pending 数据。
+- `AppDatabase` 当前 **version = 39**。v39 增加可选优秀案例与人工门槛反馈，v38 增加夯门槛样例与优选会话，v37 增加仅用于归类的标签设置。v31 新增本地偏好案例、任务、节点检查点和规则版本。v30 新增 `ai_reference_exclusion`，持久保存历史参考排除规则；v29 增量增加 `batch_analysis_session` 与 `batch_analysis_item`，保留批量 AI 分析结果和审核状态；v23–v28 已包含点赞列表索引相关迁移。Room schema 导出到 `app/schemas/`，迁移测试验证 v28→v29 保留下载记录、标签及 pending 数据。
 - 所有迁移 `MIGRATION_1_2 .. MIGRATION_19_20` 都在 `AppDatabase` 里显式列出。主库仅允许完整迁移链。v31→v32 使用 Room 根据导出 schema 生成的纯新增迁移。缺失迁移会阻止打开并保留原库。新增字段时：写下一版 `MIGRATION_x_y` → `version` 递增 → `addMigrations(...)` 注册 → 同步更新 `.cursor/rules/db-schema.md`（新增列与版本行）。**新建表**（区别于 `ALTER TABLE` 加列）：迁移 SQL 里不要写 `DEFAULT` 子句，除非对应 Entity 字段有 `@ColumnInfo(defaultValue = ...)`——两边对不上会在 Room 运行时 schema 校验时报错，`video_ai_analysis` 等 5 张新表与 `download_batch` 等新表的迁移已经踩过这条、按"新建表不写 DEFAULT"的规则改对，新增表照抄这个模式。
 - `hasLivePhoto`（v15）标记「实况图（动图）图集」（图集里至少一张带 mp4），下载时算出（`imageVideoUrls` 有非空项）写入，供下载页 / 管理页列表显示动图角标（左上角小播放图标，透明背景，与「已下载」/「已导出」徽标并排在同一水平容器里，谁 gone 谁不占位）。**下载页不读它**（内存里 `VideoItemUiModel.hasLivePhoto` 现算），只有管理页读。旧记录默认 false，不做历史回填。
 - `watched`（是否已看过）只由**管理页进入视频播放页**置位：`ManageVideoViewModel.openVideoPlayer` 把 `awemeIds` 随 `createListFileIntent` 传给播放页，播放页每加载一条就写库（含上下滑动切到的）。列表侧「未看过」标记的刷新分两条路：点开那条就地标掉，滑动看过的靠 `ManageVideoFragment.onResume` → `refreshWatchedFlags()` 回查——**别把其中一条删掉当冗余**，也别指望 ViewModel 的 `init` 或 StateFlow 自动收集能替代 `onResume` 那条（ViewModel 不随 `onResume` 重建）。
@@ -770,3 +770,9 @@ AI 分析日志使用每次 HTTP 调用独立的 OkHttp EventListener 统计请�
 ### 本地偏好学习
 
 `AiPreferenceRepository` 管理学习案例、任务和版本。提炼与合并由 `PreferenceLearningService` 执行，与三协程批量分析共享 `AiWorkGate`。规则草稿经人工审核后可以启用，回滚同样核对标签和来源。有效规则版本优先用于单条及批量分析，可带最多两个文本案例，历史参考图片计数为零。没有有效规则时使用原有案例参考和仍兼容的旧摘要。操作与故障恢复见 [学习我的偏好](docs/ai-preference-learning-v1.md)。
+
+### 夯门槛样例
+
+设置页按普通标签保存刚达标和略低的视频及理由。管理页多选进入同类优选，固定门槛和帧做两轮比较，分歧项优先。比较与批量分析、偏好学习共享 `AiWorkGate`。只有用户明确确认才追加「夯」。详见 [夯门槛样例与同类优选](docs/tag-threshold-examples.md)。
+
+优秀案例、边界样例与显式人工判断由 `AiPreferenceCases` 投影为「普通标签 × 夯」学习资料。普通分析首版附带「纯欲」的一对门槛参考图和已启用规则，保留建议的具体属性归因。优秀案例参与学习提炼。

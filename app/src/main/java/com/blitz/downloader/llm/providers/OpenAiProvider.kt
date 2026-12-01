@@ -15,7 +15,11 @@ import com.blitz.downloader.llm.PreferenceLearningResponse
 import com.blitz.downloader.llm.TagSuggestionRequest
 import com.blitz.downloader.llm.TagSuggestionRequestBuilder
 import com.blitz.downloader.llm.TagSuggestionResponse
+import com.blitz.downloader.llm.TagThresholdProtocol
+import com.blitz.downloader.llm.TagThresholdRequest
 import com.blitz.downloader.llm.isRetryableLlmStatus
+import com.blitz.downloader.model.ThresholdComparison
+import com.blitz.downloader.model.ThresholdFinding
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -61,6 +65,12 @@ internal class OpenAiProvider(
                 ))
                 sample.evidenceImage?.let { add(imagePart(it, "low")) }
             }
+            request.threshold?.let { threshold ->
+                add(textPart(ThresholdComparison.UPPER_LABEL))
+                add(imagePart(threshold.upperFrame, "high"))
+                add(textPart(ThresholdComparison.LOWER_LABEL))
+                add(imagePart(threshold.lowerFrame, "high"))
+            }
             add(textPart("以下是当前视频的图片。evidenceFrames 仅使用下面标注的序号。图片 0（封面）"))
             add(imagePart(request.coverImage, "high"))
             request.keyFrames.forEachIndexed { index, frame ->
@@ -105,6 +115,27 @@ internal class OpenAiProvider(
         "连接成功（OpenAI · $modelId）"
     }
 
+    suspend fun compareThreshold(request: TagThresholdRequest): Result<List<ThresholdFinding>> = call {
+        val content = buildList {
+            add(textPart(request.prompt()))
+            request.images.forEach { (code, images) ->
+                images.forEachIndexed { index, image ->
+                    add(textPart("${ThresholdComparison.imageLabel(code)} · 第 ${index + 1} 帧"))
+                    add(imagePart(image, "high"))
+                }
+            }
+        }
+        val response = create(
+            api, listOf(mapOf("role" to "user", "content" to content)),
+            schemaName = "tag_threshold_review", schema = TagThresholdProtocol.schema,
+        )
+        try {
+            TagThresholdProtocol.parse(response.text, request)
+        } catch (error: Exception) {
+            throw LlmResponseException("OpenAI 门槛比较结果无效", response.diagnostics)
+        }
+    }
+
     private suspend fun <T> call(block: suspend () -> T): Result<T> {
         config.validationError?.let { return Result.failure(IllegalStateException(it)) }
         return try {
@@ -126,17 +157,19 @@ internal class OpenAiProvider(
         structured: Boolean = false,
         trace: LlmNetworkTrace? = null,
         learning: Boolean = false,
+        schemaName: String? = null,
+        schema: Map<String, Any>? = null,
     ): Parsed {
         val request = buildMap {
             put("model", modelId)
             put("input", input)
             put("store", false)
-            if (structured || learning) {
+            if (structured || learning || schema != null) {
                 put("text", mapOf("format" to mapOf(
                     "type" to "json_schema",
-                    "name" to if (learning) "preference_learning" else "tag_suggestion",
+                    "name" to (schemaName ?: if (learning) "preference_learning" else "tag_suggestion"),
                     "strict" to true,
-                    "schema" to if (learning) learningSchema else tagSchema,
+                    "schema" to (schema ?: if (learning) learningSchema else tagSchema),
                 )))
             }
         }

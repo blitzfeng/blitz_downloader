@@ -5,6 +5,10 @@ import com.blitz.downloader.config.AiService
 import com.blitz.downloader.llm.ImagePart
 import com.blitz.downloader.llm.MultimodalEvidenceSample
 import com.blitz.downloader.llm.TagSuggestionRequest
+import com.blitz.downloader.llm.TagThresholdRequest
+import com.blitz.downloader.llm.TagThresholdSuggestion
+import com.blitz.downloader.llm.TagChangeSuggestions
+import com.blitz.downloader.data.SuggestedTagCodec
 import com.blitz.downloader.llm.TagWordEntry
 import com.blitz.downloader.llm.requestInPriorityOrder
 import com.google.gson.Gson
@@ -75,6 +79,50 @@ class OpenAiProviderTest {
         assertEquals("replace", result.candidates.single().action)
         assertEquals(listOf(11L), result.candidates.single().replacesTagIds)
         assertEquals("画面依据", result.candidates.single().changeReason)
+    }
+
+    @Test fun thresholdLabelsEveryImageAndMapsBothReferencesInReasons() = runBlocking {
+        val output = """{"items":[{"code":"01","status":"below_threshold","reason":"面容弱于upper，贴近 lower 样例。","frames":[1],"upperFrames":[1],"lowerFrames":[1]}]}"""
+        val fixture = Fixture(200, completed(Gson().toJson(output)))
+        val image = listOf(ImagePart(byteArrayOf(1, 2, 3), hasFace = false))
+        val request = TagThresholdRequest("纯欲", "清纯和轻微性感的反差", "反差刚够",
+            "面容弱于刚达标样例，露肤更多是加分", linkedMapOf("upper" to image, "lower" to image, "01" to image))
+
+        val finding = fixture.provider.compareThreshold(request).getOrThrow().single()
+        val body = JsonParser.parseString(fixture.bodies.single()).asJsonObject
+        val content = body["input"].asJsonArray[0].asJsonObject["content"].asJsonArray
+        val texts = content.mapNotNull { it.asJsonObject["text"]?.asString }
+        assertEquals(listOf("刚达标样例 · 第 1 帧", "略低样例 · 第 1 帧", "候选 01 · 第 1 帧"), texts.drop(1))
+        assertTrue(texts.first().contains("「刚达标样例」代表最低可接受水准"))
+        assertTrue(texts.first().contains("面容弱于刚达标样例，露肤更多是加分"))
+        assertTrue(texts.first().contains("露肤程度只作为辅助加分"))
+        assertFalse(request.copy(tagName = "酷飒").prompt().contains("清纯神态"))
+        assertEquals("面容弱于刚达标样例，贴近 略低样例。", finding.reason)
+    }
+
+    @Test fun ordinaryAnalysisCarriesTwoThresholdFramesAndOneAttributedSuggestion() = runBlocking {
+        val output = """{"visualFeatureProfile":{},"candidates":[{"tagId":7,"tagName":"纯欲","confidence":0.9,"evidenceFrames":[0]},{"tagId":8,"tagName":"夯","confidence":0.8,"evidenceFrames":[0],"action":"add","changeReason":"神态自然，反差达到刚达标样例","thresholdTagId":7}]}"""
+        val fixture = Fixture(200, completed(Gson().toJson(output)))
+        val request = TagSuggestionRequest(
+            ImagePart(byteArrayOf(3), false), emptyList(), "", listOf(TagWordEntry(7, "纯欲"), TagWordEntry(8, "夯")),
+            threshold = TagThresholdSuggestion(7, "纯欲", 8, "最低理由", "略低理由",
+                ImagePart(byteArrayOf(1), true), ImagePart(byteArrayOf(2), true), "人工启用规则"),
+        )
+        val result = fixture.provider.generateTagSuggestion(request).getOrThrow()
+        assertEquals(1, fixture.requests.size)
+        val body = JsonParser.parseString(fixture.bodies.single()).asJsonObject
+        val content = body["input"].asJsonArray[0].asJsonObject["content"].asJsonArray.map { it.asJsonObject }
+        assertTrue(content.first()["text"].asString.contains("人工启用规则"))
+        assertEquals(listOf("刚达标样例", "略低样例"), listOf(content[1]["text"].asString, content[3]["text"].asString))
+        assertEquals(listOf("data:image/jpeg;base64,AQ==", "data:image/jpeg;base64,Ag==", "data:image/jpeg;base64,Aw=="),
+            content.mapNotNull { it["image_url"]?.asString })
+        val candidates = TagChangeSuggestions.checkThreshold(result.candidates, request, emptySet())
+        assertEquals(listOf(7L, 8L), candidates.map { it.tagId })
+        assertEquals(7L, SuggestedTagCodec.decode(SuggestedTagCodec.encode(candidates)).getValue(8).thresholdTagId)
+        assertTrue(TagChangeSuggestions.checkThreshold(result.candidates.drop(1), request, emptySet()).isEmpty())
+        assertEquals(listOf(7L), TagChangeSuggestions.checkThreshold(
+            listOf(candidates.first(), candidates.last().copy(evidenceFrames = listOf(2))), request, emptySet(),
+        ).map { it.tagId })
     }
 
     @Test fun learningUsesStrictSchemaAndLowResolution() = runBlocking {

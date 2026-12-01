@@ -26,6 +26,7 @@ internal fun GeminiTagSuggestionPayload.toDomain(): TagSuggestionResponse {
                 action = it.action?.takeIf { action -> action in setOf("add", "replace", "coexist") } ?: "add",
                 replacesTagIds = it.replacesTagIds.orEmpty().filterNotNull().distinct(),
                 changeReason = it.changeReason.orEmpty(),
+                thresholdTagId = it.thresholdTagId?.takeIf { id -> id > 0 },
             )
         },
     )

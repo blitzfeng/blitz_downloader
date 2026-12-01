@@ -635,6 +635,9 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
                     for (id in selectedIds) {
                         val current = beforeTags[id].orEmpty()
                         val change = group.tagChanges[id]
+                        check(change?.thresholdTag == null || change.thresholdTag in current) {
+                            "请先确认对应普通标签，再确认这条「夯」建议"
+                        }
                         if (change?.action == "replace") {
                             val target = currentEntities[tagName]
                             check(target != null && currentEntities[target.parentTagName]?.isExclusive == true &&
@@ -781,9 +784,13 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
         source: PreferenceSource,
         forceRevision: Boolean = false,
     ) {
-        val judgment = if (source.isHuman) PreferenceJudgment.NEGATIVE else PreferenceJudgment.UNKNOWN
+        val scoped = tagName == "夯" && sessionPendingRows[id]?.analysisId?.let {
+            db.videoAiAnalysisDao().getById(it)?.examinedThresholdTagId != null
+        } == true
+        val recordedSource = if (scoped && source.isHuman) PreferenceSource.SKIPPED else source
+        val judgment = if (recordedSource.isHuman) PreferenceJudgment.NEGATIVE else PreferenceJudgment.UNKNOWN
         preferenceCases.update(
-            id, mapOf(tagName to (judgment to source)), sessionPendingRows[id]?.analysisId, forceRevision,
+            id, mapOf(tagName to (judgment to recordedSource)), sessionPendingRows[id]?.analysisId, forceRevision,
         )
     }
 

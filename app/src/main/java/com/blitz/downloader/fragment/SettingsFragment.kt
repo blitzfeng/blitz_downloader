@@ -140,6 +140,9 @@ class SettingsFragment : Fragment() {
         binding.itemAiPreferenceLearning.setOnClickListener {
             startActivity(com.blitz.downloader.activity.PreferenceLearningActivity.intent(requireContext()))
         }
+        binding.itemTagThresholdExamples.setOnClickListener {
+            startActivity(Intent(requireContext(), com.blitz.downloader.activity.TagThresholdActivity::class.java))
+        }
         binding.itemAiReferenceManage.setOnClickListener {
             startActivity(com.blitz.downloader.activity.AiReferenceManageActivity.createIntent(requireContext()))
         }

@@ -1,6 +1,7 @@
 package com.blitz.downloader.data.db
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.PrimaryKey
 
 /**
@@ -30,4 +31,5 @@ data class VideoAiAnalysisEntity(
     val suggestedTagIds: String = "",
     val succeeded: Boolean,
     val createdAtMillis: Long,
+    @ColumnInfo(defaultValue = "NULL") val examinedThresholdTagId: Long? = null,
 )

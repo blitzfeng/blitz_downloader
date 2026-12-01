@@ -259,7 +259,10 @@ class PreferenceLearningActivity : AppCompatActivity() {
         var text by rememberSaveable(edit.text) { mutableStateOf(edit.text ?: "") }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(rule.tagIds.joinToString("、") { review.tagNames[it] ?: "#$it" }.ifBlank { "全局" },
+                val names = rule.tagIds.map { review.tagNames[it] ?: "#$it" }
+                val title = if (rule.scope == "threshold") names.sortedBy { it == "夯" }.joinToString(" × ")
+                else names.joinToString("、").ifBlank { "全局" }
+                Text(title,
                     style = MaterialTheme.typography.titleMedium)
                 Text(rule.criteria)
                 val conditions = listOf("支持" to rule.positiveSignals, "反例" to rule.negativeSignals,
@@ -282,7 +285,7 @@ class PreferenceLearningActivity : AppCompatActivity() {
                     ).joinToString(" · ")
                     val source = descriptions[id]
                     Text("$id $type ${source?.desc.orEmpty()}")
-                    source?.decisions?.filter { rule.scope == "global" || it.tagId in rule.tagIds }?.forEach { decision ->
+                    source?.decisions?.filter { rule.scope != "threshold" && (rule.scope == "global" || it.tagId in rule.tagIds) }?.forEach { decision ->
                         val label = review.tagNames[decision.tagId] ?: "#${decision.tagId}"
                         val judgment = when (decision.judgment) {
                             PreferenceJudgment.POSITIVE -> "支持"
@@ -290,6 +293,16 @@ class PreferenceLearningActivity : AppCompatActivity() {
                             PreferenceJudgment.UNKNOWN -> "未知"
                         }
                         Text("$label · $judgment · ${sourceText(decision.source)}")
+                    }
+                    source?.thresholdDecisions?.filter(rule::covers)?.forEach { decision ->
+                        val judgment = when (decision.kind) {
+                            "UPPER" -> "刚达标样例"
+                            "LOWER" -> "略低样例"
+                            "EXCELLENT" -> "优秀案例"
+                            else -> if (decision.positive) "人工确认达标" else "人工确认略低"
+                        }
+                        Text(judgment)
+                        if (decision.reason.isNotBlank()) Text(decision.reason)
                     }
                     source?.imagePath?.takeIf { id in coverage?.evidenceIds.orEmpty() }?.let { path ->
                         AsyncImage(model = File(path), contentDescription = "案例证据图",

@@ -13,7 +13,9 @@ interface AiPreferenceDao {
         WHERE (:after IS NULL OR v.awemeId > :after)
           AND NOT EXISTS (SELECT 1 FROM ai_reference_exclusion e WHERE e.awemeId = v.awemeId)
           AND (EXISTS (SELECT 1 FROM ai_preference_case c WHERE c.awemeId = v.awemeId)
-               OR EXISTS (SELECT 1 FROM video_tag_feedback f WHERE f.awemeId = v.awemeId))
+               OR EXISTS (SELECT 1 FROM video_tag_feedback f WHERE f.awemeId = v.awemeId)
+               OR EXISTS (SELECT 1 FROM tag_threshold_learning_example p WHERE p.videoId = v.awemeId)
+               OR EXISTS (SELECT 1 FROM tag_threshold_examples t WHERE t.upperVideoId = v.awemeId OR t.lowerVideoId = v.awemeId))
         ORDER BY v.awemeId LIMIT :limit
     """)
     suspend fun casePage(after: String?, limit: Int): List<String>

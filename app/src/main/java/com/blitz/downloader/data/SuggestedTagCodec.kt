@@ -12,6 +12,7 @@ data class SuggestedTagDetail(
     val replacesTagIds: List<Long> = emptyList(),
     val changeReason: String = "",
     val coexistingTagIds: List<Long> = emptyList(),
+    val thresholdTagId: Long? = null,
 )
 
 /**
@@ -26,10 +27,10 @@ object SuggestedTagCodec {
         candidates: List<TagCandidate>,
         tagIdToEvidencePath: Map<Long, String> = emptyMap(),
     ): String {
-        if (candidates.any { it.action != "add" }) {
+        if (candidates.any { it.action != "add" || it.thresholdTagId != null }) {
             return gson.toJson(candidates.map { candidate ->
                 SuggestedTagDetail(candidate.tagId, candidate.confidence, tagIdToEvidencePath[candidate.tagId],
-                    candidate.action, candidate.replacesTagIds, candidate.changeReason, candidate.coexistingTagIds)
+                    candidate.action, candidate.replacesTagIds, candidate.changeReason, candidate.coexistingTagIds, candidate.thresholdTagId)
             })
         }
         return candidates.joinToString("|") { candidate ->

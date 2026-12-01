@@ -23,7 +23,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AiPreferenceLearningIntegrationTest {
-    private class FakeProvider : LlmProvider {
+    private class FakeProvider(private val scope: String = "tag", private val tagIds: List<Long> = listOf(901)) : LlmProvider {
         override val providerId = "fake"
         override val modelId = "fixture"
         var calls = 0
@@ -49,11 +49,48 @@ class AiPreferenceLearningIntegrationTest {
             val cases = input.getAsJsonArray("cases")?.map { it.asJsonObject.get("caseId").asString }
                 ?: emptyList()
             return Result.success(PreferenceLearningResponse(
-                listOf(PreferenceRule("tag", listOf(901), "判断标准", listOf("支持"), listOf("拒绝"),
+                listOf(PreferenceRule(scope, tagIds, "判断标准", listOf("支持"), listOf("拒绝"),
                     listOf("替换"), listOf("共存"), source, cases.distinct().take(8), insufficientEvidence = true)),
                 LlmResponseDiagnostics("", """{"input_tokens":10}"""),
             ))
         }
+    }
+
+    @Test
+    fun thresholdRuleLearnsFromOptionalExamplesAndAppliesOnlyAfterApproval() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val repo = AiPreferenceRepository(context, db)
+            val tags = VideoTagRepository(context, db)
+            db.tagDao().insert(TagEntity("纯欲", id = 901))
+            db.tagDao().insert(TagEntity("夯", id = 902))
+            for (id in listOf("upper", "lower", "excellent", "unreviewed")) {
+                db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId = id, downloadType = "post", userName = "测试"))
+                tags.addTag(id, "纯欲")
+            }
+            db.tagThresholdDao().saveExamples(com.blitz.downloader.data.db.TagThresholdExamples(901, "upper", "刚够", "lower", "略弱"))
+            val sample = com.blitz.downloader.data.db.TagThresholdLearningExample(901, "excellent", "EXCELLENT", true, "表现稳定")
+            db.tagThresholdDao().saveLearningExamples(listOf(sample))
+            val fake = FakeProvider("threshold", listOf(901, 902)).apply { failAt = -1 }
+            val plan = repo.createPlan(listOf(PreferenceProvider(fake.providerId, fake.modelId)))
+            assertEquals(3, plan.cases)
+            PreferenceLearningRunner(repo) { listOf(fake) }.run(plan.id, false, { false }) { _, _, _ -> }
+            val draft = repo.dao.usableProfiles().single()
+            val review = repo.review(draft.version)!!
+            val rule = review.rules.single()
+            val coverage = review.coverage.getValue(rule.scopeKey)
+            assertEquals("threshold:901,902", rule.scopeKey)
+            assertEquals(setOf("upper", "excellent"), coverage.positiveIds.toSet())
+            assertEquals(listOf("lower"), coverage.negativeIds)
+            assertNull(repo.thresholdRule(901, 902))
+            repo.editRule(draft.version, rule.scopeKey, PreferenceRuleOverride(reviewed = true))
+            assertTrue(repo.activate(draft.version))
+            assertTrue(repo.thresholdRule(901, 902)!!.contains("判断标准"))
+            assertNull(repo.thresholdRule(902, 903))
+            db.tagThresholdDao().deleteExcellent(901)
+            assertNull(repo.thresholdRule(901, 902))
+        } finally { db.close() }
     }
 
     @Test

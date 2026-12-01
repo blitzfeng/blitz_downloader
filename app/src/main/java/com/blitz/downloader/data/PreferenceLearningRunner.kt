@@ -149,10 +149,15 @@ internal class PreferenceLearningRunner(
                             rule.sourceNodeIds.all { it == node.nodeId } &&
                             rule.representativeCaseIds.all { it in leaf.caseIds }) { "模型引用了批次外的来源" }
                         val related = leaf.parts.filter { part ->
-                            rule.scope == "global" || part.caseId in rule.representativeCaseIds ||
-                                part.decisions.any { it.tagId in rule.tagIds } || part.currentTagIds.any { it in rule.tagIds }
+                            if (rule.scope == "threshold") part.thresholdDecisions.orEmpty().any(rule::covers)
+                            else part.decisions.isNotEmpty() && (rule.scope == "global" ||
+                                part.caseId in rule.representativeCaseIds ||
+                                part.decisions.any { it.tagId in rule.tagIds } || part.currentTagIds.any { it in rule.tagIds })
                         }.map { it.caseId }.distinct()
                         require(related.isNotEmpty()) { "规则没有关联案例" }
+                        require(rule.scope != "threshold" || rule.representativeCaseIds.all { it in related }) {
+                            "夯规则引用了其他属性的案例"
+                        }
                         Derived(rule.copy(sourceNodeIds = listOf(node.nodeId)), related, evidenceIds.intersect(related.toSet()).sorted())
                     }
                     Checkpoint(leaf.caseIds, derived)
@@ -220,10 +225,14 @@ internal class PreferenceLearningRunner(
                         (rule.scope == "category" && tagParents[it.tagId] in rule.tagIds)
                 }
                 fun ids(judgment: PreferenceJudgment) = relevant.filter { case ->
-                    decisions(case).any { it.source.isHuman && it.judgment == judgment }
+                    if (rule.scope == "threshold") case.thresholdDecisions.orEmpty().any {
+                        rule.covers(it) && it.positive == (judgment == PreferenceJudgment.POSITIVE)
+                    } else decisions(case).any { it.source.isHuman && it.judgment == judgment }
                 }.map { it.id }
                 rule.scopeKey to PreferenceRuleCoverage(derived.caseIds, ids(PreferenceJudgment.POSITIVE),
-                    ids(PreferenceJudgment.NEGATIVE), relevant.filter { case -> decisions(case).any { !it.source.isHuman } }.map { it.id },
+                    ids(PreferenceJudgment.NEGATIVE),
+                    if (rule.scope == "threshold") emptyList() else
+                        relevant.filter { case -> decisions(case).any { !it.source.isHuman } }.map { it.id },
                     derived.evidenceIds)
             }
             val generatedRules = finished.map { derived ->
@@ -240,7 +249,7 @@ internal class PreferenceLearningRunner(
                 val text = edit.text?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val scope = key.substringBefore(':')
                 val ids = key.substringAfter(':').split(',').mapNotNull(String::toLongOrNull)
-                if (scope !in setOf("global", "category", "tag") || ids.any { it !in manifest.tags }) return@mapNotNull null
+                if (scope !in setOf("global", "category", "tag", "threshold") || ids.any { it !in manifest.tags }) return@mapNotNull null
                 PreferenceRule(scope, ids, text, emptyList(), emptyList(), emptyList(), emptyList(),
                     emptyList(), emptyList(), insufficientEvidence = false)
             }

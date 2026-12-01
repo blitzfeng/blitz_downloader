@@ -1,0 +1,163 @@
+package com.blitz.downloader.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import com.blitz.downloader.BlitzApp
+import com.blitz.downloader.data.BatchReviewSelection
+import com.blitz.downloader.data.ThresholdPreparation
+import com.blitz.downloader.data.ThresholdReviewState
+import com.blitz.downloader.data.ThresholdVideo
+import com.blitz.downloader.data.db.TagEntity
+import com.blitz.downloader.data.db.TagThresholdExamples
+import com.blitz.downloader.model.ThresholdReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal class TagThresholdViewModel(
+    app: Application,
+    private val savedState: SavedStateHandle,
+) : AndroidViewModel(app) {
+    private val repository = (app as BlitzApp).tagThresholdRepository
+    private val _state = MutableStateFlow(TagThresholdState(openId = savedState["review"]))
+    val state = _state.asStateFlow()
+    private var loaded = false
+    private var ids: List<String>? = null
+
+    init {
+        viewModelScope.launch {
+            repository.observeReviews().catch {
+                _state.update { it.copy(message = "无法读取优选记录") }
+            }.collect { rows -> _state.update { it.copy(reviews = rows) } }
+        }
+    }
+
+    fun load(key: String?) = task {
+        if (loaded) return@task
+        ids = key?.let { withContext(Dispatchers.IO) { BatchReviewSelection.read(getApplication(), key) } }
+        val tags = repository.ordinaryTags()
+        _state.update { it.copy(tags = tags, fromSelection = key != null, model = repository.configuredModel()) }
+        val tag = tags.firstOrNull { it.id == savedState.get<Long>("tag") }
+            ?: tags.firstOrNull { it.tagName == "纯欲" } ?: tags.firstOrNull()
+        loadTag(tag)
+        _state.value.openId?.let { updateReviewMedia(it) }
+        if (key != null && ids == null) {
+            _state.update { it.copy(message = "所选视频已过期，请回管理页重新多选") }
+        }
+        loaded = true
+    }
+
+    fun chooseTag(tag: TagEntity) = task { loadTag(tag) }
+
+    private suspend fun loadTag(tag: TagEntity?) {
+        savedState["tag"] = tag?.id
+        val examples = tag?.let { repository.examples(it.id) }
+        val excellent = tag?.let { repository.excellent(it.id) }.orEmpty()
+        val media = repository.videos(listOfNotNull(examples?.upperVideoId, examples?.lowerVideoId) + excellent.map { it.videoId })
+        val preparation = if (tag != null && ids != null) repository.prepare(tag.id, ids.orEmpty()) else null
+        _state.update {
+            it.copy(tag = tag, examples = examples, excellent = excellent, examplesMedia = media.associateBy { video -> video.id },
+                preparation = preparation, choices = null)
+        }
+    }
+
+    fun loadChoices() = task {
+        val tag = _state.value.tag ?: return@task
+        val choices = repository.choices(tag.tagName)
+        _state.update { it.copy(choices = choices) }
+    }
+
+    fun saveExamples(examples: TagThresholdExamples, excellent: List<ThresholdReference>) = task {
+        repository.saveExamples(examples, excellent)
+        loadTag(_state.value.tag)
+        _state.update { it.copy(message = "已保存门槛样例", savedExamplesCount = it.savedExamplesCount + 1) }
+    }
+
+    fun create() = task {
+        val tag = _state.value.tag ?: return@task
+        val id = repository.create(tag.id, ids.orEmpty())
+        showReview(id)
+        repository.run(id)
+    }
+
+    fun open(id: String) = task { showReview(id) }
+
+    private suspend fun showReview(id: String) {
+        savedState["review"] = id
+        _state.update { it.copy(openId = id, reviewMedia = emptyMap()) }
+        updateReviewMedia(id)
+    }
+
+    private suspend fun updateReviewMedia(id: String) {
+        val input = _state.value.reviews.firstOrNull { it.row.id == id }?.input ?: repository.readReview(id)?.input ?: return
+        val media = repository.videos(input.candidates + input.upper.videoId + input.lower.videoId)
+        _state.update { it.copy(reviewMedia = media.associateBy { video -> video.id }) }
+    }
+
+    fun closeReview() {
+        savedState["review"] = null
+        _state.update { it.copy(openId = null, message = null, reviewMedia = emptyMap()) }
+    }
+
+    fun continueReview(id: String) = task { repository.run(id) }
+
+    fun setSelected(id: String, videoId: String, value: Boolean) = task { repository.setSelected(id, videoId, value) }
+
+    fun setBelow(id: String, videoId: String, value: Boolean) = task { repository.setBelow(id, videoId, value) }
+
+    fun confirm(id: String) = task {
+        val result = repository.confirm(id)
+        val message = if (result.skipped == 0) "已给 ${result.saved} 条视频加「夯」"
+        else "已给 ${result.saved} 条视频加「夯」，${result.skipped} 条因状态变化而跳过"
+        if (result.saved > 0) com.blitz.downloader.activity.BatchTagReviewResultState.notifyOpened()
+        _state.update { it.copy(message = message) }
+    }
+
+    fun frame(id: String, code: String, index: Int) = repository.frame(id, code, index)
+
+    private fun task(block: suspend () -> Unit) {
+        if (_state.value.busy) return
+        _state.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                _state.update { it.copy(message = when (failure) {
+                    is IllegalStateException, is IllegalArgumentException -> failure.message ?: "操作失败，请重试"
+                    else -> "本地读取或保存失败，请重试"
+                }) }
+            } finally {
+                _state.update { it.copy(busy = false) }
+            }
+        }
+    }
+}
+
+internal data class TagThresholdState(
+    val tags: List<TagEntity> = emptyList(),
+    val tag: TagEntity? = null,
+    val examples: TagThresholdExamples? = null,
+    val excellent: List<ThresholdReference> = emptyList(),
+    val examplesMedia: Map<String, ThresholdVideo> = emptyMap(),
+    val choices: List<ThresholdVideo>? = null,
+    val fromSelection: Boolean = false,
+    val preparation: ThresholdPreparation? = null,
+    val model: String? = null,
+    val reviews: List<ThresholdReviewState> = emptyList(),
+    val openId: String? = null,
+    val reviewMedia: Map<String, ThresholdVideo> = emptyMap(),
+    val savedExamplesCount: Int = 0,
+    val busy: Boolean = false,
+    val message: String? = null,
+) {
+    val opened get() = reviews.firstOrNull { it.row.id == openId }
+}

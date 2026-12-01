@@ -357,6 +357,7 @@ class ManageVideoFragment : Fragment(R.layout.fragment_manage_video) {
                 awemeId, tags, aiAnalysisId,
                 bundle.getStringArrayList(TagEditDialogFragment.RESULT_EVALUATED).orEmpty(),
                 bundle.getStringArrayList(TagEditDialogFragment.RESULT_REPLACEMENTS).orEmpty(),
+                bundle.getBoolean(TagEditDialogFragment.RESULT_THRESHOLD_BELOW),
             )
         }
         // 多选批量：追加标签，或只给标签修改次数 +1

@@ -18,6 +18,10 @@ open class BlitzApp : Application() {
 
     val aiPreferenceRepository by lazy { AiPreferenceRepository(this) }
 
+    internal val tagThresholdRepository by lazy {
+        com.blitz.downloader.data.TagThresholdRepository(this, database, videoTagRepository)
+    }
+
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
 
     internal open suspend fun browseAuthorPosts(author: String, cursor: Long) =

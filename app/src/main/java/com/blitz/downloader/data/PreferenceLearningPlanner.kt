@@ -9,6 +9,7 @@ import com.blitz.downloader.model.PreferenceJson
 import com.blitz.downloader.model.PreferenceJudgment
 import com.blitz.downloader.model.PreferenceLearningPolicy as Policy
 import com.blitz.downloader.model.PreferenceRule
+import com.blitz.downloader.model.ThresholdPreferenceDecision
 import com.blitz.downloader.model.preferenceBytes
 import java.io.ByteArrayOutputStream
 
@@ -20,6 +21,7 @@ internal data class LearningCasePart(
     val decisions: List<PreferenceDecision>,
     val originalSuggestions: Map<Long, List<Long>>,
     val visual: String,
+    val thresholdDecisions: List<ThresholdPreferenceDecision>? = null,
 )
 
 internal data class LearningTag(val id: Long, val name: String, val description: String, val parentId: Long?, val exclusive: Boolean)
@@ -53,12 +55,15 @@ internal object PreferenceLearningPlanner {
         val usedPhotos = mutableSetOf<String>()
         fun leaf(parts: List<LearningCasePart>): LearningLeaf {
             val relevant = parts.flatMap { it.currentTagIds + it.decisions.map(PreferenceDecision::tagId) +
-                it.originalSuggestions.keys + it.originalSuggestions.values.flatten() }.toSet()
+                it.originalSuggestions.keys + it.originalSuggestions.values.flatten() +
+                it.thresholdDecisions.orEmpty().flatMap { decision -> decision.tagIds } }.toSet()
             val definitions = (relevant.mapNotNull(byId::get) + relevant.mapNotNull { byId[it]?.parentId }
                 .mapNotNull(byId::get)).distinctBy { it.id }.sortedBy { it.id }
             val photos = parts.map { byCase.getValue(it.caseId) }.distinctBy { it.id }
                 .filter { it.id !in usedPhotos }
                 .sortedWith(compareByDescending<LearningCase> { case ->
+                    parts.any { it.caseId == case.id && !it.thresholdDecisions.isNullOrEmpty() }
+                }.thenByDescending { case ->
                     case.decisions.any { it.judgment == PreferenceJudgment.NEGATIVE || it.source.name in
                         setOf("HUMAN_ADD", "HUMAN_REPLACE", "HUMAN_COEXIST") }
                 }.thenBy { it.id })
@@ -109,7 +114,15 @@ internal object PreferenceLearningPlanner {
                 buffer += part
                 partIndex++
             }
-            allIds.chunked(5).forEach(::addPart)
+            for (decision in case.thresholdDecisions.orEmpty()) {
+                val part = LearningCasePart(
+                    case.id, partIndex++, "", decision.tagIds, emptyList(), emptyMap(), "",
+                    listOf(decision),
+                )
+                if (buffer.isNotEmpty() && !fits(leaf(buffer + part))) flush()
+                buffer += part
+            }
+            if (case.decisions.isNotEmpty()) allIds.chunked(5).forEach(::addPart)
         }
         flush()
         return result
