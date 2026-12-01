@@ -1,6 +1,6 @@
 # BlitzDownloader 数据库设计文档
 
-> **当前版本：v39**
+> **当前版本：v40**
 > 实现文件：`app/src/main/java/com/blitz/downloader/data/db/`
 
 ---
@@ -30,6 +30,7 @@
 
 | 版本 | 关键变更 |
 |------|---------|
+| v40 | Room 增量迁移为 `tags` 增加 AI 作者高频标签设置。已有顶层标签默认参与，父标签默认沿用原排序 |
 | v39 | 增加 `tag_threshold_learning_example`、会话的略低选择和分析的门槛范围字段，保留旧会话与标签 |
 | v38 | Room 增量新增 `tag_threshold_examples` 和 `tag_threshold_review`，保留存量标签与分析数据 |
 | v37 | Room 增量迁移为 `tags` 增加 `categoryOnly INTEGER NOT NULL DEFAULT 0`。启用时由标签仓库在事务中清理该父标签的视频关联 |
@@ -287,6 +288,8 @@ SELECT tagName, COUNT(*) AS count FROM video_tags GROUP BY tagName ORDER BY coun
 |------|------|------|
 | `tagName` | TEXT PK | 标签名，主键唯一 |
 | `categoryOnly` | INTEGER (布尔值) | 默认 `0`。设为 `1` 时保留分类结构与子标签规则，排除该标签的视频关联 |
+| `aiFrequencyEnabled` | INTEGER (布尔值) | 默认 `1`。顶层标签的开关决定本标签及其所有后代能否进入 AI 请求的作者高频标签，移动标签后按当前顶层生效 |
+| `preferFrequentChildren` | INTEGER (布尔值) | 默认 `0`。设为 `1` 的父标签遇到有后代达到高频门槛时退出排序，没有达标后代时仍参与排序 |
 | `sortOrder` | INTEGER | 展示排列顺序，数值越小越靠前；用户在标签管理页拖拽后持久化（v8 新增） |
 | `parentTagName` | TEXT | 上级标签名，空字符串 = 无上级（顶层）；构成森林，每个标签至多一个上级（v17 新增）。**只是勾选界面的默认值来源与 AI 建议的上下文，不是写入约束**——打了子标签不强制要求同时有父标签，反之亦然，任何标签写入路径都不会因为这个字段自动补充别的标签 |
 | `id` | INTEGER | 稳定数值标识，`tagName` 改名不受影响，**非主键**（v18 新增）。`0` = 尚未分配——迁移前的历史标签与早期版本靠原始 SQL 预插入的默认标签迁移后都是 `0`，新建标签由 `VideoTagRepository.createTag` 自动分配（`MAX(id)+1`），历史数据靠设置页「补齐标签 ID」一次性回填（`VideoTagRepository.backfillTagIds`，幂等、只处理 `id=0` 的行）。唯一用途是给 `ai-tag-suggestions` 的反馈记录/准确率统计等新表做外键，避免改名导致历史关联错配 |

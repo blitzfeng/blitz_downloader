@@ -541,7 +541,7 @@ Activity 与两个 Tab **不再直接互相引用**（旧实现靠 `findFragment
    两者都返回空列表，只用封面继续发起请求。
 2. `llm/TagSuggestionRequestBuilder`（纯函数，不做 IO）组装标签词表（含 `tags.id`/`description`/
    父子关系）、`VideoTagRepository.getAuthorProfileForAi` 给的作者先验（**带占比 `ratio`**，
-   不是只给一份不带权重的标签名单，见下方持久化小节）、`PreferenceProfileEntity` 最新摘要、
+   顶层标签可控制整组是否参与，父标签可选择在有后代达标时优先使用子标签，筛选后去重并取最多 4 个）、`PreferenceProfileEntity` 最新摘要、
    few-shot 样例（同作者优先，不足补全局最近样例）。
 3. `llm/LlmProvider` 是可插拔接口，**V1 只有一个实现** `llm/providers/GeminiProvider`——供应商
    已经因为现实原因（Claude/OpenAI 支付渠道受阻）换过一次，保留这层薄接口，但不为假设的
@@ -690,7 +690,7 @@ Activity 与两个 Tab **不再直接互相引用**（旧实现靠 `findFragment
 
 **数据库结构的权威文档是 `.cursor/rules/db-schema.md`，改 `data/db/` 之前先读它。** 要点：
 
-- `AppDatabase` 当前 **version = 39**。v39 增加可选优秀案例与人工门槛反馈，v38 增加夯门槛样例与优选会话，v37 增加仅用于归类的标签设置。v31 新增本地偏好案例、任务、节点检查点和规则版本。v30 新增 `ai_reference_exclusion`，持久保存历史参考排除规则；v29 增量增加 `batch_analysis_session` 与 `batch_analysis_item`，保留批量 AI 分析结果和审核状态；v23–v28 已包含点赞列表索引相关迁移。Room schema 导出到 `app/schemas/`，迁移测试验证 v28→v29 保留下载记录、标签及 pending 数据。
+- `AppDatabase` 当前 **version = 40**。v40 增加顶层标签的 AI 作者高频开关，默认开启。v39 增加可选优秀案例与人工门槛反馈，v38 增加夯门槛样例与优选会话，v37 增加仅用于归类的标签设置。v31 新增本地偏好案例、任务、节点检查点和规则版本。v30 新增 `ai_reference_exclusion`，持久保存历史参考排除规则；v29 增量增加 `batch_analysis_session` 与 `batch_analysis_item`，保留批量 AI 分析结果和审核状态；v23–v28 已包含点赞列表索引相关迁移。Room schema 导出到 `app/schemas/`，迁移测试验证 v28→v29 保留下载记录、标签及 pending 数据。
 - 所有迁移 `MIGRATION_1_2 .. MIGRATION_19_20` 都在 `AppDatabase` 里显式列出。主库仅允许完整迁移链。v31→v32 使用 Room 根据导出 schema 生成的纯新增迁移。缺失迁移会阻止打开并保留原库。新增字段时：写下一版 `MIGRATION_x_y` → `version` 递增 → `addMigrations(...)` 注册 → 同步更新 `.cursor/rules/db-schema.md`（新增列与版本行）。**新建表**（区别于 `ALTER TABLE` 加列）：迁移 SQL 里不要写 `DEFAULT` 子句，除非对应 Entity 字段有 `@ColumnInfo(defaultValue = ...)`——两边对不上会在 Room 运行时 schema 校验时报错，`video_ai_analysis` 等 5 张新表与 `download_batch` 等新表的迁移已经踩过这条、按"新建表不写 DEFAULT"的规则改对，新增表照抄这个模式。
 - `hasLivePhoto`（v15）标记「实况图（动图）图集」（图集里至少一张带 mp4），下载时算出（`imageVideoUrls` 有非空项）写入，供下载页 / 管理页列表显示动图角标（左上角小播放图标，透明背景，与「已下载」/「已导出」徽标并排在同一水平容器里，谁 gone 谁不占位）。**下载页不读它**（内存里 `VideoItemUiModel.hasLivePhoto` 现算），只有管理页读。旧记录默认 false，不做历史回填。
 - `watched`（是否已看过）只由**管理页进入视频播放页**置位：`ManageVideoViewModel.openVideoPlayer` 把 `awemeIds` 随 `createListFileIntent` 传给播放页，播放页每加载一条就写库（含上下滑动切到的）。列表侧「未看过」标记的刷新分两条路：点开那条就地标掉，滑动看过的靠 `ManageVideoFragment.onResume` → `refreshWatchedFlags()` 回查——**别把其中一条删掉当冗余**，也别指望 ViewModel 的 `init` 或 StateFlow 自动收集能替代 `onResume` 那条（ViewModel 不随 `onResume` 重建）。

@@ -54,4 +54,10 @@ data class TagEntity(
     /** 保留分类和子标签规则，只允许将具体标签应用到视频。 */
     @androidx.room.ColumnInfo(defaultValue = "0")
     val categoryOnly: Boolean = false,
+    /** 顶层标签控制整组是否向 AI 提供作者历史使用频率，子标签继承当前顶层设置。 */
+    @androidx.room.ColumnInfo(defaultValue = "1")
+    val aiFrequencyEnabled: Boolean = true,
+    /** 有达标的细分标签时，是否让它们取代本标签参与作者高频排序。 */
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    val preferFrequentChildren: Boolean = false,
 )

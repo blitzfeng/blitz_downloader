@@ -25,6 +25,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.blitz.downloader.R
 import com.blitz.downloader.adapter.TagManageAdapter
 import com.blitz.downloader.data.VideoTagRepository
+import com.blitz.downloader.data.TagFrequencySettings
 import com.blitz.downloader.databinding.ActivityTagManageBinding
 import com.blitz.downloader.dialog.TagDescriptionDialogFragment
 import com.blitz.downloader.util.applyStatusBarPadding
@@ -90,7 +91,8 @@ class TagManageActivity : AppCompatActivity() {
             val isExclusive = bundle.getBoolean(TagDescriptionDialogFragment.RESULT_IS_EXCLUSIVE, false)
             val categoryOnly = bundle.getBoolean(TagDescriptionDialogFragment.RESULT_CATEGORY_ONLY)
             val confirmedCount = bundle.getInt(TagDescriptionDialogFragment.RESULT_CONFIRMED_COUNT)
-            viewModel.setTagAiConfig(tagName, description, enableAi, isExclusive, categoryOnly, confirmedCount)
+            viewModel.setTagAiConfig(tagName, description, enableAi, isExclusive, categoryOnly, confirmedCount,
+                TagDescriptionDialogFragment.readFrequencySettings(bundle))
         }
 
         lifecycleScope.launch {
@@ -116,6 +118,10 @@ class TagManageActivity : AppCompatActivity() {
                 enableAi = event.tag.enableAi, isExclusive = event.tag.isExclusive, hasChildren = event.hasChildren,
                 categoryOnly = event.tag.categoryOnly, assignmentCount = event.assignmentCount,
                 startCategoryOnly = event.startCategoryOnly,
+                frequency = TagFrequencySettings(
+                    enabled = event.tag.aiFrequencyEnabled.takeIf { event.tag.parentTagName.isEmpty() },
+                    preferChildren = event.tag.preferFrequentChildren.takeIf { event.hasChildren },
+                ),
             )
             TagManageEvent.TagConfigurationFailed -> toast(getString(R.string.tag_configuration_save_failed))
             is TagManageEvent.TagsLoaded ->

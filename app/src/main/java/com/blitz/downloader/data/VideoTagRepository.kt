@@ -155,6 +155,7 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         isExclusive: Boolean,
         categoryOnly: Boolean,
         confirmedCount: Int = 0,
+        frequency: TagFrequencySettings = TagFrequencySettings(),
     ): Int? = db.withTransaction {
         val wasCategoryOnly = checkNotNull(tagDao.isCategoryOnly(tagName))
         if (categoryOnly && !wasCategoryOnly) {
@@ -162,7 +163,8 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
             val count = categoryAssignmentCount(tagName)
             if (count > confirmedCount) return@withTransaction count
         }
-        tagDao.updateConfiguration(tagName, description.trim(), enableAi, isExclusive, categoryOnly)
+        tagDao.updateConfiguration(tagName, description.trim(), enableAi, isExclusive, categoryOnly,
+            aiFrequencyEnabled = frequency.enabled, preferFrequentChildren = frequency.preferChildren)
         if (categoryOnly && !wasCategoryOnly) {
             videoTagDao.deleteTagFromAllVideos(tagName)
             authorTagFrequencyDao.recompute()
@@ -553,23 +555,30 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
      * 按 `null` 处理为"不携带作者先验"。
      *
      * 数量与层级控制（`ai-author-tag-pruning`）：
-     * - 至多选取 4 个高频标签（[TagHierarchy.pruneAuthorHighFreqTags]）；
+     * - 先按本次请求的顶层标签设置筛选，再选取至多 4 个高频标签（[TagHierarchy.pruneAuthorHighFreqTags]）；
      * - 若前 4 个中包含父子/祖先标签（如「颜值」与「纯欲」），自动剔除父标签并顺延增选，
      *   保证提供给大模型的先验聚焦于具体细分特征，避免因作者视频多导致标签泛滥全量倾倒。
      *
      * **不影响** [getHighFrequencyTagsForAuthor]：两者各自独立读同一张 `author_tag_frequency`
      * 缓存表，批量打标签弹窗的预勾选行为不受这个方法影响。
      */
-    suspend fun getAuthorProfileForAi(secUserId: String, threshold: Int): AuthorProfile? {
+    suspend fun getAuthorProfileForAi(secUserId: String, threshold: Int, tagsByName: Map<String, TagEntity>): AuthorProfile? {
         if (secUserId.isBlank()) return null
         val rows = authorTagFrequencyDao.getHighFrequencyTagsWithRatio(secUserId, threshold)
         if (rows.isEmpty()) return null
-        val parents = getParentMap()
+        val parents = tagsByName.mapValues { it.value.parentTagName }
+        val enabledRoots = tagsByName.values.filter { it.parentTagName.isEmpty() && it.aiFrequencyEnabled }
+            .mapTo(mutableSetOf()) { it.tagName }
+        val eligibleRows = rows.filter { row ->
+            val rootName = TagHierarchy.ancestorsOf(row.tagName, parents).lastOrNull() ?: row.tagName
+            rootName in enabledRoots && tagsByName[row.tagName]?.categoryOnly == false
+        }
         val prunedRows = TagHierarchy.pruneAuthorHighFreqTags(
-            candidates = rows,
+            candidates = eligibleRows,
             getTagName = { it.tagName },
             parents = parents,
             maxCount = 4,
+            preferChildrenOf = tagsByName.values.filter { it.preferFrequentChildren }.mapTo(mutableSetOf()) { it.tagName },
         )
         if (prunedRows.isEmpty()) return null
         return AuthorProfile(
@@ -608,3 +617,6 @@ data class AuthorTagRatio(
     val count: Int,
     val ratio: Float?,
 )
+
+/** 弹窗中可编辑的作者高频设置。空值表示本次保留已保存的设置。 */
+data class TagFrequencySettings(val enabled: Boolean? = null, val preferChildren: Boolean? = null)

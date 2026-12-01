@@ -134,6 +134,18 @@ class TagHierarchyTest {
     }
 
     @Test
+    fun preferChildrenConsidersQualifiedDescendantsBelowTheCutoff() {
+        val ranked = listOf("颜值", "长裙", "帽子", "眼镜", "甜妹", "可爱")
+        val parents = mapOf("甜妹" to "可爱", "可爱" to "颜值", "长裙" to "穿搭")
+        fun pick(tags: List<String>, preferred: Set<String>) =
+            TagHierarchy.pruneAuthorHighFreqTags(tags, { it }, parents, preferChildrenOf = preferred)
+
+        assertEquals(ranked.take(4), pick(ranked, emptySet()))
+        assertEquals(listOf("长裙", "帽子", "眼镜", "甜妹"), pick(ranked, setOf("颜值", "可爱")))
+        assertEquals(ranked.take(4), pick(ranked.take(4), setOf("颜值")))
+    }
+
+    @Test
     fun pruneAuthorHighFreqTags_fewerThanMaxCount_returnsAllPrunedWithoutPadding() {
         val candidates = listOf("颜值", "纯欲")
         val parents = mapOf("纯欲" to "颜值")

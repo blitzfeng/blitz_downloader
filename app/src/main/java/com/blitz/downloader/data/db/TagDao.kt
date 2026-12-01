@@ -41,8 +41,18 @@ interface TagDao {
     @Query("SELECT categoryOnly FROM tags WHERE tagName = :tagName")
     suspend fun isCategoryOnly(tagName: String): Boolean?
 
-    @Query("UPDATE tags SET description = :description, enableAi = :enableAi, isExclusive = :isExclusive, categoryOnly = :categoryOnly WHERE tagName = :tagName")
-    suspend fun updateConfiguration(tagName: String, description: String, enableAi: Boolean, isExclusive: Boolean, categoryOnly: Boolean)
+    @Query("""
+        UPDATE tags SET description = :description, enableAi = :enableAi, isExclusive = :isExclusive,
+            categoryOnly = :categoryOnly,
+            aiFrequencyEnabled = CASE WHEN parentTagName = '' THEN COALESCE(:aiFrequencyEnabled, aiFrequencyEnabled)
+                                      ELSE aiFrequencyEnabled END,
+            preferFrequentChildren = COALESCE(:preferFrequentChildren, preferFrequentChildren)
+        WHERE tagName = :tagName
+    """)
+    suspend fun updateConfiguration(
+        tagName: String, description: String, enableAi: Boolean, isExclusive: Boolean,
+        categoryOnly: Boolean, aiFrequencyEnabled: Boolean?, preferFrequentChildren: Boolean?,
+    )
 
     /** 返回所有标签实体，按 sortOrder 升序，供管理页展示与重排序使用。 */
     @Query("SELECT * FROM tags ORDER BY sortOrder ASC, tagName ASC")

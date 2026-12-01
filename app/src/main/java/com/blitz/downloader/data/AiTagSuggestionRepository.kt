@@ -186,7 +186,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
 
         preparation.enter("偏好版本及历史资料读取")
         val threshold = AppSettings.getHighFrequencyTagThreshold(appContext)
-        val authorProfile = videoTagRepository.getAuthorProfileForAi(secUserId, threshold)
+        val authorProfile = videoTagRepository.getAuthorProfileForAi(secUserId, threshold, tagByName)
         val preference = preferenceRepository.context(awemeId, tags, currentTagNames,
             authorProfile?.topTags.orEmpty().map { it.tagName }.toSet()) {
             preparation.enter("规则与文本案例选择")
@@ -230,7 +230,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
                 "${tag.tagName} ($ratioText)"
             }
         } else {
-            "无 (未达到高频阈值或无历史标签)"
+            "无（已开启的分类中没有达到高频阈值的标签）"
         }
 
         val evidenceSamplesSummary = if (multimodalEvidenceSamples.isNotEmpty()) {

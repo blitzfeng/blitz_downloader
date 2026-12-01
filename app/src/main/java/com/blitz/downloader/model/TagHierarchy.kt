@@ -54,16 +54,23 @@ object TagHierarchy {
      * @param getTagName 提取标签名称的函数
      * @param parents 标签名 -> 上级标签名 的映射
      * @param maxCount 最大保留数量，默认 4
+     * @param preferChildrenOf 对这些父标签，先在全部达标候选中检查有无后代，有则让父标签退出本次排序。
      */
     fun <T> pruneAuthorHighFreqTags(
         candidates: List<T>,
         getTagName: (T) -> String,
         parents: Map<String, String>,
         maxCount: Int = 4,
+        preferChildrenOf: Set<String> = emptySet(),
     ): List<T> {
         if (candidates.isEmpty() || maxCount <= 0) return emptyList()
 
-        val initialBatch = candidates.take(maxCount)
+        val pool = if (preferChildrenOf.isEmpty()) candidates else {
+            val ancestors = candidates.flatMapTo(mutableSetOf()) { ancestorsOf(getTagName(it), parents) }
+            val supersededParents = ancestors.intersect(preferChildrenOf)
+            candidates.filterNot { getTagName(it) in supersededParents }
+        }
+        val initialBatch = pool.take(maxCount)
         val initialNames = initialBatch.map(getTagName).toSet()
         val discardedAncestors = mutableSetOf<String>()
 
@@ -89,8 +96,8 @@ object TagHierarchy {
         }
 
         // 若剔除父标签后未达到 maxCount，从剩余候选池顺延增选
-        if (selected.size < maxCount && candidates.size > maxCount) {
-            val remainingPool = candidates.drop(maxCount)
+        if (selected.size < maxCount && pool.size > maxCount) {
+            val remainingPool = pool.drop(maxCount)
             for (item in remainingPool) {
                 if (selected.size >= maxCount) break
                 val name = getTagName(item)

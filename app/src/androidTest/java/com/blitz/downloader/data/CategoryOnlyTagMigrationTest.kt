@@ -54,6 +54,7 @@ class CategoryOnlyTagMigrationTest {
         try {
             val repo = VideoTagRepository(context, db)
             val tags = db.videoTagDao()
+            assertTrue(db.tagDao().getAllEntities().all { it.aiFrequencyEnabled && !it.preferFrequentChildren })
             assertEquals(false, db.tagDao().isCategoryOnly("风格"))
             assertEquals(setOf("风格", "性感", "颜值"), tags.getTagsForVideo("existing").toSet())
             db.downloadedVideoDao().insert(DownloadedVideoEntity(

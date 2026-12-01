@@ -285,6 +285,10 @@
     <string name="tag_description_dialog_count">%1$d/%2$d</string>
     <string name="tag_ai_enable_label">参与 AI 建议分析</string>
     <string name="tag_ai_enable_desc">关闭后在生成 AI 候选词表时自动排除</string>
+    <string name="tag_ai_frequency_label">参与 AI 高频标签分析</string>
+    <string name="tag_ai_frequency_desc">让 AI 参考同一作者的作品以往被打上此标签及其子标签的频率。</string>
+    <string name="tag_frequency_children_label">高频分析优先使用子标签</string>
+    <string name="tag_frequency_children_desc">有子标签达到高频门槛时，只让具体标签参与排序。没有子标签达标时，仍可发送本标签。</string>
     <string name="tag_exclusive_label">子标签互斥单选</string>
     <string name="tag_exclusive_desc">开启后，AI 优先推荐一个主导子标签</string>
     <string name="tag_category_only_label">仅作分类</string>

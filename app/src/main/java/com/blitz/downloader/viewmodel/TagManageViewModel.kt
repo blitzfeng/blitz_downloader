@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.blitz.downloader.BlitzApp
 import com.blitz.downloader.data.VideoTagRepository
+import com.blitz.downloader.data.TagFrequencySettings
 import com.blitz.downloader.data.db.TagEntity
 import com.google.gson.GsonBuilder
 import kotlinx.coroutines.Dispatchers
@@ -153,17 +154,24 @@ class TagManageViewModel(app: Application) : AndroidViewModel(app) {
     /** 保存标签设置，配置与已有父标签关联在同一事务内更新。 */
     fun setTagAiConfig(
         tagName: String, description: String, enableAi: Boolean, isExclusive: Boolean,
-        categoryOnly: Boolean, confirmedCount: Int,
+        categoryOnly: Boolean, confirmedCount: Int, frequency: TagFrequencySettings,
     ) {
         viewModelScope.launch {
             try {
                 val count = withContext(Dispatchers.IO) {
-                    repo.saveTagConfiguration(tagName, description, enableAi, isExclusive, categoryOnly, confirmedCount)
+                    repo.saveTagConfiguration(tagName, description, enableAi, isExclusive, categoryOnly, confirmedCount, frequency)
                 }
                 if (count == null) {
                     emit(TagManageEvent.TagAiConfigSet(tagName, description, enableAi, isExclusive))
                 } else {
-                    val draft = TagEntity(tagName, description = description, enableAi = enableAi, isExclusive = isExclusive)
+                    val current = withContext(Dispatchers.IO) {
+                        repo.getAvailableTagEntities().first { it.tagName == tagName }
+                    }
+                    val draft = current.copy(
+                        description = description, enableAi = enableAi, isExclusive = isExclusive,
+                        aiFrequencyEnabled = frequency.enabled ?: current.aiFrequencyEnabled,
+                        preferFrequentChildren = frequency.preferChildren ?: current.preferFrequentChildren,
+                    )
                     emit(TagManageEvent.EditTagConfiguration(draft, true, count, startCategoryOnly = true))
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
