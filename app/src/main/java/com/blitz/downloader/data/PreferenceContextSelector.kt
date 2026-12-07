@@ -11,7 +11,7 @@ internal object PreferenceContextSelector {
         candidates: Map<Long, TagEntity>, preferred: Set<String>, author: Set<String>,
         findCase: suspend (String) -> LearningCase?,
     ): PreferenceContext {
-        val order = allRules.sortedWith(compareByDescending<PreferenceRule> { overrides[it.scopeKey]?.text != null }
+        val order = allRules.sortedWith(compareByDescending<PreferenceRule> { overrides[it.scopeKey]?.editedContent != null }
             .thenByDescending { it.tagIds.any { id -> candidates[id]?.tagName in preferred } }
             .thenByDescending { it.tagIds.any { id -> candidates[id]?.tagName in author } }
             .thenByDescending { coverage[it.scopeKey]?.negativeIds?.size ?: 0 }
@@ -26,7 +26,7 @@ internal object PreferenceContextSelector {
             val edit = overrides[rule.scopeKey]
             if (edit?.enabled == false || rule.tagIds.any { it !in candidates }) continue
             val label = rule.tagIds.joinToString("、") { candidates.getValue(it).tagName }.ifBlank { "全局" }
-            val line = "$label · ${edit?.text ?: rule.body}\n"
+            val line = "$label · ${edit?.body ?: rule.body}\n"
             val bytes = line.preferenceBytes()
             if (rule.scope == "global") {
                 if (globalBytes + bytes > PreferenceLearningPolicy.GLOBAL_RULE_BYTES) continue

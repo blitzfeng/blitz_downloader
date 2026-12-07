@@ -1,13 +1,46 @@
 package com.blitz.downloader.llm
 
 import com.blitz.downloader.model.ThresholdComparison
+import com.blitz.downloader.model.PreferenceJson
+import com.blitz.downloader.model.TagThresholdInput
 import com.blitz.downloader.model.ThresholdVerdict
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TagThresholdProtocolTest {
+    @Test
+    fun readsAlreadySavedComparisonWithoutSupplements() {
+        val saved = checkNotNull(PreferenceJson.decode<TagThresholdInput>("""{
+            "description":"规则","model":"fixture","upper":{"videoId":"a","reason":"达标"},
+            "lower":{"videoId":"b","reason":"略低"},"candidates":["c"]
+        }"""))
+        assertEquals(listOf("a", "b"), saved.references.values.map { it.videoId })
+        assertEquals(listOf("c"), saved.candidates)
+    }
+
+    @Test
+    fun supplementImagesAreLabeledReferencesAndExcludedFromCandidateResults() {
+        val image = ImagePart(byteArrayOf(1), false)
+        val reasons = mapOf("upper-extra-1" to "自然神态也达标", "lower-extra-1" to "表现时间过短")
+        val images = (listOf("upper", "lower", "01") + reasons.keys).associateWith { listOf(image) }
+        val request = TagThresholdRequest("纯欲", "", "达标", "略低", images, supplementReasons = reasons)
+        assertEquals(setOf("01"), request.candidateCodes)
+        assertTrue(request.prompt().contains("「刚达标样例（补充 1）」的用户理由：自然神态也达标"))
+        assertTrue(request.prompt().contains("「略低样例（补充 1）」的用户理由：表现时间过短"))
+        val response = """{"items":[{"code":"01","status":"reaches_threshold","reason":"有依据",
+            "frames":[1],"upperFrames":[1],"lowerFrames":[1]}]}"""
+        assertEquals("01", TagThresholdProtocol.parse(response, request).single().code)
+        assertThrows(IllegalArgumentException::class.java) {
+            TagThresholdProtocol.parse(response.replace("01", "upper-extra-1"), request)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            request.copy(images = images + ("upper-extra-1" to listOf(image, image)))
+        }
+    }
+
     @Test
     fun bothPassesCoverEveryCandidateWithAtMostTwoPerGroup() {
         for (size in 1..16) {

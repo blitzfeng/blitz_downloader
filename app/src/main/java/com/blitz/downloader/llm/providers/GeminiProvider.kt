@@ -63,6 +63,7 @@ class GeminiProvider(
                 )
                 Result.failure(com.blitz.downloader.llm.LlmResponseException(
                     "${config.service.displayName}：$message", diagnostics, retryable = error.retryable,
+                    failureDetail = error.failureDetail,
                 ))
             } else if (error is IOException) {
                 Result.failure(IOException("${config.service.displayName}：$message"))
@@ -104,6 +105,10 @@ class GeminiProvider(
                 add(toGeminiPart(threshold.upperFrame, resolution = MEDIA_RESOLUTION_MEDIUM))
                 add(GeminiPart(text = com.blitz.downloader.model.ThresholdComparison.LOWER_LABEL))
                 add(toGeminiPart(threshold.lowerFrame, resolution = MEDIA_RESOLUTION_MEDIUM))
+                threshold.supplements.forEach { sample ->
+                    add(GeminiPart(text = sample.label))
+                    add(toGeminiPart(sample.frame, resolution = MEDIA_RESOLUTION_MEDIUM))
+                }
             }
             add(GeminiPart(text = "当前待分析图片 0（封面）"))
             // 封面是唯一保证会被看到的图，也是"第一印象"，恒定用 MEDIUM，不参与按人脸降档
@@ -159,7 +164,7 @@ class GeminiProvider(
         )
         val trace = LlmNetworkTrace(config.service.displayName, modelId, logPayload = false) {}
         val parsed = GeminiResponseParser.parse(service.generateContent(config.generateContentUrl, config.apiKey, requestBody(body), trace))
-        PreferenceLearningProtocol.parse(parsed.text, parsed.diagnostics)
+        PreferenceLearningProtocol.parse(parsed.text, parsed.diagnostics, merging = request.merging)
     }
 
     override suspend fun summarizePreference(request: PreferenceSummaryRequest): Result<String> {

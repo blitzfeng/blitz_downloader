@@ -12,6 +12,7 @@ import com.blitz.downloader.data.ThresholdVideo
 import com.blitz.downloader.data.db.TagEntity
 import com.blitz.downloader.data.db.TagThresholdExamples
 import com.blitz.downloader.model.ThresholdReference
+import com.blitz.downloader.model.ThresholdSupplements
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,10 +61,13 @@ internal class TagThresholdViewModel(
         savedState["tag"] = tag?.id
         val examples = tag?.let { repository.examples(it.id) }
         val excellent = tag?.let { repository.excellent(it.id) }.orEmpty()
-        val media = repository.videos(listOfNotNull(examples?.upperVideoId, examples?.lowerVideoId) + excellent.map { it.videoId })
+        val supplements = tag?.let { repository.supplements(it.id) } ?: ThresholdSupplements()
+        val media = repository.videos(listOfNotNull(examples?.upperVideoId, examples?.lowerVideoId) +
+            (excellent + supplements.all).map { it.videoId })
         val preparation = if (tag != null && ids != null) repository.prepare(tag.id, ids.orEmpty()) else null
         _state.update {
-            it.copy(tag = tag, examples = examples, excellent = excellent, examplesMedia = media.associateBy { video -> video.id },
+            it.copy(tag = tag, examples = examples, excellent = excellent, supplements = supplements,
+                examplesMedia = media.associateBy { video -> video.id },
                 preparation = preparation, choices = null)
         }
     }
@@ -74,8 +78,8 @@ internal class TagThresholdViewModel(
         _state.update { it.copy(choices = choices) }
     }
 
-    fun saveExamples(examples: TagThresholdExamples, excellent: List<ThresholdReference>) = task {
-        repository.saveExamples(examples, excellent)
+    fun saveExamples(examples: TagThresholdExamples, excellent: List<ThresholdReference>, supplements: ThresholdSupplements) = task {
+        repository.saveExamples(examples, excellent, supplements)
         loadTag(_state.value.tag)
         _state.update { it.copy(message = "已保存门槛样例", savedExamplesCount = it.savedExamplesCount + 1) }
     }
@@ -97,7 +101,7 @@ internal class TagThresholdViewModel(
 
     private suspend fun updateReviewMedia(id: String) {
         val input = _state.value.reviews.firstOrNull { it.row.id == id }?.input ?: repository.readReview(id)?.input ?: return
-        val media = repository.videos(input.candidates + input.upper.videoId + input.lower.videoId)
+        val media = repository.videos(input.candidates + input.references.values.map { it.videoId })
         _state.update { it.copy(reviewMedia = media.associateBy { video -> video.id }) }
     }
 
@@ -147,6 +151,7 @@ internal data class TagThresholdState(
     val tag: TagEntity? = null,
     val examples: TagThresholdExamples? = null,
     val excellent: List<ThresholdReference> = emptyList(),
+    val supplements: ThresholdSupplements = ThresholdSupplements(),
     val examplesMedia: Map<String, ThresholdVideo> = emptyMap(),
     val choices: List<ThresholdVideo>? = null,
     val fromSelection: Boolean = false,

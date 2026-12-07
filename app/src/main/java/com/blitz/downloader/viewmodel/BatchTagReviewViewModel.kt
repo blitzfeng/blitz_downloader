@@ -35,12 +35,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.blitz.downloader.llm.TagChangeSuggestion
 import com.blitz.downloader.llm.TagChangeSuggestions
-
-enum class TagEditFilter(val label: String) {
-    ALL("全部"),
-    UNEDITED("未打标 (0次)"),
-    EDITED("已打标 (≥1次)"),
-}
+import kotlinx.coroutines.NonCancellable
+import kotlin.coroutines.EmptyCoroutineContext
 
 data class TagReviewGroup(
     val tagName: String,
@@ -61,7 +57,6 @@ data class BatchTagReviewUiState(
     val busyAction: String? = null,
     val latestBatchCount: Int = 0,
     val prevBatchUnlabeledCount: Int = 0,
-    val editFilter: TagEditFilter = TagEditFilter.ALL,
     val groups: List<TagReviewGroup> = emptyList(),
     val isAnalyzing: Boolean = false,
     val analysisProgress: AiBatchProgress = AiBatchProgress(),
@@ -70,6 +65,7 @@ data class BatchTagReviewUiState(
     val conflictingVideoIds: Set<String> = emptySet(),
     val allTags: List<String> = emptyList(),
     val parentMap: Map<String, String> = emptyMap(),
+    val tagCategories: Map<String, String> = emptyMap(),
     val videoExistingTags: Map<String, Set<String>> = emptyMap(),
     val videoSuggestedTags: Map<String, Set<String>> = emptyMap(),
     val videoTagChanges: Map<String, List<TagChangeSuggestion>> = emptyMap(),
@@ -223,11 +219,6 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
         }
     }
 
-    fun setEditFilter(filter: TagEditFilter) {
-        _uiState.value = _uiState.value.copy(editFilter = filter)
-        reloadPendingGroups()
-    }
-
     /**
      * 切换视频是否参与 LLM 分析的排除状态
      */
@@ -292,7 +283,7 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
         loadedSourceBatchIds = selectionKey ?: batches.joinToString("|") { it.id.toString() }
         if (latestBatchId != loadedLatestBatchId) {
             loadedLatestBatchId = latestBatchId
-            _uiState.value = _uiState.value.copy(excludedAwemeIds = emptySet(), editFilter = TagEditFilter.ALL, conflictingVideoIds = emptySet())
+            _uiState.value = _uiState.value.copy(excludedAwemeIds = emptySet(), conflictingVideoIds = emptySet())
         }
         val batchVideos = withContext(Dispatchers.IO) {
             batches.map { batch ->
@@ -373,7 +364,8 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
             aiRepo.tagChangesForAnalyses(items.mapNotNull { it.analysisId })
         }
         val videoChanges = items.associate { it.awemeId to changesByAnalysis[it.analysisId].orEmpty() }
-        val parentMap = withContext(Dispatchers.IO) { tagRepo.getAssignableParentMap() }
+        val tagCategories = withContext(Dispatchers.IO) { tagRepo.getParentMap() }
+        val parentMap = tagCategories.filterValues { it !in categoryOnly }
         val existing = withContext(Dispatchers.IO) {
             tagsForVideos(sessionVideos.map { it.awemeId })
                 .groupBy({ it.awemeId }, { it.tagName }).mapValues { it.value.toSet() }
@@ -416,19 +408,16 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
         }
         val allGroups = BatchReviewLogic.buildTagGroups(sessionPendingRows.values.toList(), sessionVideos,
             processedGroupNames, groupSelections, groupExisting, manuallyUndoneGroupNames, parentMap.values.toSet())
-        val visibleIds = BatchReviewLogic.filterVideosByEditCount(sessionVideos, _uiState.value.editFilter).map { it.awemeId }.toSet()
-        val groups = allGroups.mapNotNull { group ->
-            val visible = group.videos.filter { it.awemeId in visibleIds }
-            if (visible.isEmpty()) null else group.copy(
-                videos = visible, selectedAwemeIds = group.selectedAwemeIds.intersect(visibleIds),
-                tagChanges = visible.mapNotNull { video ->
+        val groups = allGroups.map { group ->
+            group.copy(
+                tagChanges = group.videos.mapNotNull { video ->
                     videoChanges[video.awemeId]?.firstOrNull { it.tagName == group.tagName }?.let { video.awemeId to it }
                 }.toMap(),
             )
         }
         _uiState.value = _uiState.value.copy(
             fromSelection = selectionKey != null, hasBatches = batches.isNotEmpty(), allVideos = candidates, sessionVideos = sessionVideos,
-            analysisItems = items, groups = groups, allTags = allTags, parentMap = parentMap,
+            analysisItems = items, groups = groups, allTags = allTags, parentMap = parentMap, tagCategories = tagCategories,
             latestBatchCount = latest.count(BatchReviewLogic::isEligibleForAnalysis),
             prevBatchUnlabeledCount = if (selectionKey != null) 0 else candidates.size - latest.count(BatchReviewLogic::isEligibleForAnalysis),
             excludedAwemeIds = _uiState.value.excludedAwemeIds.intersect(candidates.map { it.awemeId }.toSet()),
@@ -483,14 +472,17 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
                         .map { it.relatedTags + it.tagName }
                 }
                 val conflicts = BatchReviewLogic.findConflictingVideos(tags, actualTags, allowed)
+                val categories = tags.filter { it.categoryOnly }.map { it.tagName }.toSet()
+                val tagCategories = tags.filter { it.parentTagName.isNotBlank() }
+                    .associate { it.tagName to it.parentTagName }
                 // 事务内发布，避免读取完成到结果生效之间夹入标签或规则写入。
                 withContext(Dispatchers.Main.immediate) {
                     _uiState.value = _uiState.value.copy(
                         conflictingVideoIds = conflicts,
                         videoExistingTags = actualTags,
-                        allTags = tags.map { it.tagName },
-                        parentMap = tags.filter { it.parentTagName.isNotBlank() }
-                            .associate { it.tagName to it.parentTagName },
+                        allTags = tags.filterNot { it.categoryOnly }.map { it.tagName },
+                        parentMap = tagCategories.filterValues { it !in categories },
+                        tagCategories = tagCategories,
                     )
                 }
                 conflicts.size
@@ -508,7 +500,9 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
     }
 
     /** Prevent duplicate clicks before launching; roll back memory together with the DB transaction. */
-    private fun edit(action: String, count: () -> Int = { 0 }, block: suspend () -> Unit) {
+    private fun edit(
+        action: String, count: () -> Int = { 0 }, finishIfClosed: Boolean = false, block: suspend () -> Unit,
+    ) {
         if (_uiState.value.busyAction != null) return
         _uiState.value = _uiState.value.copy(busyAction = action)
         viewModelScope.launch {
@@ -518,12 +512,14 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
                 val oldSession = currentSession
                 var committed = false
                 try {
-                    db.withTransaction {
-                        check(currentSession == null || sessionDao.latestSession()?.id == currentSession?.id) {
-                            "分析会话已更新，请重新打开"
+                    withContext(if (finishIfClosed) NonCancellable else EmptyCoroutineContext) {
+                        db.withTransaction {
+                            check(currentSession == null || sessionDao.latestSession()?.id == currentSession?.id) {
+                                "分析会话已更新，请重新打开"
+                            }
+                            block()
+                            persistReview()
                         }
-                        block()
-                        persistReview()
                     }
                     committed = true
                     // Once committed, a refresh failure must not roll back the in-memory decision.
@@ -539,7 +535,7 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
 
                     // 保存与校验在同一把锁内串行，但校验不属于写入事务。
                     // 只忽略本次编辑占用的 busy，其他完成条件与手动入口一致。
-                    if (refreshed && action in setOf("confirm", "skip", "save") &&
+                    if (refreshed && action in setOf("confirm", "skip", "save", "delete") &&
                         _uiState.value.copy(busyAction = null).canValidateTags
                     ) {
                         currentSession?.let { session ->
@@ -635,9 +631,6 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
                     for (id in selectedIds) {
                         val current = beforeTags[id].orEmpty()
                         val change = group.tagChanges[id]
-                        check(change?.thresholdTag == null || change.thresholdTag in current) {
-                            "请先确认对应普通标签，再确认这条「夯」建议"
-                        }
                         if (change?.action == "replace") {
                             val target = currentEntities[tagName]
                             check(target != null && currentEntities[target.parentTagName]?.isExclusive == true &&
@@ -664,7 +657,8 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
                             }
                         }
                         if (tagRepo.setTagsAsUserEdit(id, next, decisions, sessionPendingRows[id]?.analysisId,
-                                captureDiff = false)) writtenCount++
+                                captureDiff = false, thresholdPositiveTag = change?.thresholdTag?.takeIf { it in next })
+                        ) writtenCount++
                     }
                     val previousRemoved = removedTagsByGroup[tagName].orEmpty()
                     removedTagsByGroup[tagName] = (previousRemoved.keys + removed.keys).associateWith { old ->
@@ -820,7 +814,7 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
         }
     }
 
-    /** 点击「开启 LLM 分析」：重新核验，不从显示筛选或历史会话推导成员。 */
+    /** 点击「开启 LLM 分析」：从候选记录重新核验成员。 */
     fun startBatchAnalysis() {
         val context = getApplication<Application>()
         if (_uiState.value.isAnalyzing || _uiState.value.busyAction != null) return
@@ -918,6 +912,30 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
                 }
             }
 
+        }
+    }
+
+    fun deleteSingleVideo(video: DownloadedVideoEntity) {
+        if (_uiState.value.isAnalyzing || _uiState.value.sessionVideos.none { it.awemeId == video.awemeId }) return
+        edit("delete", finishIfClosed = true) {
+            val id = video.awemeId
+            val session = checkNotNull(sessionDao.latestSession()?.takeIf { it.id == currentSession?.id && it.finished }) {
+                "分析进行中或会话已更新，请稍后重试"
+            }
+            withContext(Dispatchers.IO) {
+                videoRepo.deleteConfirmedLocalVideo(video)
+                pendingDao.deleteByAwemeId(id)
+                sessionDao.deleteItem(session.id, id)
+            }
+            sessionPendingRows.remove(id)
+            knownSuccessfulIds.remove(id)
+            groupSelections.values.forEach { it.remove(id) }
+            for ((tag, records) in appliedCascadedTagsByGroup.toMap()) {
+                appliedCascadedTagsByGroup[tag] = records.mapValues { (_, ids) -> ids - id }
+            }
+            for ((tag, records) in removedTagsByGroup.toMap()) {
+                removedTagsByGroup[tag] = records.mapValues { (_, ids) -> ids - id }
+            }
         }
     }
 

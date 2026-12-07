@@ -252,9 +252,8 @@ class MediaRecoveryActivity : AppCompatActivity() {
                                         recover = { vm.previewAuthor(id, author) })
                                 }
                                 item(key = entry.key) {
-                                    val path = entry.file?.logicalPath
-                                    if (path != null) UnmatchedActions("补充作品链接 · ${path.substringAfterLast('/')}",
-                                        path, enabled, { bind = path }, { vm.previewFileDeletion(id, path) })
+                                    val file = entry.file
+                                    if (file != null) UnmatchedLocalFile(id, file.logicalPath, file.kind, enabled) { bind = it }
                                     else entry.remote?.let { c -> UnmatchedActions("查看作品 · ${c.awemeId}",
                                         c.awemeId, enabled, { detail = c }, { vm.deletion.value = UnmatchedDeletion.Remote(c) }) }
                                 }
@@ -273,8 +272,7 @@ class MediaRecoveryActivity : AppCompatActivity() {
                                 } })
                         }
                         if (tab == 2 && !rankedMode) items(files,key = { it.logicalPath }) { f ->
-                            UnmatchedActions("补充作品链接 · ${f.logicalPath.substringAfterLast('/')}", f.logicalPath,
-                                enabled, { bind = f.logicalPath }, { vm.previewFileDeletion(id, f.logicalPath) })
+                            UnmatchedLocalFile(id, f.logicalPath, f.kind, enabled) { bind = it }
                         }
                         if (tab == 3) items(failures,key = { it.awemeId }) { w -> Text("${w.awemeId} · ${label(w.state)} · HTTP ${w.httpCode} · ${w.elapsedMs} ms") }
                         item { Row {
@@ -288,12 +286,8 @@ class MediaRecoveryActivity : AppCompatActivity() {
             }
         }
         deletion?.takeIf { it.session == id }?.let { plan ->
-            UnmatchedDeletionDialog(plan, enabled, preview = { kind, path ->
-                if (kind == "VIDEO") startActivity(VideoPlayerActivity.createFileIntent(this, path))
-                else startActivity(Intent(this, ImageViewerActivity::class.java)
-                    .putExtra(ImageViewerActivity.EXTRA_FILE_PATH, path)
-                    .putStringArrayListExtra(ImageViewerActivity.EXTRA_MEMBERS, arrayListOf(path)))
-            }, cancel = { vm.deletion.value = null }, confirm = { vm.confirmDeletion(plan) })
+            UnmatchedDeletionDialog(plan, enabled, preview = ::previewLocalFile,
+                cancel = { vm.deletion.value = null }, confirm = { vm.confirmDeletion(plan) })
         }
         deletionError?.let { message ->
             AlertDialog(onDismissRequest = { vm.deletionError.value = null }, title = { Text("删除未完成") },
@@ -369,6 +363,23 @@ class MediaRecoveryActivity : AppCompatActivity() {
                 }
             },confirmButton={TextButton(onClick={historyBatch=null}){Text("关闭")}})
         }
+    }
+
+    @Composable
+    private fun UnmatchedLocalFile(session: String, path: String, kind: String, enabled: Boolean, attach: (String) -> Unit) {
+        val action = if (kind == "VIDEO") "播放视频" else "查看图片"
+        UnmatchedActions("$action · ${path.substringAfterLast('/')}", path, enabled,
+            open = { previewLocalFile(kind, path) },
+            delete = { vm.previewFileDeletion(session, path) },
+            attach = { attach(path) })
+    }
+
+    private fun previewLocalFile(kind: String, path: String) {
+        val intent = if (kind == "VIDEO") VideoPlayerActivity.createFileIntent(this, path)
+        else Intent(this, ImageViewerActivity::class.java)
+            .putExtra(ImageViewerActivity.EXTRA_FILE_PATH, path)
+            .putStringArrayListExtra(ImageViewerActivity.EXTRA_MEMBERS, arrayListOf(path))
+        startActivity(intent)
     }
 
     @Composable private fun CandidateDialog(c: RecoveryCandidate, enabled: Boolean, close: ()->Unit) {

@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.triStateToggleable
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -35,23 +37,29 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.state.ToggleableState
 import com.blitz.downloader.R
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.blitz.downloader.data.PreferenceReview
 import com.blitz.downloader.data.PreferenceSourceReview
+import com.blitz.downloader.data.db.TagEntity
 import com.blitz.downloader.model.PreferenceJudgment
 import coil.compose.AsyncImage
 import java.io.File
 import com.blitz.downloader.model.PreferenceLearningPolicy
 import com.blitz.downloader.model.PreferenceRule
+import com.blitz.downloader.model.PreferenceRuleContent
 import com.blitz.downloader.model.PreferenceRuleOverride
 import com.blitz.downloader.model.PreferenceSource
+import com.blitz.downloader.model.TagHierarchy
 import com.blitz.downloader.ui.theme.BlitzTheme
 import com.blitz.downloader.viewmodel.PreferenceLearningViewModel
 
@@ -88,11 +96,15 @@ class PreferenceLearningActivity : AppCompatActivity() {
         val runs by viewModel.runs.collectAsState()
         var runId by rememberSaveable { mutableStateOf(openedRun) }
         var version by rememberSaveable { mutableStateOf<Long?>(null) }
+        var editingRuleKey by rememberSaveable(version) { mutableStateOf<String?>(null) }
         var confirmRetry by rememberSaveable { mutableStateOf(false) }
         val run = runs.firstOrNull { it.runId == runId }
         val review = state.review?.takeIf { it.profile.version == version }
+        val canPlan = !state.busy && runs.none { it.status in setOf("RUNNING", "MERGING") }
         val back = {
             when {
+                state.filterTags != null -> viewModel.closeTagFilter()
+                editingRuleKey != null -> editingRuleKey = null
                 version != null -> version = null
                 runId != null -> { runId = null; confirmRetry = false }
                 state.preview != null -> viewModel.closePlan()
@@ -107,6 +119,10 @@ class PreferenceLearningActivity : AppCompatActivity() {
             }
         }
         BackHandler { back() }
+        state.filterTags?.let { tags ->
+            LearningTagFilter(tags, state.excludedTagIds, onDismiss = { viewModel.closeTagFilter() },
+                onConfirm = { viewModel.closeTagFilter(it) })
+        }
         Scaffold(topBar = {
             TopAppBar(
                 title = {
@@ -140,13 +156,22 @@ class PreferenceLearningActivity : AppCompatActivity() {
                         version != null -> if (review != null) {
                             item {
                                 Text("版本 ${review.profile.version} · ${statusText(review.profile.status)}")
-                                Button(enabled = !state.busy && review.profile.status in setOf("DRAFT", "ARCHIVED"),
-                                    onClick = { viewModel.activate(review.profile.version) }) {
-                                    Text(if (review.profile.status == "ARCHIVED") "回滚到此版本" else "应用此草稿")
+                                if (review.excludedTagCount > 0) {
+                                    Text("此版本排除了 ${review.excludedTagCount} 个标签的偏好学习。排除的标签仍按原有打标设置处理。")
+                                }
+                                if (review.canCheckLegacyRecovery) {
+                                    Button(enabled = !state.busy, onClick = { viewModel.recoverThresholdOnlyVersion(review.profile.version) }) {
+                                        Text("检查并恢复可用规则")
+                                    }
+                                } else if (review.profile.status in setOf("DRAFT", "ARCHIVED")) {
+                                    Button(enabled = !state.busy && editingRuleKey == null,
+                                        onClick = { viewModel.activate(review.profile.version) }) {
+                                        Text(if (review.profile.status == "ARCHIVED") "回滚到此版本" else "应用此草稿")
+                                    }
                                 }
                             }
                             items(review.rules, key = { it.scopeKey }) { rule ->
-                                RuleCard(review, rule, state.sourceDescriptions, state.busy)
+                                RuleCard(review, rule, state.sourceDescriptions, state.busy, editingRuleKey) { editingRuleKey = it }
                             }
                         }
                         runId != null -> if (run != null) {
@@ -177,6 +202,11 @@ class PreferenceLearningActivity : AppCompatActivity() {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     LearningCard("学习范围") {
                                         Text("${plan.cases} 个作品，计划最多发送 ${plan.images} 张低分辨率证据图")
+                                        if (plan.excludedTagNames.isNotEmpty()) {
+                                            val previewNames = plan.excludedTagNames.take(4).joinToString("、")
+                                            val more = if (plan.excludedTagNames.size > 4) "等" else ""
+                                            Text("排除 ${plan.excludedTagNames.size} 个标签 · $previewNames$more")
+                                        }
                                         Text("${plan.leaves} 次提炼，预计 0–${plan.mergeEstimate} 次合并。降级时单节点最多尝试 ${plan.providers.size} 个服务。")
                                     }
                                     LearningCard("服务顺序") {
@@ -213,12 +243,16 @@ class PreferenceLearningActivity : AppCompatActivity() {
                                         }
                                     }
                                     if (!state.configured) Text("请在设置中启用 AI 建议并配置可用服务。")
+                                    TextButton(onClick = viewModel::openTagFilter, enabled = canPlan,
+                                        modifier = Modifier.fillMaxWidth()) {
+                                        Text(if (state.excludedTagIds.isEmpty()) "排除学习标签" else
+                                            "排除学习标签 · 已选 ${state.excludedTagIds.size} 个")
+                                    }
                                     Button(
                                         modifier = Modifier.fillMaxWidth(),
-                                        enabled = !state.busy && state.configured && (state.overview?.cases ?: 0) > 0 &&
-                                            runs.none { it.status in setOf("RUNNING", "MERGING") },
+                                        enabled = canPlan && state.configured && (state.overview?.cases ?: 0) > 0,
                                         onClick = viewModel::plan,
-                                    ) { Text("预览全量学习计划") }
+                                    ) { Text(if (state.excludedTagIds.isEmpty()) "预览全量学习计划" else "预览筛选后的学习计划") }
                                     TextButton(onClick = viewModel::refresh, enabled = !state.busy,
                                         modifier = Modifier.fillMaxWidth()) { Text("刷新概览") }
                                 }
@@ -241,6 +275,63 @@ class PreferenceLearningActivity : AppCompatActivity() {
     }
 
     @Composable
+    private fun LearningTagFilter(
+        tags: List<TagEntity>, initiallyExcluded: Set<Long>, onDismiss: () -> Unit, onConfirm: (Set<Long>) -> Unit,
+    ) {
+        var excluded by rememberSaveable(initiallyExcluded) { mutableStateOf(initiallyExcluded.toLongArray()) }
+        var query by rememberSaveable { mutableStateOf("") }
+        val selected = excluded.toSet()
+        val parents = remember(tags) { tags.associate { it.tagName to it.parentTagName } }
+        val paths = remember(tags) {
+            tags.associate { tag ->
+                tag.id to (TagHierarchy.ancestorsOf(tag.tagName, parents).asReversed() + tag.tagName)
+            }
+        }
+        val groups = remember(tags) {
+            val idsByName = tags.associate { it.tagName to it.id }
+            tags.associate { tag ->
+                tag.id to (TagHierarchy.descendantsOf(tag.tagName, parents).mapNotNull { idsByName[it] }.toSet() + tag.id)
+            }
+        }
+        val visible = tags.filter { tag -> paths.getValue(tag.id).any { it.contains(query.trim(), ignoreCase = true) } }
+            .sortedBy { paths.getValue(it.id).joinToString("\u0000") }
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("排除学习标签") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("选中的标签只从本次学习范围排除。选中分类会同时排除其子标签。")
+                    OutlinedTextField(query, { query = it }, label = { Text("搜索标签或分类") }, singleLine = true)
+                    if (visible.isEmpty()) Text("没有匹配的标签")
+                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                        items(visible, key = { it.id }) { tag ->
+                            val group = groups.getValue(tag.id)
+                            val checked = when {
+                                selected.containsAll(group) -> ToggleableState.On
+                                group.any { it in selected } -> ToggleableState.Indeterminate
+                                else -> ToggleableState.Off
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().triStateToggleable(state = checked, role = Role.Checkbox, onClick = {
+                                    excluded = (if (checked == ToggleableState.On) selected - group else selected + group).toLongArray()
+                                }).padding(start = (12 * (paths.getValue(tag.id).size - 1).coerceAtMost(3)).dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                TriStateCheckbox(checked, onClick = null)
+                                Text(if (group.size > 1) "${tag.tagName}（含子标签）" else tag.tagName)
+                            }
+                        }
+                    }
+                    TextButton(onClick = { excluded = LongArray(0) }, enabled = selected.isNotEmpty()) { Text("清空排除") }
+                }
+            },
+            dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+            confirmButton = { TextButton(onClick = { onConfirm(selected) }) { Text("确认筛选") } },
+        )
+    }
+
+    @Composable
     private fun LearningCard(title: String, content: @Composable () -> Unit) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -251,12 +342,17 @@ class PreferenceLearningActivity : AppCompatActivity() {
     }
 
     @Composable
-    private fun RuleCard(review: PreferenceReview, rule: PreferenceRule, descriptions: Map<String, PreferenceSourceReview>, busy: Boolean) {
+    private fun RuleCard(
+        review: PreferenceReview, rule: PreferenceRule, descriptions: Map<String, PreferenceSourceReview>,
+        busy: Boolean, editingRuleKey: String?, onEdit: (String?) -> Unit,
+    ) {
         val edit = review.overrides[rule.scopeKey] ?: PreferenceRuleOverride()
+        val edited = edit.editedContent
+        val content = edited ?: rule.content
         val coverage = review.coverage[rule.scopeKey]
         val draft = review.profile.status == "DRAFT"
+        val staleThreshold = rule.scopeKey in review.staleThresholdKeys
         var expanded by rememberSaveable { mutableStateOf(false) }
-        var text by rememberSaveable(edit.text) { mutableStateOf(edit.text ?: "") }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val names = rule.tagIds.map { review.tagNames[it] ?: "#$it" }
@@ -264,13 +360,27 @@ class PreferenceLearningActivity : AppCompatActivity() {
                 else names.joinToString("、").ifBlank { "全局" }
                 Text(title,
                     style = MaterialTheme.typography.titleMedium)
-                Text(rule.criteria)
-                val conditions = listOf("支持" to rule.positiveSignals, "反例" to rule.negativeSignals,
-                    "替换条件" to rule.replacementConditions, "共存条件" to rule.coexistenceConditions)
+                if (staleThreshold) Text("门槛样例已更新 · 旧学习规则暂停使用")
+                if (draft && editingRuleKey == rule.scopeKey) {
+                    RuleEditor(content, rule.content, edited != null, busy, onCancel = { onEdit(null) }) { changed ->
+                        viewModel.edit(review.profile.version, rule.scopeKey, edit.copy(text = null, content = changed)) {
+                            onEdit(null)
+                        }
+                    }
+                    return@Column
+                }
+                Text(content.criteria)
+                val conditions = listOf("支持" to content.positiveSignals, "反例" to content.negativeSignals,
+                    "替换条件" to content.replacementConditions, "共存条件" to content.coexistenceConditions)
                 conditions.filter { it.second.isNotEmpty() }.forEach { (name, details) ->
                     Text("$name · ${details.joinToString("、")}")
                 }
-                if (rule.insufficientEvidence) Text(if (edit.reviewed) "资料不足 · 已人工审核" else "资料不足 · 待核实")
+                if (draft) {
+                    TextButton(enabled = !busy && editingRuleKey == null, onClick = { onEdit(rule.scopeKey) }) {
+                        Text("编辑规则")
+                    }
+                }
+                if (!staleThreshold && rule.insufficientEvidence) Text(if (edit.reviewed) "资料不足 · 已人工审核" else "资料不足 · 待核实")
                 Text("正例 ${coverage?.positiveIds?.size ?: 0} · 反例 ${coverage?.negativeIds?.size ?: 0} · 未知 ${coverage?.unknownIds?.size ?: 0} · 图证 ${coverage?.evidenceIds?.size ?: 0}")
                 TextButton(enabled = !busy, onClick = {
                     expanded = !expanded
@@ -309,7 +419,7 @@ class PreferenceLearningActivity : AppCompatActivity() {
                             modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp))
                     }
                 }
-                if (draft) {
+                if (draft && !staleThreshold) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(edit.enabled, enabled = !busy, onCheckedChange = {
                             viewModel.edit(review.profile.version, rule.scopeKey, edit.copy(enabled = it))
@@ -321,15 +431,56 @@ class PreferenceLearningActivity : AppCompatActivity() {
                             viewModel.edit(review.profile.version, rule.scopeKey, edit.copy(reviewed = true))
                         }) { Text("已核查，确认使用") }
                     }
-                    OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("人工覆写") },
-                        supportingText = { Text("最多 512 字，留空恢复模型版本") }, modifier = Modifier.fillMaxWidth())
-                    TextButton(enabled = !busy, onClick = {
-                        viewModel.edit(review.profile.version, rule.scopeKey, edit.copy(text = text))
-                    }) { Text("保存修改") }
-                } else if (edit.text != null) Text("人工覆写 · ${edit.text}")
+                }
             }
         }
     }
+
+    @Composable
+    private fun RuleEditor(
+        current: PreferenceRuleContent, original: PreferenceRuleContent, hasEdit: Boolean, busy: Boolean,
+        onCancel: () -> Unit, onSave: (PreferenceRuleContent?) -> Unit,
+    ) {
+        val labels = listOf("判断标准", "支持", "反例", "替换条件", "共存条件")
+        val currentFields = current.editorFields()
+        val originalFields = original.editorFields()
+        var values by rememberSaveable { mutableStateOf(currentFields) }
+        fun conditions(index: Int, previous: List<String>): List<String> =
+            if (values[index] == currentFields[index]) previous
+            else values[index].lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
+        val updated = PreferenceRuleContent(
+            criteria = if (values[0] == currentFields[0]) current.criteria else values[0].trim(),
+            positiveSignals = conditions(1, current.positiveSignals),
+            negativeSignals = conditions(2, current.negativeSignals),
+            replacementConditions = conditions(3, current.replacementConditions),
+            coexistenceConditions = conditions(4, current.coexistenceConditions),
+        )
+        val restored = hasEdit && values.contentEquals(originalFields)
+        val body = updated.body
+        val length = body.codePointCount(0, body.length)
+        val limit = PreferenceLearningPolicy.MAX_RULE_LENGTH
+        val canSave = restored || (updated.criteria.isNotBlank() && length <= limit && updated != current)
+        Text("条件每行一条，可以留空。")
+        labels.forEachIndexed { index, label ->
+            OutlinedTextField(value = values[index], onValueChange = { text ->
+                values = values.copyOf().also { it[index] = text }
+            }, enabled = !busy, label = { Text(label) }, modifier = Modifier.fillMaxWidth(), maxLines = 4)
+        }
+        Text("$length/$limit 字", color = if (length > limit && !restored) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.onSurfaceVariant)
+        if (hasEdit) {
+            TextButton(enabled = !busy && !restored, onClick = { values = originalFields }) { Text("恢复模型原文") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = canSave && !busy, onClick = { onSave(updated.takeUnless { restored }) }) { Text("保存修改") }
+            TextButton(enabled = !busy, onClick = onCancel) { Text("取消") }
+        }
+    }
+
+    private fun PreferenceRuleContent.editorFields() = arrayOf(
+        criteria, positiveSignals.joinToString("\n"), negativeSignals.joinToString("\n"),
+        replacementConditions.joinToString("\n"), coexistenceConditions.joinToString("\n"),
+    )
 
     companion object {
         private const val RUN = "run"

@@ -194,7 +194,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         val preferenceProfileText = preference?.text ?: preferenceRepository.compatibleLegacySummary()
         preparation.enter("夯门槛样例读取")
         val thresholdReference = frameExtraction.withPermit {
-            thresholdLoader.load(awemeId, tags, preference?.thresholdRules.orEmpty())
+            thresholdLoader.load(awemeId, tags, preference)
         }
         val keyFrames = if (thresholdReference != null && extractedFrames.size > 6) {
             extractedFrames.take(5) + extractedFrames.last()
@@ -222,7 +222,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
 
         val faceCount = keyFrames.count { it.hasFace }
         val framesSummary = "封面 1 张，关键帧 ${keyFrames.size} 张 (含人脸 $faceCount 张)" +
-            if (thresholdReference != null) "，夯门槛样例 2 张" else ""
+            thresholdReference?.let { "，夯门槛样例 ${2 + it.supplements.size} 张" }.orEmpty()
         val vocabSummary = AiAnalysisLogFormatter.formatVocabulary(request.tagVocabulary)
         val authorTagsSummary = if (authorProfile != null && authorProfile.topTags.isNotEmpty()) {
             "已下载 ${authorProfile.sampleCount} 个视频，高频标签: " + authorProfile.topTags.joinToString("、") { tag ->
@@ -459,19 +459,22 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
      */
     suspend fun recordFeedback(
         analysisId: Long, confirmedTagIds: Set<Long>, @Suppress("UNUSED_PARAMETER") refreshProfile: Boolean = false,
-        thresholdBelow: Boolean = false,
     ) = db.withTransaction {
         val analysis = videoAiAnalysisDao.getById(analysisId) ?: return@withTransaction
-        val excludedIds = videoTagRepository.getAvailableTagEntities().filter { it.categoryOnly }.mapTo(mutableSetOf()) { it.id }
-        val suggested = SuggestedTagCodec.decode(analysis.suggestedTagIds).filterKeys { it !in excludedIds }
+        val tags = videoTagRepository.getAvailableTagEntities()
+        val excludedIds = tags.filter { it.categoryOnly }.mapTo(mutableSetOf()) { it.id }
+        val decoded = SuggestedTagCodec.decode(analysis.suggestedTagIds)
+        // 门槛分析的夯反馈由带属性的案例承载。
+        excludedIds += decoded.values.filter { it.thresholdTagId != null }.map { it.tagId }
+        if (analysis.examinedThresholdTagId != null) {
+            tags.firstOrNull { it.tagName == "夯" }?.let { excludedIds += it.id }
+        }
+        val suggested = decoded.filterKeys { it !in excludedIds }
         val confirmed = confirmedTagIds - excludedIds
         val now = System.currentTimeMillis()
 
         val rows = mutableListOf<VideoTagFeedbackEntity>()
-        val modifierId = if (analysis.examinedThresholdTagId != null) videoTagRepository.getAvailableTagEntities()
-            .firstOrNull { it.tagName == "夯" }?.id else null
         for ((tagId, detail) in suggested) {
-            if ((tagId == modifierId || detail.thresholdTagId != null) && tagId !in confirmed && !thresholdBelow) continue
             val kind = if (tagId in confirmed) AiTagFeedbackKind.ACCEPTED else AiTagFeedbackKind.REJECTED
             rows += VideoTagFeedbackEntity(
                 awemeId = analysis.awemeId,

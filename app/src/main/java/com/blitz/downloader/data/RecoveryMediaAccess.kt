@@ -130,6 +130,12 @@ class RecoveryMediaAccess internal constructor(
         val folder = path.substringBeforeLast('/').removePrefix(RecoveryNames.root + "/")
         require(folder in setOf("videos", "images") &&
             RecoveryNames.parse(folder, path.substringAfterLast('/'))?.kind in setOf("VIDEO", "IMAGE"))
+        deleteRecordedMediaFile(path)
+    }
+
+    internal fun deleteRecordedMediaFile(path: String) {
+        val folder = path.substringBeforeLast('/').removePrefix(RecoveryNames.root + "/")
+        require(folder in setOf("videos", "images", "covers") && RecoveryNames.safeName(path.substringAfterLast('/')))
         if (canUseFile()) {
             val file = local(path)
             check(file.isFile) { "文件已改变，请重新扫描" }

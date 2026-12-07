@@ -44,6 +44,9 @@ interface BatchAnalysisDao {
     @Query("DELETE FROM batch_analysis_item WHERE sessionId != :sessionId")
     suspend fun deleteOldItems(sessionId: String)
 
+    @Query("DELETE FROM batch_analysis_item WHERE sessionId = :sessionId AND awemeId = :awemeId")
+    suspend fun deleteItem(sessionId: String, awemeId: String)
+
     @Query("DELETE FROM batch_analysis_session WHERE id != :sessionId")
     suspend fun deleteOldSessions(sessionId: String)
 }

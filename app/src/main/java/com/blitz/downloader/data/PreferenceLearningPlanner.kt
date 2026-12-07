@@ -45,11 +45,14 @@ internal object PreferenceLearningPlanner {
     private const val TEXT_LIMIT = Policy.MAX_TEXT_BYTES - 1024
     private const val PHOTO_ESTIMATE = ((Policy.MAX_IMAGE_BYTES + 2) / 3) * 4
 
-    fun leaves(cases: List<LearningCase>, tags: List<TagEntity>, manual: Map<String, String>): List<LearningLeaf> {
+    fun leaves(
+        cases: List<LearningCase>, tags: List<TagEntity>, manual: Map<String, String>,
+        excludedTagIds: Set<Long> = emptySet(),
+    ): List<LearningLeaf> {
         val byName = tags.associateBy { it.tagName }
-        val byId = tags.filter { it.id > 0 }.associate { tag ->
+        val byId = tags.filter { it.id > 0 && it.id !in excludedTagIds }.associate { tag ->
             tag.id to LearningTag(tag.id, tag.tagName.take(256), tag.description.take(512),
-                byName[tag.parentTagName]?.id?.takeIf { it > 0 }, tag.isExclusive)
+                byName[tag.parentTagName]?.id?.takeIf { it > 0 && it !in excludedTagIds }, tag.isExclusive)
         }
         val byCase = cases.associateBy { it.id }
         val usedPhotos = mutableSetOf<String>()
@@ -90,8 +93,8 @@ internal object PreferenceLearningPlanner {
             buffer = emptyList()
         }
         for (case in cases) {
-            val suggestions = SuggestedTagCodec.decode(case.suggested).mapValues { (_, detail) ->
-                (detail.replacesTagIds + detail.coexistingTagIds).distinct().sorted()
+            val suggestions = SuggestedTagCodec.decode(case.suggested).filterKeys { it !in excludedTagIds }.mapValues { (_, detail) ->
+                (detail.replacesTagIds + detail.coexistingTagIds).filterNot { it in excludedTagIds }.distinct().sorted()
             }
             val allIds = (case.currentTags + case.decisions.map { it.tagId } + suggestions.keys).distinct().sorted()
             var partIndex = 0

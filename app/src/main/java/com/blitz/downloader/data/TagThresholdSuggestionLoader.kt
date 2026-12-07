@@ -1,9 +1,11 @@
 package com.blitz.downloader.data
 
 import android.util.AtomicFile
+import androidx.room.withTransaction
 import com.blitz.downloader.data.db.AppDatabase
 import com.blitz.downloader.data.db.TagEntity
 import com.blitz.downloader.llm.ImagePart
+import com.blitz.downloader.llm.TagThresholdReferenceFrame
 import com.blitz.downloader.llm.TagThresholdSuggestion
 import com.blitz.downloader.model.ThresholdComparison
 import com.blitz.downloader.model.sha256
@@ -16,16 +18,32 @@ internal class TagThresholdSuggestionLoader(dbCache: File, private val db: AppDa
     private val cache = File(dbCache, "threshold-reference-frames")
 
     /** 由建议仓库的抽帧名额串行调用，避免并发重复解码。 */
-    suspend fun load(currentId: String, tags: List<TagEntity>, rules: Map<List<Long>, String>): TagThresholdSuggestion? {
+    suspend fun load(currentId: String, tags: List<TagEntity>, preference: PreferenceContext?): TagThresholdSuggestion? {
         val ordinary = tags.firstOrNull { it.tagName == "纯欲" && isUsable(it) } ?: return null
         val modifier = tags.firstOrNull { it.tagName == ThresholdComparison.MODIFIER && isUsable(it) } ?: return null
-        val samples = db.tagThresholdDao().examples(ordinary.id) ?: return null
+        val prepared = db.withTransaction {
+            val dao = db.tagThresholdDao()
+            val samples = dao.examples(ordinary.id) ?: return@withTransaction null
+            val references = dao.references(ordinary.id)
+            val rule = preference?.let { context ->
+                context.thresholdRules[listOf(ordinary.id, modifier.id).sorted()]?.takeIf {
+                    context.thresholdReferenceHashes[ordinary.id] == thresholdReferenceHash(samples, references)
+                }
+            }
+            Triple(samples, rule, references.toSupplements())
+        } ?: return null
+        val (samples, rule, supplements) = prepared
         if (currentId in setOf(samples.upperVideoId, samples.lowerVideoId)) return null
         val upper = frame(samples.upperVideoId, ordinary.tagName) ?: return null
         val lower = frame(samples.lowerVideoId, ordinary.tagName) ?: return null
         return TagThresholdSuggestion(
             ordinary.id, ordinary.tagName, modifier.id, samples.upperReason, samples.lowerReason,
-            upper, lower, rules[listOf(ordinary.id, modifier.id).sorted()],
+            upper, lower, rule, supplements.byCode().mapNotNull { (code, sample) ->
+                if (sample.videoId == currentId) null
+                else frame(sample.videoId, ordinary.tagName)?.let {
+                    TagThresholdReferenceFrame(ThresholdComparison.imageLabel(code), sample.reason, it)
+                }
+            },
         )
     }
 

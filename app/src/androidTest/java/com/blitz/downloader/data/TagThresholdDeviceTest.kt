@@ -16,6 +16,7 @@ import com.blitz.downloader.llm.providers.OpenAiProvider
 import com.blitz.downloader.llm.providers.OpenAiResponsesApi
 import com.blitz.downloader.model.ThresholdVerdict
 import com.blitz.downloader.model.ThresholdReference
+import com.blitz.downloader.model.ThresholdSupplements
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
@@ -77,16 +78,32 @@ class TagThresholdDeviceTest {
             val first = repository()
             assertEquals(listOf("纯欲"), first.ordinaryTags().map { it.tagName })
             val candidates = listOf("a", "b", "c", "d")
-            for (id in candidates + listOf("upper", "lower", "already", "excellent")) {
+            for (id in candidates + listOf("upper", "lower", "already", "excellent", "new-upper",
+                "upper-style-1", "upper-style-2", "lower-style-1", "lower-style-2", "other-tag")) {
                 db.downloadedVideoDao().insert(DownloadedVideoEntity(
                     awemeId = id, downloadType = "post", userName = "样例", filePath = source.absolutePath,
                 ))
-                tags.addTag(id, "纯欲")
+                if (id != "other-tag") tags.addTag(id, "纯欲")
             }
-            tags.addTag("already", "夯")
+            for (id in listOf("upper", "already", "new-upper", "upper-style-1", "upper-style-2", "other-tag")) {
+                tags.addTag(id, "夯")
+            }
+            val choices = first.choices("纯欲")
+            assertEquals(setOf("upper", "already", "new-upper", "upper-style-1", "upper-style-2"),
+                choices.filter { it.hasModifier }.map { it.id }.toSet())
+            assertEquals(candidates.toSet() + setOf("lower", "excellent", "lower-style-1", "lower-style-2"),
+                choices.filterNot { it.hasModifier }.map { it.id }.toSet())
+            val supplements = ThresholdSupplements(
+                listOf(ThresholdReference("upper-style-1", "自然表现达标"), ThresholdReference("upper-style-2", "反差表现达标")),
+                listOf(ThresholdReference("lower-style-1", "表现短暂"), ThresholdReference("lower-style-2", "表现较弱")),
+            )
             assertTrue(first.excellent(7).isEmpty())
             first.saveExamples(TagThresholdExamples(7, "upper", "刚达标理由", "lower", "略低理由"),
-                listOf(ThresholdReference("excellent", "反差稳定")))
+                listOf(ThresholdReference("excellent", "反差稳定")), supplements)
+            assertEquals(supplements, first.supplements(7))
+            val invalid = runCatching { first.saveExamples(TagThresholdExamples(7, "a", "理由", "lower", "略低理由")) }.exceptionOrNull()
+            assertTrue(invalid is IllegalArgumentException)
+            assertEquals("upper", first.examples(7)?.upperVideoId)
             assertEquals(listOf("纯欲"), tags.getTagsForVideo("excellent"))
             val learner = AiPreferenceRepository(context, db)
             val tagList = db.tagDao().getAllEntities()
@@ -94,10 +111,12 @@ class TagThresholdDeviceTest {
             assertTrue(excellent.positive)
             assertEquals("反差稳定", excellent.reason)
             assertFalse(checkNotNull(learner.cases.get("lower", tagList)).thresholdDecisions!!.single().positive)
-            val selected = candidates + listOf("upper", "already", "missing")
+            assertTrue(checkNotNull(learner.cases.get("upper-style-1", tagList)).thresholdDecisions!!.single().positive)
+            assertFalse(checkNotNull(learner.cases.get("lower-style-2", tagList)).thresholdDecisions!!.single().positive)
+            val selected = candidates + listOf("upper", "already", "missing", "lower-style-1", "upper-style-2")
             val prep = first.prepare(7, selected)
             assertEquals(candidates, prep.eligible)
-            assertEquals(1, prep.references)
+            assertEquals(3, prep.references)
             assertEquals(1, prep.alreadyMarked)
             assertEquals(1, prep.missing)
 
@@ -105,9 +124,10 @@ class TagThresholdDeviceTest {
             val frameDirectory = File(context.filesDir, "tag-threshold-frames/$id")
             persistedFrames = frameDirectory
             check(frameDirectory.mkdirs())
-            for (code in listOf("01", "02", "03", "04", "upper", "lower")) {
+            for (code in listOf("01", "02", "03", "04", "upper", "lower") + supplements.byCode().keys) {
                 File(frameDirectory, "$code-1.jpg").writeBytes(byteArrayOf(1, 2, 3))
-                File(frameDirectory, "$code.count").writeText("1")
+                File(frameDirectory, "$code-2.jpg").writeBytes(byteArrayOf(3, 2, 1))
+                File(frameDirectory, "$code.count").writeText("2")
             }
             first.run(id)
             val partial = first.readReview(id)!!
@@ -116,13 +136,19 @@ class TagThresholdDeviceTest {
             assertTrue(partial.steps.getValue("Q2").error!!.contains("408"))
             assertEquals(listOf("纯欲"), tags.getTagsForVideo("b"))
 
-            first.saveExamples(TagThresholdExamples(7, "lower", "更新后的刚达标", "upper", "更新后的略低"))
+            first.saveExamples(TagThresholdExamples(7, "new-upper", "更新后的刚达标", "lower", "更新后的略低"),
+                supplements = ThresholdSupplements())
+            val newComparison = first.readReview(first.create(7, selected))!!
+            assertEquals("new-upper", newComparison.input.upper.videoId)
+            assertEquals("更新后的刚达标", newComparison.input.upper.reason)
+            assertNull(newComparison.input.supplements)
             val resumed = repository()
             resumed.run(id)
             val complete = resumed.readReview(id)!!
             assertTrue(complete.complete)
             assertEquals("刚达标理由", complete.input.upper.reason)
             assertEquals("略低理由", complete.input.lower.reason)
+            assertEquals(supplements, complete.input.supplements)
             assertEquals(listOf(listOf("01", "02"), listOf("03", "04"), listOf("02", "03"), listOf("04", "01"),
                 listOf("03", "04")), api.callCodes)
             assertEquals("02", complete.candidates.first().code)
@@ -148,15 +174,28 @@ class TagThresholdDeviceTest {
             resumed.confirm(id)
             assertEquals(1, db.downloadedVideoDao().getByAwemeId("b")?.tagEditCount)
 
+            tags.createTag("甜妹")
+            tags.createTag("美腿")
             val analysisId = db.videoAiAnalysisDao().insert(VideoAiAnalysisEntity(
                 awemeId = "a", provider = "fake", model = "fixture", profileVersion = 1,
                 succeeded = true, createdAtMillis = 1L, examinedThresholdTagId = 7,
             ))
             tags.setTagsAsUserEdit("a", listOf("纯欲改名"), analysisId = analysisId)
             assertTrue(db.tagThresholdDao().learningExamples("a").isEmpty())
+            tags.setTagsAsUserEdit("a", listOf("甜妹", "夯"), analysisId = analysisId, thresholdPositiveTag = "纯欲改名")
+            assertEquals(setOf("甜妹", "夯"), tags.getTagsForVideo("a").toSet())
+            assertTrue(db.tagThresholdDao().learningExamples("a").isEmpty())
+            tags.setTagsAsUserEdit("a", listOf("纯欲改名", "美腿", "夯"), analysisId = analysisId)
+            assertEquals(setOf("纯欲改名", "美腿", "夯"), tags.getTagsForVideo("a").toSet())
+            assertTrue(db.tagThresholdDao().learningExamples("a").isEmpty())
+            assertTrue(learner.cases.get("a", db.tagDao().getAllEntities())!!.decisions.none { it.tagId == 8L })
             tags.setTagsAsUserEdit("a", listOf("纯欲改名"), analysisId = analysisId, thresholdBelow = true)
             assertFalse(db.tagThresholdDao().learningExamples("a").single().positive)
             tags.setTagsAsUserEdit("a", listOf("纯欲改名", "夯"), analysisId = analysisId)
+            assertFalse(db.tagThresholdDao().learningExamples("a").single().positive)
+            tags.setTagsAsUserEdit("a", listOf("纯欲改名", "甜妹", "夯"), analysisId = analysisId,
+                thresholdPositiveTag = "纯欲改名")
+            assertEquals(7L, db.tagThresholdDao().learningExamples("a").single().tagId)
             assertTrue(db.tagThresholdDao().learningExamples("a").single().positive)
         } finally {
             AppSettings.setOpenAiConfig(context, existingConfig?.apiKey.orEmpty(), existingConfig?.model.orEmpty())
@@ -180,6 +219,9 @@ class TagThresholdDeviceTest {
             val content = (input.single() as Map<*, *>)["content"] as List<*>
             val text = content.mapNotNull { (it as Map<*, *>)["text"] as? String }
             assertTrue(text.first().contains("刚达标理由") && text.first().contains("略低理由"))
+            assertTrue(text.first().contains("自然表现达标") && text.first().contains("表现较弱"))
+            assertEquals(8, content.count { (it as Map<*, *>)["type"] == "input_image" })
+            assertEquals(4, text.drop(1).count { it.contains("补充") })
             assertEquals("gpt-6.1-terra", body["model"])
             assertEquals(false, body["store"])
             val codes = text.drop(1).filter { it.startsWith("候选 ") }.map { it.substringAfter("候选 ").substringBefore(" ·") }

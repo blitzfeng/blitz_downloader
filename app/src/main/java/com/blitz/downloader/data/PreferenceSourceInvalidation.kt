@@ -12,9 +12,19 @@ internal class PreferenceSourceInvalidation(db: AppDatabase) {
         invalidate("引用案例已变化或被排除") { manifest -> manifest.cases.any { it.id in ids } }
     }
 
-    suspend fun thresholdCasesChanged(ids: Set<String>) {
+    suspend fun thresholdCasesChanged(tagId: Long, ids: Set<String>, referenceChanged: Boolean = false) {
         if (ids.isEmpty()) return
-        invalidate("引用的夯门槛案例已变化") { manifest ->
+        for (profile in dao.usableProfiles()) {
+            val manifest = PreferenceJson.decode<PreferenceManifest>(profile.manifestJson) ?: continue
+            if (manifest.tracksThresholdCases != true || tagId !in manifest.tags ||
+                (referenceChanged && manifest.thresholdReferenceHashes != null) ||
+                (!referenceChanged && manifest.cases.none { it.id in ids })) continue
+            val marked = manifest.staleThresholdTagIds.orEmpty()
+            if (tagId !in marked) {
+                dao.saveProfile(profile.copy(manifestJson = PreferenceJson.encode(manifest.copy(staleThresholdTagIds = marked + tagId))))
+            }
+        }
+        invalidateRuns("引用的夯门槛案例已变化") { manifest ->
             manifest.tracksThresholdCases == true && manifest.cases.any { it.id in ids }
         }
     }
@@ -24,16 +34,20 @@ internal class PreferenceSourceInvalidation(db: AppDatabase) {
     }
 
     private suspend fun invalidate(message: String, matches: (PreferenceManifest) -> Boolean) {
-        fun affected(json: String) = PreferenceJson.decode<PreferenceManifest>(json)?.let {
-            runCatching { matches(it) }.getOrDefault(true)
-        } ?: true
         for (profile in dao.usableProfiles()) {
-            if (affected(profile.manifestJson)) dao.saveProfile(profile.copy(status = "INVALID"))
+            if (affected(profile.manifestJson, matches)) dao.saveProfile(profile.copy(status = "INVALID"))
         }
+        invalidateRuns(message, matches)
+    }
+
+    private suspend fun invalidateRuns(message: String, matches: (PreferenceManifest) -> Boolean) {
         for (run in dao.resumableRuns()) {
-            if (affected(run.manifestJson)) {
+            if (affected(run.manifestJson, matches)) {
                 dao.saveRun(run.copy(status = "STALE", lastError = message, updatedAtMillis = System.currentTimeMillis()))
             }
         }
     }
+
+    private fun affected(json: String, matches: (PreferenceManifest) -> Boolean) =
+        PreferenceJson.decode<PreferenceManifest>(json)?.let { runCatching { matches(it) }.getOrDefault(true) } ?: true
 }

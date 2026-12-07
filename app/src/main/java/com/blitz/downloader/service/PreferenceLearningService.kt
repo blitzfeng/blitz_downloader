@@ -55,11 +55,13 @@ class PreferenceLearningService : Service() {
             }
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(runId, 0, 0, 0),
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            Log.w(LOG_TAG, "系统未允许学习服务进入前台 run=$runId error=${error.javaClass.simpleName}")
             AiWorkGate.release(owner(runId))
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        Log.i(LOG_TAG, "学习服务已进入前台 run=$runId")
         refreshWakeLock()
         val app = application as BlitzApp
         worker = scope.launch(Dispatchers.IO) {
@@ -77,7 +79,8 @@ class PreferenceLearningService : Service() {
         }.also { job ->
             activeWorker = job
             activeCancellation = { cancelled = true }
-            job.invokeOnCompletion {
+            job.invokeOnCompletion { error ->
+                Log.i(LOG_TAG, "学习协程结束 run=$runId result=${error?.javaClass?.simpleName ?: "Returned"} cancelledByUser=$cancelled")
                 mainHandler.post {
                     releaseWakeLock()
                     activeWorker = null
@@ -93,6 +96,7 @@ class PreferenceLearningService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(LOG_TAG, "Android 学习前台服务超时 startId=$startId type=$fgsType")
         worker?.cancel()
         releaseWakeLock()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -100,6 +104,7 @@ class PreferenceLearningService : Service() {
     }
 
     override fun onDestroy() {
+        if (worker?.isActive == true) Log.w(LOG_TAG, "Android 在学习仍运行时销毁了前台服务")
         scope.cancel()
         releaseWakeLock()
         super.onDestroy()
@@ -118,7 +123,7 @@ class PreferenceLearningService : Service() {
             renewWakeLockAt = now + WAKE_LOCK_TIMEOUT_MS / 2
         }.onFailure {
             renewWakeLockAt = now + WAKE_LOCK_TIMEOUT_MS / 2
-            Log.w("PreferenceLearning", "无法取得息屏唤醒锁", it)
+            Log.w(LOG_TAG, "无法取得息屏唤醒锁", it)
         }
     }
 
@@ -146,6 +151,7 @@ class PreferenceLearningService : Service() {
     }
 
     companion object {
+        private const val LOG_TAG = "PreferenceLearning"
         private const val CHANNEL = "blitz_preference_learning"
         internal const val WAKE_LOCK_TAG = "PreferenceLearning"
         private const val WAKE_LOCK_TIMEOUT_MS = 10 * 60_000L
@@ -164,7 +170,8 @@ class PreferenceLearningService : Service() {
                 ContextCompat.startForegroundService(context, Intent(context, PreferenceLearningService::class.java)
                     .putExtra(RUN_ID, id).putExtra(RETRY, retryUncertain))
                 true
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                Log.w(LOG_TAG, "系统拒绝启动学习服务 run=$id error=${error.javaClass.simpleName}")
                 AiWorkGate.release(owner(id))
                 false
             }

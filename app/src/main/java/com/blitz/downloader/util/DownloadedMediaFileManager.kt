@@ -252,7 +252,8 @@ object DownloadedMediaFileManager {
         return deletedCount
     }
 
-    private fun deleteViaContentResolver(context: Context, file: File): Boolean {
+    /** 仅当 MediaStore 明确删除了该路径对应的文件时才返回成功。 */
+    internal fun deleteViaContentResolver(context: Context, file: File): Boolean {
         return try {
             val resolver = context.contentResolver
             val uri = MediaStore.Files.getContentUri("external")
@@ -275,7 +276,7 @@ object DownloadedMediaFileManager {
                     }
                 }
             }
-            count > 0 || !(runCatching { file.exists() }.getOrDefault(false))
+            count > 0
         } catch (e: Exception) {
             safeLogW("deleteViaContentResolver failed for ${file.absolutePath}", e)
             false

@@ -44,6 +44,8 @@ data class TagThresholdLearningExample(
     companion object {
         const val EXCELLENT = "EXCELLENT"
         const val REVIEW = "REVIEW"
+        const val UPPER_EXTRA = "UPPER_EXTRA"
+        const val LOWER_EXTRA = "LOWER_EXTRA"
     }
 }
 
@@ -52,11 +54,23 @@ interface TagThresholdDao {
     @Query("SELECT * FROM tag_threshold_examples WHERE tagId = :tagId")
     suspend fun examples(tagId: Long): TagThresholdExamples?
 
+    @Query("SELECT * FROM tag_threshold_examples ORDER BY tagId")
+    suspend fun allExamples(): List<TagThresholdExamples>
+
     @Query("SELECT * FROM tag_threshold_examples WHERE upperVideoId = :videoId OR lowerVideoId = :videoId")
     suspend fun examplesUsing(videoId: String): List<TagThresholdExamples>
 
     @Query("SELECT * FROM tag_threshold_learning_example WHERE tagId = :tagId AND kind = 'EXCELLENT' ORDER BY videoId")
     suspend fun excellent(tagId: Long): List<TagThresholdLearningExample>
+
+    @Query("SELECT * FROM tag_threshold_learning_example WHERE kind IN ('EXCELLENT', 'UPPER_EXTRA', 'LOWER_EXTRA') ORDER BY tagId, videoId, kind")
+    suspend fun allReferences(): List<TagThresholdLearningExample>
+
+    @Query("SELECT * FROM tag_threshold_learning_example WHERE tagId = :tagId AND kind IN ('EXCELLENT', 'UPPER_EXTRA', 'LOWER_EXTRA') ORDER BY videoId, kind")
+    suspend fun references(tagId: Long): List<TagThresholdLearningExample>
+
+    @Query("DELETE FROM tag_threshold_learning_example WHERE tagId = :tagId AND kind IN ('UPPER_EXTRA', 'LOWER_EXTRA')")
+    suspend fun deleteSupplements(tagId: Long)
 
     @Query("SELECT * FROM tag_threshold_learning_example WHERE videoId = :videoId ORDER BY tagId, kind")
     suspend fun learningExamples(videoId: String): List<TagThresholdLearningExample>

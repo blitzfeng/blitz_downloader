@@ -7,9 +7,11 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.blitz.downloader.data.db.AppDatabase
 import com.blitz.downloader.data.db.DownloadedVideoEntity
 import com.blitz.downloader.data.db.TagEntity
+import com.blitz.downloader.data.db.TagThresholdExamples
 import com.blitz.downloader.llm.*
 import com.blitz.downloader.model.*
 import com.google.gson.JsonParser
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -29,6 +31,9 @@ class AiPreferenceLearningIntegrationTest {
         var calls = 0
         var failAt = 2
         var suspendAt = -1
+        var mergeFailure: LlmResponseException? = null
+        var mergeRepresentatives = emptyList<String>()
+        var extractionInput: String? = null
         val requestStarted = CompletableDeferred<Unit>()
         override suspend fun generateTagSuggestion(request: TagSuggestionRequest): Result<TagSuggestionResponse> =
             error("测试不执行日常分析")
@@ -38,19 +43,26 @@ class AiPreferenceLearningIntegrationTest {
 
         override suspend fun learnPreference(request: PreferenceLearningRequest): Result<PreferenceLearningResponse> {
             calls++
+            if (!request.merging) extractionInput = request.input
             if (calls == suspendAt) {
                 requestStarted.complete(Unit)
                 awaitCancellation()
             }
             if (calls == failAt) return Result.failure(IOException("模拟网络中断"))
+            if (request.merging) mergeFailure?.let { return Result.failure(it) }
             val input = JsonParser.parseString(request.input).asJsonObject
             val source = input.get("sourceNodeId")?.asString?.let(::listOf)
                 ?: input.getAsJsonArray("children").map { it.asJsonObject.get("nodeId").asString }
-            val cases = input.getAsJsonArray("cases")?.map { it.asJsonObject.get("caseId").asString }
-                ?: emptyList()
+            val parts = input.getAsJsonArray("cases")?.map { it.asJsonObject }.orEmpty()
+            val cases = parts.filter { part ->
+                scope != "threshold" || (part.has("thresholdDecisions") &&
+                    part.getAsJsonArray("currentTagIds").map { it.asLong } == tagIds.sorted())
+            }.map { it.get("caseId").asString }
+            val representatives = if (request.merging) mergeRepresentatives
+                else cases.distinct().take(PreferenceLearningPolicy.MAX_REPRESENTATIVES)
             return Result.success(PreferenceLearningResponse(
                 listOf(PreferenceRule(scope, tagIds, "判断标准", listOf("支持"), listOf("拒绝"),
-                    listOf("替换"), listOf("共存"), source, cases.distinct().take(8), insufficientEvidence = true)),
+                    listOf("替换"), listOf("共存"), source, representatives, insufficientEvidence = true)),
                 LlmResponseDiagnostics("", """{"input_tokens":10}"""),
             ))
         }
@@ -76,6 +88,8 @@ class AiPreferenceLearningIntegrationTest {
             val plan = repo.createPlan(listOf(PreferenceProvider(fake.providerId, fake.modelId)))
             assertEquals(3, plan.cases)
             PreferenceLearningRunner(repo) { listOf(fake) }.run(plan.id, false, { false }) { _, _, _ -> }
+            val completed = checkNotNull(repo.dao.run(plan.id))
+            assertEquals(completed.lastError, "READY_FOR_REVIEW", completed.status)
             val draft = repo.dao.usableProfiles().single()
             val review = repo.review(draft.version)!!
             val rule = review.rules.single()
@@ -84,13 +98,98 @@ class AiPreferenceLearningIntegrationTest {
             assertEquals(setOf("upper", "excellent"), coverage.positiveIds.toSet())
             assertEquals(listOf("lower"), coverage.negativeIds)
             assertNull(repo.thresholdRule(901, 902))
-            repo.editRule(draft.version, rule.scopeKey, PreferenceRuleOverride(reviewed = true))
+            val edit = PreferenceRuleContent("表现突出才达标", positiveSignals = listOf("稳定呈现"), negativeSignals = listOf("偶尔出现"))
+            repo.editRule(draft.version, rule.scopeKey, PreferenceRuleOverride(reviewed = true, content = edit))
+            assertNull(repo.thresholdRule(901, 902))
             assertTrue(repo.activate(draft.version))
-            assertTrue(repo.thresholdRule(901, 902)!!.contains("判断标准"))
+            assertEquals(edit.body, repo.thresholdRule(901, 902))
             assertNull(repo.thresholdRule(902, 903))
+            val next = repo.createPlan(listOf(PreferenceProvider(fake.providerId, fake.modelId)))
+            val manifest = repo.manifest(checkNotNull(repo.dao.run(next.id)).manifestJson)
+            assertEquals(edit, manifest?.overrides?.get(rule.scopeKey)?.content)
             db.tagThresholdDao().deleteExcellent(901)
             assertNull(repo.thresholdRule(901, 902))
+            assertEquals(draft.version, repo.overview().activeVersion)
         } finally { db.close() }
+    }
+
+    @Test
+    fun updatingOneThresholdKeepsOrdinaryAndOtherThresholdRulesAndRecoversVerifiedLegacyVersion() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val localVideo = File.createTempFile("preference-threshold-", ".mp4", context.cacheDir)
+        try {
+            val repo = AiPreferenceRepository(context, db)
+            val tags = VideoTagRepository(context, db)
+            val thresholds = TagThresholdRepository(context, db, tags)
+            db.tagDao().insert(TagEntity("纯欲", id = 901))
+            db.tagDao().insert(TagEntity("夯", id = 902))
+            db.tagDao().insert(TagEntity("甜妹", id = 903))
+            for (id in listOf("upper", "lower", "revised", "ordinary")) {
+                db.downloadedVideoDao().insert(DownloadedVideoEntity(
+                    awemeId = id, downloadType = "post", userName = "测试", filePath = localVideo.absolutePath,
+                ))
+                tags.addTag(id, "纯欲")
+                if (id in setOf("upper", "lower")) tags.addTag(id, "甜妹")
+                if (id in setOf("upper", "revised")) tags.addTag(id, "夯")
+            }
+            tags.addTagsAsUserEdit(listOf("ordinary"), listOf("甜妹"))
+            val original = TagThresholdExamples(901, "upper", "原达标理由", "lower", "略低理由")
+            thresholds.saveExamples(original)
+            thresholds.saveExamples(TagThresholdExamples(903, "upper", "甜妹达标", "lower", "甜妹略低"))
+            val fake = FakeProvider("threshold", listOf(901, 902)).apply { failAt = -1 }
+            val providers = listOf(PreferenceProvider(fake.providerId, fake.modelId))
+            val plan = repo.createPlan(providers)
+            assertEquals(3, plan.cases)
+            PreferenceLearningRunner(repo) { listOf(fake) }.run(plan.id, false, { false }) { _, _, _ -> }
+            val draft = repo.dao.usableProfiles().single()
+            val pureThreshold = checkNotNull(repo.review(draft.version)).rules.single()
+            val ordinary = pureThreshold.copy(scope = "tag", tagIds = listOf(901), criteria = "纯欲普通规则", insufficientEvidence = false)
+            val sweetThreshold = pureThreshold.copy(tagIds = listOf(902, 903), criteria = "甜妹门槛规则", insufficientEvidence = false)
+            val rules = PreferenceJson.encode(listOf(ordinary, pureThreshold, sweetThreshold))
+            repo.dao.saveProfile(draft.copy(rulesJson = rules))
+            repo.editRule(draft.version, pureThreshold.scopeKey, PreferenceRuleOverride(reviewed = true))
+            assertTrue(repo.activate(draft.version))
+            val legacyManifest = checkNotNull(repo.manifest(checkNotNull(repo.dao.run(plan.id)).manifestJson))
+                .copy(thresholdReferenceHashes = null)
+            val legacy = draft.copy(version = 0, status = "INVALID", rulesJson = rules,
+                manifestJson = PreferenceJson.encode(legacyManifest), activatedAtMillis = 1)
+            val legacyVersion = repo.dao.saveProfile(legacy)
+            val pending = repo.createPlan(providers)
+
+            val revised = original.copy(upperVideoId = "revised", upperReason = "新的达标理由")
+            thresholds.saveExamples(revised)
+            assertEquals(revised, thresholds.examples(901))
+            assertEquals("STALE", repo.dao.run(pending.id)?.status)
+            assertEquals(draft.version, repo.overview().activeVersion)
+            assertEquals(setOf(pureThreshold.scopeKey), repo.review(draft.version)?.staleThresholdKeys)
+            assertNull(repo.thresholdRule(901, 902))
+            assertEquals(sweetThreshold.body, repo.thresholdRule(903, 902))
+            val active = checkNotNull(repo.context("new", db.tagDao().getAllEntities(), emptySet(), emptySet()))
+            assertTrue(active.text.contains("纯欲普通规则"))
+            assertEquals(mapOf(sweetThreshold.tagIds to sweetThreshold.body), active.thresholdRules)
+
+            assertTrue(repo.recoverThresholdOnlyVersion(legacyVersion))
+            assertEquals("ARCHIVED", repo.dao.profile(legacyVersion)?.status)
+            assertEquals(draft.version, repo.dao.active()?.version)
+            assertTrue(repo.activate(legacyVersion))
+            assertNull(repo.thresholdRule(901, 902))
+            assertEquals(sweetThreshold.body, repo.thresholdRule(903, 902))
+
+            tags.addTag("revised", "甜妹")
+            thresholds.saveExamples(TagThresholdExamples(903, "upper", "甜妹达标", "lower", "甜妹略低"),
+                supplements = ThresholdSupplements(upper = listOf(ThresholdReference("revised", "另一种甜笑达标"))))
+            assertNull(repo.thresholdRule(903, 902))
+            assertEquals(legacyVersion, repo.overview().activeVersion)
+
+            val unsafeVersion = repo.dao.saveProfile(legacy)
+            tags.setTagsAsUserEdit("ordinary", listOf("纯欲"))
+            assertFalse(repo.recoverThresholdOnlyVersion(unsafeVersion))
+            assertNull(repo.overview().activeVersion)
+        } finally {
+            db.close()
+            localVideo.delete()
+        }
     }
 
     @Test
@@ -163,6 +262,188 @@ class AiPreferenceLearningIntegrationTest {
             assertEquals("READY_FOR_REVIEW", repo.dao.run(plan.id)?.status)
             assertEquals(completed, repo.dao.nodes(plan.id).single { it.nodeId == completed.nodeId })
             assertFalse(repo.hasUncertainNode(plan.id))
+        } finally { db.close() }
+    }
+
+    @Test
+    fun excludedTagsDropOnlyTheirLearningJudgmentsAndHistoricalExamples() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val repo = AiPreferenceRepository(context, db)
+            val tags = VideoTagRepository(context, db)
+            val style = "甜妹"
+            val wardrobe = "衬衫"
+            db.tagDao().insert(TagEntity(style, id = 901))
+            db.tagDao().insert(TagEntity(wardrobe, id = 902))
+            db.tagDao().insert(TagEntity("夯", id = 903))
+            val fixtures = mapOf(
+                "mixed" to listOf(style, wardrobe), "wardrobe-only" to listOf(wardrobe), "style-only" to listOf(style),
+            )
+            for ((id, names) in fixtures) {
+                db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId = id, downloadType = "post", userName = "测试"))
+                tags.addTagsAsUserEdit(listOf(id), names)
+            }
+            val mixed = checkNotNull(repo.dao.findCase("mixed"))
+            repo.dao.saveCase(mixed.copy(suggestedJson = PreferenceJson.encode(listOf(
+                SuggestedTagDetail(901, confidence = 0.9f, coexistingTagIds = listOf(902)),
+                SuggestedTagDetail(902, confidence = 0.8f),
+            ))))
+            db.tagThresholdDao().saveExamples(com.blitz.downloader.data.db.TagThresholdExamples(
+                902, "mixed", "刚达标", "wardrobe-only", "略低",
+            ))
+
+            val fake = FakeProvider().apply { failAt = 1 }
+            val providers = listOf(PreferenceProvider(fake.providerId, fake.modelId))
+            val full = repo.createPlan(providers)
+            assertEquals(3, full.cases)
+            val scoped = repo.createPlan(providers, setOf(902L))
+            assertEquals(listOf(wardrobe), scoped.excludedTagNames)
+            assertEquals(2, scoped.cases)
+            val saved = checkNotNull(repo.dao.run(scoped.id))
+            assertEquals(setOf(902L), repo.manifest(saved.manifestJson)?.excludedTagIds)
+            val runner = PreferenceLearningRunner(repo) { listOf(fake) }
+            runner.run(scoped.id, false, { false }) { _, _, _ -> }
+            assertEquals("FAILED", repo.dao.run(scoped.id)?.status)
+            val firstInput = checkNotNull(fake.extractionInput)
+            runner.run(scoped.id, false, { false }) { _, _, _ -> }
+            assertEquals("READY_FOR_REVIEW", repo.dao.run(scoped.id)?.status)
+            assertEquals(firstInput, fake.extractionInput)
+            val input = JsonParser.parseString(firstInput).asJsonObject
+            assertEquals(listOf(901L), input.getAsJsonArray("tags").map { it.asJsonObject.get("id").asLong })
+            val parts = checkNotNull(input.getAsJsonArray("cases")) { "计划没有案例列表，实际输入为 $input" }
+                .map { it.asJsonObject }
+            assertEquals(setOf("mixed", "style-only"), parts.map { it.get("caseId").asString }.toSet())
+            assertTrue(parts.none { it.has("thresholdDecisions") })
+            for (part in parts) {
+                val tagIds = checkNotNull(part.getAsJsonArray("currentTagIds")) { "案例缺少当前标签，实际输入为 $part" }
+                assertEquals(listOf(901L), tagIds.map { it.asLong })
+            }
+            val suggestions = parts.single { it.get("caseId").asString == "mixed" }.getAsJsonObject("originalSuggestions")
+            assertEquals(setOf("901"), suggestions.keySet())
+            val coexistence = checkNotNull(suggestions.getAsJsonArray("901")) { "建议缺少共存标签列表，实际输入为 $suggestions" }
+            assertTrue(coexistence.isEmpty)
+
+            assertEquals("PLANNED", repo.dao.run(full.id)?.status)
+            assertEquals(setOf(style, wardrobe), db.videoTagDao().getTagsForVideo("mixed").toSet())
+            val draft = repo.dao.usableProfiles().single()
+            repo.editRule(draft.version, "tag:901", PreferenceRuleOverride(reviewed = true))
+            assertTrue(repo.activate(draft.version))
+            val contextForVideo = checkNotNull(repo.context("new-video", db.tagDao().getAllEntities(), setOf(style), emptySet()))
+            assertEquals(setOf(style), contextForVideo.examples.flatMap { it.acceptedTagNames }.toSet())
+            assertEquals(0, repo.overview().pending)
+        } finally { db.close() }
+    }
+
+    @Test
+    fun mergeFailureShowsSafeReasonAndResumeKeepsExtractedNodes() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val repo = AiPreferenceRepository(context, db)
+            val tags = VideoTagRepository(context, db)
+            db.tagDao().insert(TagEntity("测试标签", id = 901))
+            for (number in 1..9) {
+                val id = "merge-diagnostics-$number"
+                db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId = id, downloadType = "post", userName = "测试"))
+                tags.addTagsAsUserEdit(listOf(id), listOf("测试标签"))
+            }
+            val detail = "OpenAI 输出达到 token 上限，未完成生成"
+            val raw = "模拟响应中的私人文字"
+            val fake = FakeProvider().apply {
+                failAt = -1
+                mergeFailure = LlmResponseException(raw, LlmResponseDiagnostics(raw), failureDetail = detail)
+            }
+            val plan = repo.createPlan(listOf(PreferenceProvider(fake.providerId, fake.modelId)))
+            val runner = PreferenceLearningRunner(repo) { listOf(fake) }
+            runner.run(plan.id, false, { false }) { _, _, _ -> }
+
+            val failed = repo.dao.run(plan.id)
+            assertEquals("FAILED", failed?.status)
+            assertEquals("合并规则失败（fixture）。$detail", failed?.lastError)
+            assertEquals(2, failed?.completedNodeCount)
+            val diagnostics = repo.dao.nodes(plan.id).single { it.stage == "MERGE" }.diagnosticsJson.orEmpty()
+            assertTrue(diagnostics.contains(detail))
+            assertFalse(diagnostics.contains(raw))
+
+            fake.mergeFailure = null
+            runner.run(plan.id, false, { false }) { _, _, _ -> }
+            assertEquals(4, fake.calls)
+            assertEquals("READY_FOR_REVIEW", repo.dao.run(plan.id)?.status)
+        } finally { db.close() }
+    }
+
+    @Test
+    fun mergeKeepsHumanCounterexamplesBeyondTheDisplayLimit() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val repo = AiPreferenceRepository(context, db)
+            val tags = VideoTagRepository(context, db)
+            db.tagDao().insert(TagEntity("测试标签", id = 901))
+            val caseIds = (1..9).map { "merge-examples-$it" }
+            caseIds.forEach { id ->
+                db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId = id, downloadType = "post", userName = "测试"))
+                tags.addTagsAsUserEdit(listOf(id), listOf("测试标签"))
+            }
+            val counterexample = caseIds.last()
+            tags.setTagsAsUserEdit(counterexample, emptyList())
+            val limit = PreferenceLearningPolicy.MAX_REPRESENTATIVES
+            val fake = FakeProvider().apply {
+                failAt = -1
+                mergeRepresentatives = caseIds.take(limit) + "案例不在输入中"
+            }
+            val plan = repo.createPlan(listOf(PreferenceProvider(fake.providerId, fake.modelId)))
+            val runner = PreferenceLearningRunner(repo) { listOf(fake) }
+            runner.run(plan.id, false, { false }) { _, _, _ -> }
+            assertEquals("合并结果的来源或规则作用域无效", repo.dao.run(plan.id)?.lastError)
+            assertEquals(2, repo.dao.run(plan.id)?.completedNodeCount)
+            assertTrue(repo.dao.usableProfiles().isEmpty())
+
+            fake.mergeRepresentatives = caseIds
+            runner.run(plan.id, false, { false }) { _, _, _ -> }
+            assertEquals(4, fake.calls)
+            assertEquals("READY_FOR_REVIEW", repo.dao.run(plan.id)?.status)
+            val saved = repo.dao.nodes(plan.id).single { it.stage == "MERGE" }
+            val savedRule = JsonParser.parseString(checkNotNull(saved.outputJson)).asJsonObject
+                .getAsJsonArray("derived").single().asJsonObject.getAsJsonObject("rule")
+            val savedRepresentatives = savedRule.getAsJsonArray("representativeCaseIds").map { it.asString }
+            assertEquals(limit, savedRepresentatives.size)
+            assertEquals(counterexample, savedRepresentatives.first())
+            val review = checkNotNull(repo.review(repo.dao.usableProfiles().single().version))
+            val shown = review.rules.single().representativeCaseIds
+            val coverage = review.coverage.getValue("tag:901")
+            assertEquals(limit, shown.size)
+            assertTrue(counterexample in shown)
+            assertEquals(listOf(counterexample), coverage.negativeIds)
+            assertEquals(caseIds.dropLast(1).toSet(), coverage.positiveIds.toSet())
+            assertEquals(caseIds.toSet(), coverage.caseIds.toSet())
+        } finally { db.close() }
+    }
+
+    @Test
+    fun requestTimeoutRecordsFailureAndRequiresConfirmation() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val repo = AiPreferenceRepository(context, db)
+            db.tagDao().insert(TagEntity("测试标签", id = 901))
+            db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId = "timeout", downloadType = "post", userName = "测试"))
+            VideoTagRepository(context, db).addTagsAsUserEdit(listOf("timeout"), listOf("测试标签"))
+            val fake = FakeProvider().apply { failAt = -1; suspendAt = 1 }
+            val plan = repo.createPlan(listOf(PreferenceProvider(fake.providerId, fake.modelId)))
+            val runner = PreferenceLearningRunner(repo, requestTimeoutMillis = 500) { listOf(fake) }
+            runner.run(plan.id, false, { false }) { _, _, _ -> }
+
+            val failed = repo.dao.run(plan.id)
+            assertEquals("FAILED", failed?.status)
+            assertTrue(failed?.lastError.orEmpty().contains("等待 AI 响应超时"))
+            assertTrue(repo.hasUncertainNode(plan.id))
+            assertTrue(repo.dao.nodes(plan.id).single().diagnosticsJson.orEmpty().contains("RequestTimedOut"))
+            runner.run(plan.id, false, { false }) { _, _, _ -> }
+            assertEquals(1, fake.calls)
+            runner.run(plan.id, true, { false }) { _, _, _ -> }
+            assertEquals("READY_FOR_REVIEW", repo.dao.run(plan.id)?.status)
         } finally { db.close() }
     }
 

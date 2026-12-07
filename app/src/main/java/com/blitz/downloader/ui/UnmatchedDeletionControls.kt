@@ -10,9 +10,11 @@ import androidx.compose.ui.platform.testTag
 import com.blitz.downloader.data.UnmatchedDeletion
 
 @Composable
-internal fun UnmatchedActions(label: String, key: String, enabled: Boolean, open: () -> Unit, delete: () -> Unit) {
+internal fun UnmatchedActions(label: String, key: String, enabled: Boolean, open: () -> Unit, delete: () -> Unit,
+                              attach: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         TextButton(onClick = open, enabled = enabled, modifier = Modifier.weight(1f)) { Text(label) }
+        if (attach != null) TextButton(onClick = attach, enabled = enabled) { Text("补充链接") }
         UnmatchedDeleteButton(key, enabled, delete)
     }
 }

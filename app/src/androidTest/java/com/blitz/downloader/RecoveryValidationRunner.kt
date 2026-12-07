@@ -2,6 +2,7 @@ package com.blitz.downloader
 
 import android.app.Application
 import android.content.Context
+import androidx.room.Room
 import androidx.test.runner.AndroidJUnitRunner
 import com.blitz.downloader.api.RecoveryDetailFetcher
 import com.blitz.downloader.data.*
@@ -20,6 +21,12 @@ class RecoveryValidationRunner : AndroidJUnitRunner() {
 }
 
 class RecoveryValidationApp : BlitzApp() {
+    @Volatile var fixturePreferenceProvider: com.blitz.downloader.llm.LlmProvider? = null
+    override val aiPreferenceRepository by lazy {
+        val db = Room.inMemoryDatabaseBuilder(this, com.blitz.downloader.data.db.AppDatabase::class.java).build()
+        AiPreferenceRepository(this, db) { listOfNotNull(fixturePreferenceProvider) }
+    }
+
     var fixtureAiProvider: com.blitz.downloader.llm.LlmProvider? = null
     override val aiTagSuggestionRepository by lazy {
         AiTagSuggestionRepository(this) { checkNotNull(fixtureAiProvider) { "验证包只使用合成 AI 响应" } }

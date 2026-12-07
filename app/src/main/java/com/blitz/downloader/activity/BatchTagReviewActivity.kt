@@ -15,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,14 +98,12 @@ import coil.request.ImageRequest
 import com.blitz.downloader.R
 import com.blitz.downloader.data.db.BatchAnalysisItemEntity
 import com.blitz.downloader.data.db.DownloadedVideoEntity
-import com.blitz.downloader.dialog.TagCheckGrid
 import com.blitz.downloader.dialog.rememberCheckedTags
 import com.blitz.downloader.model.TagHierarchy
 import com.blitz.downloader.ui.theme.BlitzTheme
 import com.blitz.downloader.viewmodel.BatchTagReviewEvent
 import com.blitz.downloader.viewmodel.BatchTagReviewUiState
 import com.blitz.downloader.viewmodel.BatchTagReviewViewModel
-import com.blitz.downloader.viewmodel.TagEditFilter
 import com.blitz.downloader.viewmodel.TagReviewGroup
 import com.blitz.downloader.llm.TagChangeSuggestion
 import com.blitz.downloader.llm.TagChangeSuggestions
@@ -169,6 +169,7 @@ fun BatchTagReviewScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showPreviewSheet by rememberSaveable { mutableStateOf(false) }
     var editingVideo by remember { mutableStateOf<DownloadedVideoEntity?>(null) }
+    var videoToDelete by remember { mutableStateOf<DownloadedVideoEntity?>(null) }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collectLatest { event ->
@@ -194,6 +195,7 @@ fun BatchTagReviewScreen(
                         "skip" -> context.getString(R.string.batch_review_skipped)
                         "undo" -> context.getString(R.string.batch_review_undone)
                         "selection" -> context.getString(R.string.batch_review_selected, event.count)
+                        "delete" -> context.getString(R.string.batch_review_video_deleted)
                         else -> context.getString(R.string.batch_review_saved)
                     }
                     snackbarHostState.showSnackbar(message)
@@ -236,6 +238,10 @@ fun BatchTagReviewScreen(
             suggestedTags = uiState.videoSuggestedTags[targetVideo.awemeId].orEmpty(),
             tagChanges = uiState.videoTagChanges[targetVideo.awemeId].orEmpty(),
             parentMap = uiState.parentMap,
+            tagCategories = uiState.tagCategories,
+            isBusy = uiState.busyAction != null,
+            canDelete = !uiState.isAnalyzing,
+            onDelete = { videoToDelete = targetVideo },
             onSave = { awemeId, newTags ->
                 viewModel.saveSingleVideoTags(awemeId, newTags)
                 editingVideo = null
@@ -253,6 +259,36 @@ fun BatchTagReviewScreen(
                         subtitle = targetVideo.userName,
                     )
                     context.startActivity(intent)
+                }
+            },
+        )
+    }
+
+    videoToDelete?.let { video ->
+        ComposeAlertDialog(
+            onDismissRequest = { videoToDelete = null },
+            title = { Text(stringResource(R.string.batch_review_delete_video_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(video.desc.trim().ifBlank { video.userName.ifBlank { video.awemeId } }, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
+                    Text(stringResource(R.string.manage_confirm_delete_msg, 1))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = uiState.busyAction == null && !uiState.isAnalyzing,
+                    onClick = {
+                        videoToDelete = null
+                        editingVideo = null
+                        viewModel.deleteSingleVideo(video)
+                    },
+                    modifier = Modifier.testTag("review_delete_confirm"),
+                ) { Text(stringResource(R.string.batch_review_delete_video), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { videoToDelete = null }, modifier = Modifier.testTag("review_delete_cancel")) {
+                    Text(stringResource(android.R.string.cancel))
                 }
             },
         )
@@ -350,7 +386,6 @@ fun BatchTagReviewScreen(
                     onStartLlm = { viewModel.startBatchAnalysis() },
                     onOpenPreview = { showPreviewSheet = true },
                     onValidate = viewModel::validateTags,
-                    onFilterChange = { viewModel.setEditFilter(it) },
                 )
 
                 GroupsListSection(
@@ -383,7 +418,6 @@ private fun BatchHeaderSection(
     onStartLlm: () -> Unit,
     onOpenPreview: () -> Unit,
     onValidate: () -> Unit,
-    onFilterChange: (TagEditFilter) -> Unit,
 ) {
     val totalCount = uiState.allVideos.size
     val excludedCount = uiState.excludedAwemeIds.size
@@ -497,25 +531,9 @@ private fun BatchHeaderSection(
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // 筛选标签修改次数
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TagEditFilter.entries.forEach { filter ->
-                    FilterChip(
-                        selected = uiState.editFilter == filter,
-                        onClick = { onFilterChange(filter) },
-                        label = { Text(filter.label) },
-                    )
-                }
-            }
-
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "💡 提示：长按任意视频卡片可单条修改标签（支持同类细分标签快捷切换）",
+                text = stringResource(R.string.batch_review_open_video_edit_hint),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
             )
@@ -535,7 +553,23 @@ private fun GroupsListSection(
     onEditVideo: (DownloadedVideoEntity) -> Unit,
 ) {
     var groupToUndo by remember { mutableStateOf<String?>(null) }
+    var reasons by remember { mutableStateOf(emptyList<TagChangeSuggestion>()) }
     val listState = rememberLazyListState()
+    if (reasons.isNotEmpty()) {
+        ComposeAlertDialog(
+            onDismissRequest = { reasons = emptyList() },
+            title = { Text(stringResource(R.string.batch_review_ai_reasons)) },
+            text = {
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    reasons.forEach { Text(it.description(), modifier = Modifier.testTag("review_reason_text")) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { reasons = emptyList() }) { Text(stringResource(android.R.string.ok)) }
+            },
+        )
+    }
     if (groupToUndo != null) {
         val tagName = groupToUndo!!
         ComposeAlertDialog(
@@ -610,6 +644,7 @@ private fun GroupsListSection(
                         uiState = uiState,
                         onPlayVideo = { video -> onPlayVideo(TagReviewGroup(key, videos, emptySet(), true), video) },
                         onEditVideo = onEditVideo,
+                        onShowReasons = { reasons = it },
                     )
                 } else TagGroupCard(
                     group = group,
@@ -621,6 +656,7 @@ private fun GroupsListSection(
                     onUndo = { groupToUndo = group.tagName },
                     onPlayVideo = { video -> onPlayVideo(group, video) },
                     onEditVideo = onEditVideo,
+                    onShowReason = { reasons = listOf(it) },
                 )
             }
         }
@@ -639,6 +675,7 @@ private fun TagGroupCard(
     onUndo: () -> Unit,
     onPlayVideo: (DownloadedVideoEntity) -> Unit,
     onEditVideo: (DownloadedVideoEntity) -> Unit,
+    onShowReason: (TagChangeSuggestion) -> Unit,
 ) {
     Card(
         modifier = Modifier
@@ -784,12 +821,7 @@ private fun TagGroupCard(
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 group.tagChanges[video.awemeId]?.let { change ->
-                                    Text(
-                                        change.description(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(top = 4.dp),
-                                    )
+                                    ReviewReasonButton { onShowReason(change) }
                                 }
                             }
                         }
@@ -813,6 +845,13 @@ private val ReviewTagPalette = intArrayOf(
     R.color.dopamine_chip_purple,
 )
 
+@Composable
+private fun ReviewReasonButton(onClick: () -> Unit) {
+    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 4.dp)) {
+        Text(stringResource(R.string.batch_review_view_reason), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ResultVideosCard(
@@ -822,6 +861,7 @@ private fun ResultVideosCard(
     uiState: BatchTagReviewUiState,
     onPlayVideo: (DownloadedVideoEntity) -> Unit,
     onEditVideo: (DownloadedVideoEntity) -> Unit,
+    onShowReasons: (List<TagChangeSuggestion>) -> Unit,
 ) {
     val results = uiState.analysisItems.associateBy { it.awemeId }
     Card(modifier = Modifier.fillMaxWidth().testTag("review_$sectionKey")) {
@@ -844,13 +884,8 @@ private fun ResultVideosCard(
                                 onEdit = { if (uiState.busyAction == null) onEditVideo(video) },
                                 showCaption = false,
                             )
-                            uiState.videoTagChanges[video.awemeId].orEmpty().forEach { change ->
-                                Text(
-                                    change.description(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
+                            val changes = uiState.videoTagChanges[video.awemeId].orEmpty()
+                            if (changes.isNotEmpty()) ReviewReasonButton { onShowReasons(changes) }
                             Text(
                                 text = stringResource(R.string.batch_review_author,
                                     video.userName.trim().ifBlank { stringResource(R.string.batch_review_unknown_author) }),
@@ -1346,298 +1381,153 @@ private fun SingleVideoTagEditSheet(
     suggestedTags: Set<String>,
     tagChanges: List<TagChangeSuggestion>,
     parentMap: Map<String, String>,
+    tagCategories: Map<String, String>,
+    isBusy: Boolean,
+    canDelete: Boolean,
+    onDelete: () -> Unit,
     onSave: (awemeId: String, newTags: List<String>) -> Unit,
     onDismiss: () -> Unit,
     onPlayVideo: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
-
-    // 初始勾选集合：若该视频在数据库中已有标签以数据库为准；若尚未打标则优先预勾 AI 建议及对应祖先标签
-    val initialTags = remember(currentTags, suggestedTags, parentMap) {
-        if (currentTags.isNotEmpty()) {
-            currentTags
-        } else {
-            suggestedTags.flatMap { listOf(it) + TagHierarchy.ancestorsOf(it, parentMap) }.toSet()
-        }
+    val cover = remember(context, video.coverPath) { DownloadedMediaReadResolver(context).model(video.coverPath) }
+    val initialTags = remember(currentTags, suggestedTags, parentMap, allTags) {
+        val initial = currentTags.ifEmpty { suggestedTags.flatMap { listOf(it) + TagHierarchy.ancestorsOf(it, parentMap) }.toSet() }
+        initial.filter { it in allTags }
     }
     val checked = rememberCheckedTags(initialTags)
-
-    // 找出与当前视频相关的父标签集合（如当前勾选或 AI 建议了「可爱」，其父标签「颜值」即为相关父标签）
-    val relevantParents = remember(suggestedTags, checked, parentMap) {
-        val parents = mutableSetOf<String>()
-        for (tag in (suggestedTags + checked)) {
-            val p = parentMap[tag]
-            if (!p.isNullOrBlank()) {
-                parents.add(p)
-            }
-            if (tag in parentMap.values) {
-                parents.add(tag)
-            }
-        }
-        parents.toList()
+    val groups = remember(allTags, tagCategories, initialTags, suggestedTags) {
+        val parents = tagCategories.values.toSet()
+        val relevant = initialTags.toSet() + suggestedTags
+        allTags.groupBy { tag -> tagCategories[tag] ?: tag.takeIf { it in parents } }
+            .entries.sortedByDescending { group -> group.value.any { it in relevant } }
     }
-
-    // 与相关父标签无关的独立建议标签（如无父无子的独立标签）
-    val independentSuggested = remember(suggestedTags, parentMap) {
-        suggestedTags.filter { it !in parentMap.keys && it !in parentMap.values }
-    }
+    var showReasons by rememberSaveable(video.awemeId) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        tagChanges.forEach { change ->
-            Text(
-                change.description(),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            if (change.action == "replace") {
-                TextButton(
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    onClick = {
-                        val additions = setOf(change.tagName) + TagHierarchy.ancestorsOf(change.tagName, parentMap)
-                        val next = TagChangeSuggestions.apply(checked.toSet(), additions, listOf(change))
-                        checked.clear()
-                        checked.addAll(next)
-                    },
-                ) {
-                    Text(stringResource(R.string.ai_apply_replacement))
-                }
-            }
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 24.dp),
-        ) {
-            // 顶栏：视频缩略图、文案、作者及操作按钮
+        Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                val coverFile = remember(context, video.coverPath) { DownloadedMediaReadResolver(context).model(video.coverPath) }
-
                 Box(
-                    modifier = Modifier
-                        .size(width = 44.dp, height = 58.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                    modifier = Modifier.size(width = 44.dp, height = 58.dp).clip(RoundedCornerShape(6.dp))
                         .clickable(onClick = onPlayVideo),
                 ) {
                     AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(coverFile)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
+                        model = cover, contentDescription = null, contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
                     Box(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(24.dp)
+                        modifier = Modifier.align(Alignment.Center).size(24.dp)
                             .background(Color.Black.copy(alpha = 0.55f), CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_play_arrow),
-                            contentDescription = "播放",
+                            contentDescription = stringResource(R.string.batch_review_play_video),
                             tint = Color.White,
                             modifier = Modifier.size(16.dp),
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
+                Column(Modifier.weight(1f)) {
                     Text(
-                        text = video.desc.trim().ifBlank { video.userName },
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        video.desc.trim().ifBlank { video.userName.ifBlank { video.awemeId } },
+                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "@${video.userName}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    if (video.userName.isNotBlank()) Text(
+                        "@${video.userName}", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    if (video.tagEditCount > 0) {
-                        Spacer(modifier = Modifier.height(2.dp))
+                }
+                Text(
+                    stringResource(R.string.batch_review_quick_tag_count, checked.size),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false).testTag("review_quick_tags"),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (tagChanges.isNotEmpty()) item(key = "reasons") {
+                    Column {
+                        TextButton(onClick = { showReasons = !showReasons }) {
+                            Text(stringResource(if (showReasons) R.string.batch_review_hide_reason else R.string.batch_review_view_reason))
+                        }
+                        if (showReasons) {
+                            tagChanges.forEach { change ->
+                                Text(change.description(), style = MaterialTheme.typography.bodySmall)
+                                if (change.action == "replace") TextButton(
+                                    onClick = {
+                                        val additions = setOf(change.tagName) + TagHierarchy.ancestorsOf(change.tagName, parentMap)
+                                        val next = TagChangeSuggestions.apply(checked.toSet(), additions, listOf(change))
+                                        checked.clear()
+                                        checked.addAll(next.filter { it in allTags })
+                                    },
+                                    enabled = !isBusy,
+                                ) { Text(stringResource(R.string.ai_apply_replacement)) }
+                            }
+                        }
+                    }
+                }
+                items(groups, key = { "group:${it.key.orEmpty()}" }) { (group, tags) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "已人工修改 ${video.tagEditCount} 次",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            group ?: stringResource(R.string.batch_review_other_tags),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(android.R.string.cancel))
-                }
-                Button(
-                    onClick = {
-                        onSave(video.awemeId, checked.toList())
-                    },
-                ) {
-                    Text("保存")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // 快捷推荐区（同级兄弟细分标签与 AI 独立建议）
-            if (relevantParents.isNotEmpty() || independentSuggested.isNotEmpty()) {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                    ),
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        for (parentName in relevantParents) {
-                            val children = allTags.filter { parentMap[it] == parentName }
-                            if (children.isNotEmpty()) {
-                                Text(
-                                    text = "「$parentName」细分快捷切换：",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            tags.forEach { tag ->
+                                val selected = tag in checked
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        if (selected) checked.remove(tag)
+                                        else {
+                                            val additions = listOf(tag) + TagHierarchy.ancestorsOf(tag, parentMap)
+                                            checked.addAll(additions.filter { it in allTags && it !in checked })
+                                        }
+                                    },
+                                    enabled = !isBusy,
+                                    label = { Text(tag, style = MaterialTheme.typography.labelMedium) },
+                                    modifier = Modifier.testTag("review_quick_tag_$tag"),
                                 )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    children.forEach { childTag ->
-                                        val isChildChecked = childTag in checked
-                                        FilterChip(
-                                            selected = isChildChecked,
-                                            onClick = {
-                                                if (isChildChecked) {
-                                                    checked.remove(childTag)
-                                                } else {
-                                                    checked.add(childTag)
-                                                    val ancestors = TagHierarchy.ancestorsOf(childTag, parentMap)
-                                                    checked.addAll(ancestors)
-                                                }
-                                            },
-                                            label = { Text(childTag, style = MaterialTheme.typography.labelMedium) },
-                                            leadingIcon = if (isChildChecked) {
-                                                {
-                                                    Icon(
-                                                        painter = painterResource(R.drawable.ic_check),
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(12.dp),
-                                                    )
-                                                }
-                                            } else {
-                                                {
-                                                    Icon(
-                                                        painter = painterResource(R.drawable.ic_add_white),
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(12.dp),
-                                                    )
-                                                }
-                                            },
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(8.dp))
-                            }
-                        }
-
-                        if (independentSuggested.isNotEmpty()) {
-                            Text(
-                                text = "AI 独立建议标签：",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.secondary,
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                independentSuggested.forEach { tag ->
-                                    val isChecked = tag in checked
-                                    FilterChip(
-                                        selected = isChecked,
-                                        onClick = {
-                                            if (isChecked) checked.remove(tag) else checked.add(tag)
-                                        },
-                                        label = { Text(tag, style = MaterialTheme.typography.labelMedium) },
-                                        leadingIcon = if (isChecked) {
-                                            {
-                                                Icon(
-                                                    painter = painterResource(R.drawable.ic_check),
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(12.dp),
-                                                )
-                                            }
-                                        } else null,
-                                    )
-                                }
                             }
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
             }
 
-            // 全部系统标签栅格
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "全部标签 (${allTags.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = "已选 ${checked.size} 项",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                TextButton(onClick = onDelete, enabled = canDelete && !isBusy, modifier = Modifier.testTag("review_delete_video")) {
+                    Text(stringResource(R.string.batch_review_delete_video), color = if (canDelete && !isBusy)
+                        MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
+                Button(
+                    onClick = { onSave(video.awemeId, allTags.filter { it in checked }) },
+                    enabled = !isBusy,
+                ) { Text(stringResource(R.string.batch_review_save_video_tags)) }
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            TagCheckGrid(
-                allTags = allTags,
-                checked = checked,
-                onToggle = { tag ->
-                    if (tag in checked) {
-                        checked.remove(tag)
-                    } else {
-                        checked.add(tag)
-                        val ancestors = TagHierarchy.ancestorsOf(tag, parentMap)
-                        checked.addAll(ancestors)
-                    }
-                },
-                maxHeight = 260.dp,
-            )
         }
     }
 }

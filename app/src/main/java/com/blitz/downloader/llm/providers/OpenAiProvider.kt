@@ -70,6 +70,10 @@ internal class OpenAiProvider(
                 add(imagePart(threshold.upperFrame, "high"))
                 add(textPart(ThresholdComparison.LOWER_LABEL))
                 add(imagePart(threshold.lowerFrame, "high"))
+                threshold.supplements.forEach { sample ->
+                    add(textPart(sample.label))
+                    add(imagePart(sample.frame, "high"))
+                }
             }
             add(textPart("以下是当前视频的图片。evidenceFrames 仅使用下面标注的序号。图片 0（封面）"))
             add(imagePart(request.coverImage, "high"))
@@ -97,7 +101,7 @@ internal class OpenAiProvider(
             }
         }
         val response = create(api, listOf(mapOf("role" to "user", "content" to content)), learning = true)
-        PreferenceLearningProtocol.parse(response.text, response.diagnostics)
+        PreferenceLearningProtocol.parse(response.text, response.diagnostics, merging = request.merging)
     }
 
     override suspend fun summarizePreference(request: PreferenceSummaryRequest): Result<String> = call {
@@ -182,16 +186,35 @@ internal class OpenAiProvider(
             rawResponseBody = AiAnalysisLogFormatter.sanitizeResponse(raw),
             tokenUsage = root?.get("usage")?.takeIf { it.isJsonObject }?.toString(),
         )
-        fun fail(message: String, retryable: Boolean = false): Nothing =
-            throw LlmResponseException(message, diagnostics, retryable = retryable)
+        fun fail(detail: String, message: String = detail, retryable: Boolean = false): Nothing =
+            throw LlmResponseException(message, diagnostics, retryable = retryable, failureDetail = detail)
 
         if (!response.isSuccessful) {
-            fail("OpenAI HTTP ${response.code()}：${diagnostics.rawResponseBody}", isRetryableLlmStatus(response.code()))
+            val status = response.code()
+            val code = root?.get("error")?.takeIf { it.isJsonObject }?.asJsonObject?.string("code")
+            val reason = when (code) {
+                "insufficient_quota" -> "OpenAI API 额度不足"
+                "rate_limit_exceeded" -> "OpenAI 请求触发限流"
+                "model_not_found" -> "OpenAI 模型不可用或当前项目无权访问"
+                else -> when (status) {
+                    400 -> "OpenAI 不接受本次请求的参数或格式"
+                    401 -> "OpenAI 鉴权失败"
+                    403 -> "OpenAI 拒绝当前项目访问"
+                    else -> "OpenAI 请求失败"
+                }
+            }
+            fail("$reason（HTTP $status）", "OpenAI HTTP $status：${diagnostics.rawResponseBody}",
+                retryable = isRetryableLlmStatus(status))
         }
         if (root == null) fail("OpenAI 响应 JSON 解析失败")
         if (root.string("status") != "completed") {
             val reason = root.get("incomplete_details")?.takeIf { it.isJsonObject }?.asJsonObject?.string("reason")
-            fail("OpenAI 未完成生成（${reason ?: root.string("status").orEmpty()}）")
+            val detail = when (reason) {
+                "max_output_tokens" -> "OpenAI 输出达到 token 上限，未完成生成"
+                "content_filter" -> "OpenAI 内容策略拦截，未完成生成"
+                else -> "OpenAI 未完成生成"
+            }
+            fail(detail, "OpenAI 未完成生成（${reason ?: root.string("status").orEmpty()}）")
         }
         val content = root.objects("output").filter { it.string("type") == "message" }
             .flatMap { it.objects("content") }

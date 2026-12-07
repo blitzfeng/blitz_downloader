@@ -30,6 +30,18 @@ internal data class LearningCase(
     val evidenceHash: String? = null,
     val thresholdDecisions: List<ThresholdPreferenceDecision>? = null,
 ) {
+    fun inLearningScope(excludedTagIds: Set<Long>): LearningCase? {
+        if (excludedTagIds.isEmpty()) return this
+        val judgments = decisions.filterNot { it.tagId in excludedTagIds }
+        val thresholds = thresholdDecisions?.filterNot { decision -> decision.tagIds.any { it in excludedTagIds } }
+        if (judgments.isEmpty() && thresholds.isNullOrEmpty()) return null
+        return copy(
+            currentTags = currentTags.filterNot { it in excludedTagIds },
+            decisions = judgments,
+            thresholdDecisions = thresholds?.takeIf { it.isNotEmpty() },
+        )
+    }
+
     fun stamp(includeThreshold: Boolean = true) = PreferenceCaseStamp(id, revision, PreferenceJson.hash(PreferenceJson.encode(copy(
         analysisId = null,
         decisions = decisions.map { it.copy(modifiedAtMillis = 0, analysisId = null) },
@@ -51,11 +63,13 @@ internal class AiPreferenceCases(private val db: AppDatabase) {
         }
     }
 
-    suspend fun get(id: String, tags: List<TagEntity>): LearningCase? {
+    suspend fun get(id: String, tags: List<TagEntity>): LearningCase? = read(id, tags)?.takeIf {
+        it.decisions.isNotEmpty() || !it.thresholdDecisions.isNullOrEmpty()
+    }
+
+    suspend fun read(id: String, tags: List<TagEntity>): LearningCase? {
         if (dao.isExcluded(id)) return null
-        return snapshot(id, tags, dao.findCase(id))?.takeIf {
-            it.decisions.isNotEmpty() || !it.thresholdDecisions.isNullOrEmpty()
-        }
+        return snapshot(id, tags, dao.findCase(id))
     }
 
     suspend fun update(
@@ -136,7 +150,8 @@ internal class AiPreferenceCases(private val db: AppDatabase) {
         }?.id ?: return emptyList()
         val threshold = db.tagThresholdDao()
         val decisions = mutableMapOf<Long, ThresholdPreferenceDecision>()
-        for (example in threshold.learningExamples(id)) {
+        val supplementalKinds = setOf(TagThresholdLearningExample.UPPER_EXTRA, TagThresholdLearningExample.LOWER_EXTRA)
+        for (example in threshold.learningExamples(id).sortedBy { it.kind in supplementalKinds }) {
             if (example.tagId !in usableIds) continue
             if (example.kind == TagThresholdLearningExample.REVIEW && example.positive && modifier !in current) continue
             decisions[example.tagId] = ThresholdPreferenceDecision(

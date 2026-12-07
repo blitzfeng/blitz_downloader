@@ -11,6 +11,8 @@ class LlmResponseException(
     val diagnostics: LlmResponseDiagnostics,
     cause: Throwable? = null,
     val retryable: Boolean = false,
+    // 仅使用应用预定义的原因和数值，可显示给用户或保存到任务记录。
+    val failureDetail: String? = null,
 ) : IllegalStateException(message, cause)
 
 internal fun isRetryableLlmStatus(code: Int): Boolean = code == 408 || code == 429 || code in 500..599

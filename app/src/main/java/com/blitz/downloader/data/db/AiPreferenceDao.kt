@@ -41,6 +41,9 @@ interface AiPreferenceDao {
     @Query("SELECT * FROM ai_preference_learning_run WHERE runId = :id")
     suspend fun run(id: String): AiPreferenceRunEntity?
 
+    @Query("SELECT status FROM ai_preference_learning_run WHERE runId = :id")
+    suspend fun runStatus(id: String): String?
+
     @Query("SELECT * FROM ai_preference_learning_run ORDER BY createdAtMillis DESC")
     fun observeRuns(): Flow<List<AiPreferenceRunEntity>>
 
@@ -64,6 +67,21 @@ interface AiPreferenceDao {
 
     @Query("SELECT * FROM ai_preference_learning_node WHERE runId = :id ORDER BY nodeId")
     suspend fun nodes(id: String): List<AiPreferenceNodeEntity>
+
+    @Query("SELECT nodeId FROM ai_preference_learning_node WHERE runId = :id AND stage = 'LEAF' ORDER BY nodeId")
+    suspend fun leafNodeIds(id: String): List<String>
+
+    @Query("SELECT inputJson FROM ai_preference_learning_node WHERE nodeId = :nodeId AND stage = 'LEAF'")
+    suspend fun leafInput(nodeId: String): String?
+
+    @Query("SELECT * FROM ai_preference_learning_node WHERE nodeId = :nodeId")
+    suspend fun node(nodeId: String): AiPreferenceNodeEntity?
+
+    @Query("SELECT * FROM ai_preference_learning_node WHERE runId = :id AND inputHash = :hash AND stage = 'MERGE'")
+    suspend fun mergeNode(id: String, hash: String): AiPreferenceNodeEntity?
+
+    @Query("UPDATE ai_preference_learning_node SET status = :status WHERE runId = :id AND status = 'RUNNING'")
+    suspend fun finishRunningNodes(id: String, status: String)
 
     @Query("SELECT EXISTS(SELECT 1 FROM ai_preference_learning_node WHERE runId = :id AND status = 'UNCERTAIN')")
     suspend fun hasUncertainNode(id: String): Boolean

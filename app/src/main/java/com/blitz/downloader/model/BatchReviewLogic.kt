@@ -3,7 +3,6 @@ package com.blitz.downloader.model
 import com.blitz.downloader.data.AiTagFeedbackKind
 import com.blitz.downloader.data.db.AiTagSuggestionPendingEntity
 import com.blitz.downloader.data.db.DownloadedVideoEntity
-import com.blitz.downloader.viewmodel.TagEditFilter
 import com.blitz.downloader.viewmodel.TagReviewGroup
 
 /**
@@ -56,18 +55,6 @@ object BatchReviewLogic {
         prevVideos: List<DownloadedVideoEntity>,
     ): List<DownloadedVideoEntity> {
         return (latestVideos + prevVideos).distinctBy { it.awemeId }.filter(::isEligibleForAnalysis)
-    }
-
-    /**
-     * 按修改次数筛选视频
-     */
-    fun filterVideosByEditCount(
-        videos: List<DownloadedVideoEntity>,
-        filter: TagEditFilter,
-    ): List<DownloadedVideoEntity> = when (filter) {
-        TagEditFilter.ALL -> videos
-        TagEditFilter.UNEDITED -> videos.filter { it.tagEditCount == 0 && !it.hasUnknownHistory }
-        TagEditFilter.EDITED -> videos.filter { it.tagEditCount > 0 }
     }
 
     /**

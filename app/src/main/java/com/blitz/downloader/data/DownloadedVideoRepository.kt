@@ -3,14 +3,19 @@ package com.blitz.downloader.data
 import android.content.Context
 import androidx.room.withTransaction
 import androidx.sqlite.db.SimpleSQLiteQuery
+import com.blitz.downloader.BlitzApp
 import com.blitz.downloader.data.db.AppDatabase
 import com.blitz.downloader.data.db.DownloadedVideoEntity
+import com.blitz.downloader.model.RecoveryNames
+import com.blitz.downloader.util.DownloadedMediaFileManager
+import java.io.File
 
 /**
  * 已下载视频的持久化与查询：对外提供完整 CRUD，列表页用 [getDownloadedAwemeIdSet] 做角标与不可选。
  */
 class DownloadedVideoRepository(context: Context) {
 
+    private val appContext = context.applicationContext
     private val db = AppDatabase.getInstance(context)
     private val dao = db.downloadedVideoDao()
     private val preferenceSources = PreferenceSourceInvalidation(db)
@@ -40,6 +45,43 @@ class DownloadedVideoRepository(context: Context) {
         preferenceSources.casesChanged(awemeIds.toSet())
         count
     }
+
+    /** 在调用方的审核事务内删除已确认的单条视频，保留其他下载记录仍引用的文件。 */
+    internal suspend fun deleteConfirmedLocalVideo(target: DownloadedVideoEntity) = db.withTransaction {
+        val video = dao.getByAwemeId(target.awemeId) ?: return@withTransaction
+        check(video.mediaType == "video" && video.id == target.id &&
+            video.filePath == target.filePath && video.coverPath == target.coverPath) {
+            "视频记录已变化，请重新打开后确认"
+        }
+        val access = (appContext as BlitzApp).mediaRecovery.access
+        val files = listOf(video.filePath, video.coverPath).filter(String::isNotBlank)
+            .associateBy { mediaKey(DownloadedMediaFileManager.resolveFile(it)) }
+        val shared = dao.getAll().asSequence().filter { it.awemeId != target.awemeId }
+            .flatMap { DownloadedMediaFileManager.resolveEntityFiles(it).asSequence() }
+            .map(::mediaKey).filter { it in files }.toSet()
+        for (path in (files - shared).values) {
+            if (path.startsWith(RecoveryNames.root + "/")) {
+                if (access.definitelyMissing(path)) continue
+                if (!access.canUseFile()) {
+                    // 普通下载由本 App 写入 MediaStore，无需先申请恢复目录授权。
+                    val file = access.local(path)
+                    check(!file.isDirectory) { "视频路径指向目录，请重新核对记录" }
+                    if (file.isFile && DownloadedMediaFileManager.deleteMediaFiles(appContext, listOf(file)) == 1) continue
+                    if (DownloadedMediaFileManager.deleteViaContentResolver(appContext, file)) continue
+                }
+                access.deleteRecordedMediaFile(path)
+            } else {
+                val file = DownloadedMediaFileManager.resolveFile(path)
+                check(!file.isDirectory) { "视频路径指向目录，请重新核对记录" }
+                check(DownloadedMediaFileManager.deleteMediaFiles(appContext, listOf(file)) == 1) {
+                    "本地文件未能删除，请检查写入权限后重试"
+                }
+            }
+        }
+        deleteByAwemeId(target.awemeId)
+    }
+
+    private fun mediaKey(file: File): String = RecoveryNames.logical(runCatching { file.canonicalPath }.getOrDefault(file.absolutePath))
 
     suspend fun getByRowId(rowId: Long): DownloadedVideoEntity? = dao.getByRowId(rowId)
 

@@ -3,22 +3,35 @@ package com.blitz.downloader.activity
 import android.graphics.Color
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import com.blitz.downloader.BlitzApp
+import com.blitz.downloader.RecoveryValidationApp
 import com.blitz.downloader.config.AiConnectionConfig
 import com.blitz.downloader.config.AiService
 import com.blitz.downloader.config.AppSettings
+import com.blitz.downloader.data.VideoTagRepository
+import com.blitz.downloader.data.db.AiPreferenceRuleProfileEntity
 import com.blitz.downloader.data.db.DownloadedVideoEntity
 import com.blitz.downloader.data.db.TagEntity
+import com.blitz.downloader.model.PreferenceJson
+import com.blitz.downloader.model.PreferenceRule
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
@@ -27,6 +40,128 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PreferenceLearningActivityTest {
     @get:Rule val compose = createAndroidComposeRule<PreferenceLearningActivity>()
+
+    @Test fun draftRuleEditorPrefillsSavesCancelsAndRestoresInPlace() {
+        val repository = (compose.activity.application as RecoveryValidationApp).aiPreferenceRepository
+        val db = repository.db
+        val rule = PreferenceRule("global", emptyList(), "原判断依据", listOf("原支持"), listOf("原反例"),
+            listOf("原替换条件"), listOf("原共存条件"), listOf("源节点"), listOf("案例一"), false)
+        val originalJson = PreferenceJson.encode(listOf(rule))
+        fun click(label: String) = compose.onNodeWithText(label).performScrollTo().performClick()
+        fun waitFor(text: String) = compose.waitUntil(10_000) {
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        try {
+            val version = runBlocking { db.aiPreferenceDao().saveProfile(AiPreferenceRuleProfileEntity(
+                runId = "direct-rule-edit-fixture", status = "DRAFT", rulesJson = originalJson, manifestJson = "{}",
+                overridesJson = "{}", coverageJson = "{}", createdAtMillis = 1, activatedAtMillis = null,
+            )) }
+            waitFor("可用案例 0 · 有证据图 0")
+            val entry = "版本 $version · 草稿"
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(entry))
+            click(entry)
+            waitFor(rule.criteria)
+            compose.onNodeWithText("人工覆写").assertDoesNotExist()
+            click("编辑规则")
+            val criteria = compose.onNode(hasSetTextAction() and hasText(rule.criteria))
+            criteria.assertExists().performTextReplacement("修改后的判断依据")
+            compose.onNode(hasSetTextAction() and hasText("原共存条件")).performScrollTo().performTextReplacement("仅在两个特征都可见时共存")
+            click("保存修改")
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("修改后的判断依据"))
+            waitFor("修改后的判断依据")
+            compose.onNodeWithText("共存条件 · 仅在两个特征都可见时共存").assertExists()
+            compose.onNodeWithText("支持 · 原支持").assertExists()
+            val saved = runBlocking { checkNotNull(repository.review(version)) }
+            assertEquals(originalJson, saved.profile.rulesJson)
+            assertEquals("修改后的判断依据", saved.overrides.getValue(rule.scopeKey).content?.criteria)
+
+            click("编辑规则")
+            compose.onNode(hasSetTextAction() and hasText("修改后的判断依据")).performTextReplacement("取消的改动")
+            click("取消")
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("修改后的判断依据"))
+            waitFor("修改后的判断依据")
+
+            click("编辑规则")
+            click("恢复模型原文")
+            compose.onNode(hasSetTextAction() and hasText(rule.criteria)).assertExists()
+            click("保存修改")
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(rule.criteria))
+            waitFor(rule.criteria)
+            val restored = runBlocking { checkNotNull(repository.review(version)) }
+            assertEquals(null, restored.overrides.getValue(rule.scopeKey).editedContent)
+            assertEquals("DRAFT", restored.profile.status)
+        } finally {
+            db.clearAllTables()
+        }
+    }
+
+    @Test fun ruleReviewShowsNamesFromAnExistingDraft() {
+        val db = (compose.activity.application as RecoveryValidationApp).aiPreferenceRepository.db
+        val labelNames = mapOf(3L to "清新", 4L to "甜妹", 7L to "活力", 10L to "衬衫", 11L to "马尾",
+            15L to "自然", 19L to "俏皮", 20L to "自信", 26L to "成熟")
+        val ids = labelNames.keys.joinToString("、")
+        val names = labelNames.values.joinToString("、") { "「$it」" }
+        val criteria = "至少 3 张图中表现稳定"
+        val draft = PreferenceRule("tag", listOf(3), criteria, emptyList(), emptyList(),
+            listOf("8与10常规互斥替换；3移除并添加13仅为个案"),
+            listOf("可与${ids}及人工确认的标签共存", "同时确认8和10，但10的视觉依据不足"), emptyList(), emptyList(), false)
+        val encoded = PreferenceJson.encode(listOf(draft))
+        try {
+            val version = runBlocking {
+                labelNames.forEach { (id, name) -> db.tagDao().insert(TagEntity(name, id = id)) }
+                db.tagDao().insert(TagEntity("黑丝", id = 8))
+                db.tagDao().insert(TagEntity("元气", id = 13))
+                db.aiPreferenceDao().saveProfile(AiPreferenceRuleProfileEntity(
+                    runId = "rule-review-fixture", status = "DRAFT", rulesJson = encoded, manifestJson = "{}",
+                    overridesJson = "{}", coverageJson = "{}", createdAtMillis = 1, activatedAtMillis = null,
+                ))
+            }
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("可用案例 0 · 有证据图 0").fetchSemanticsNodes().isNotEmpty()
+            }
+            val entry = "版本 $version · 草稿"
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(entry))
+            compose.onNodeWithText(entry).performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText(criteria).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("替换条件 · 「黑丝」与「衬衫」常规互斥替换；「清新」移除并添加「元气」仅为个案").assertExists()
+            compose.onNodeWithText("共存条件 · 可与${names}及人工确认的标签共存、同时确认「黑丝」和「衬衫」，但「衬衫」的视觉依据不足").assertExists()
+            assertEquals(encoded, runBlocking { db.aiPreferenceDao().profile(version)?.rulesJson })
+        } finally {
+            db.clearAllTables()
+        }
+    }
+
+    @Test fun tagFilterSelectsCategoryAndItsChildren() {
+        val app = compose.activity.application as BlitzApp
+        val db = app.aiPreferenceRepository.db
+        val category = "筛选测试穿搭"
+        val child = "筛选测试衬衫"
+        try {
+            runBlocking {
+                db.tagDao().insert(TagEntity(category, id = 901_124, categoryOnly = true))
+                db.tagDao().insert(TagEntity(child, id = 901_125, parentTagName = category))
+            }
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("可用案例 0 · 有证据图 0").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("排除学习标签").performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("确认筛选").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNode(hasSetTextAction()).performTextInput(category)
+            compose.onNodeWithText("$category（含子标签）").performClick()
+            compose.onNodeWithText("确认筛选").performClick()
+            compose.onNodeWithText("排除学习标签 · 已选 2 个").assertExists()
+        } finally {
+            runBlocking {
+                val tagRepository = VideoTagRepository(app, db)
+                tagRepository.deleteTag(child)
+                tagRepository.deleteTag(category)
+            }
+        }
+    }
 
     @Test fun previewRequiresConfigurationAndShowsDataBeforeConfirmation() {
         val app = compose.activity.application as BlitzApp

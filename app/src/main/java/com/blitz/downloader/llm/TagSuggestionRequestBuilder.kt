@@ -136,6 +136,10 @@ object TagSuggestionRequestBuilder {
             appendLine("同一次判断普通标签及是否够「夯」。先判「${it.ordinaryTagName}」，再把这项表现和两张独立标注的门槛参考图比较。")
             appendLine("「$upper」代表最低可接受水准。用户理由：${it.upperReason}")
             appendLine("「$lower」代表接近但仍低于门槛。用户理由：${it.lowerReason}")
+            if (it.supplements.isNotEmpty()) {
+                appendLine("达标与略低的补充样例覆盖不同表现，按各自标注方向作为正例和反例。")
+                it.supplements.forEach { sample -> appendLine("「${sample.label}」的用户理由：${sample.reason}") }
+            }
             it.preferenceRule?.let { rule -> appendLine("用户已启用的辅助偏好：$rule。以两条样例标定实际门槛。") }
             appendLine("先看面容、眼神和清纯神态，再看反差。露肤只作辅助加分。首要表现低于刚达标样例或画面证据不足时，保留成立的普通标签。")
             appendLine("只有「${it.ordinaryTagName}」已存在或本次建议，且实际达到门槛时，才返回夯 [ID: ${it.modifierTagId}]。action 填 add，thresholdTagId 填 ${it.ordinaryTagId}，changeReason 写清相对门槛的具体画面理由。evidenceFrames 只引用当前视频。")

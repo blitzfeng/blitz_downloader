@@ -3,9 +3,12 @@ package com.blitz.downloader.llm.providers
 import com.blitz.downloader.config.AiConnectionConfig
 import com.blitz.downloader.config.AiService
 import com.blitz.downloader.llm.ImagePart
+import com.blitz.downloader.llm.LlmResponseException
 import com.blitz.downloader.llm.MultimodalEvidenceSample
+import com.blitz.downloader.llm.PreferenceLearningRequest
 import com.blitz.downloader.llm.TagSuggestionRequest
 import com.blitz.downloader.llm.TagThresholdRequest
+import com.blitz.downloader.llm.TagThresholdReferenceFrame
 import com.blitz.downloader.llm.TagThresholdSuggestion
 import com.blitz.downloader.llm.TagChangeSuggestions
 import com.blitz.downloader.data.SuggestedTagCodec
@@ -100,21 +103,23 @@ class OpenAiProviderTest {
         assertEquals("面容弱于刚达标样例，贴近 略低样例。", finding.reason)
     }
 
-    @Test fun ordinaryAnalysisCarriesTwoThresholdFramesAndOneAttributedSuggestion() = runBlocking {
+    @Test fun ordinaryAnalysisCarriesThresholdAndSupplementFramesWithOneAttributedSuggestion() = runBlocking {
         val output = """{"visualFeatureProfile":{},"candidates":[{"tagId":7,"tagName":"纯欲","confidence":0.9,"evidenceFrames":[0]},{"tagId":8,"tagName":"夯","confidence":0.8,"evidenceFrames":[0],"action":"add","changeReason":"神态自然，反差达到刚达标样例","thresholdTagId":7}]}"""
         val fixture = Fixture(200, completed(Gson().toJson(output)))
         val request = TagSuggestionRequest(
             ImagePart(byteArrayOf(3), false), emptyList(), "", listOf(TagWordEntry(7, "纯欲"), TagWordEntry(8, "夯")),
             threshold = TagThresholdSuggestion(7, "纯欲", 8, "最低理由", "略低理由",
-                ImagePart(byteArrayOf(1), true), ImagePart(byteArrayOf(2), true), "人工启用规则"),
+                ImagePart(byteArrayOf(1), true), ImagePart(byteArrayOf(2), true), "人工启用规则",
+                listOf(TagThresholdReferenceFrame("略低样例（补充 1）", "出现太短", ImagePart(byteArrayOf(4), true)))),
         )
         val result = fixture.provider.generateTagSuggestion(request).getOrThrow()
         assertEquals(1, fixture.requests.size)
         val body = JsonParser.parseString(fixture.bodies.single()).asJsonObject
         val content = body["input"].asJsonArray[0].asJsonObject["content"].asJsonArray.map { it.asJsonObject }
         assertTrue(content.first()["text"].asString.contains("人工启用规则"))
-        assertEquals(listOf("刚达标样例", "略低样例"), listOf(content[1]["text"].asString, content[3]["text"].asString))
-        assertEquals(listOf("data:image/jpeg;base64,AQ==", "data:image/jpeg;base64,Ag==", "data:image/jpeg;base64,Aw=="),
+        assertTrue(content.first()["text"].asString.contains("出现太短"))
+        assertEquals(listOf("刚达标样例", "略低样例", "略低样例（补充 1）"), listOf(1, 3, 5).map { content[it]["text"].asString })
+        assertEquals(listOf("data:image/jpeg;base64,AQ==", "data:image/jpeg;base64,Ag==", "data:image/jpeg;base64,BA==", "data:image/jpeg;base64,Aw=="),
             content.mapNotNull { it["image_url"]?.asString })
         val candidates = TagChangeSuggestions.checkThreshold(result.candidates, request, emptySet())
         assertEquals(listOf(7L, 8L), candidates.map { it.tagId })
@@ -147,6 +152,40 @@ class OpenAiProviderTest {
         assertSame(available.provider, provider)
         assertEquals(1, limited.requests.size)
         assertEquals(1, available.requests.size)
+    }
+
+    @Test fun learningFailureDetailsDistinguishApiErrorsAndIncompleteResponses() = runBlocking {
+        val examples = listOf(
+            Fixture(400, """{"error":{"message":"私人响应 $KEY"}}""") to "OpenAI 不接受本次请求的参数或格式（HTTP 400）",
+            Fixture(429, """{"error":{"code":"insufficient_quota"}}""") to "OpenAI API 额度不足（HTTP 429）",
+            Fixture(200, """{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}""")
+                to "OpenAI 输出达到 token 上限，未完成生成",
+            Fixture(200, """{"status":"incomplete","incomplete_details":{"reason":"content_filter"}}""")
+                to "OpenAI 内容策略拦截，未完成生成",
+            Fixture(200, """{"status":"incomplete","incomplete_details":{"reason":"私人响应"}}""")
+                to "OpenAI 未完成生成",
+            Fixture(200, """{"status":"completed","output":[{"type":"message","content":[{"type":"refusal","refusal":"私人响应"}]}]}""")
+                to "OpenAI 拒绝了本次请求",
+        )
+        for ((fixture, expected) in examples) {
+            val failure = fixture.provider.learnPreference(PreferenceLearningRequest("合成规则", merging = true))
+                .exceptionOrNull() as LlmResponseException
+            assertEquals(expected, failure.failureDetail)
+        }
+    }
+
+    @Test fun learningKeepsEveryMergeReferenceForSourceValidation() = runBlocking {
+        val cases = (1..9).map { "case-$it" }
+        val payload = """{"rules":[{"scope":"tag","tagIds":[12],"criteria":"标准","positiveSignals":[],
+            "negativeSignals":[],"replacementConditions":[],"coexistenceConditions":[],"sourceNodeIds":["node"],
+            "representativeCaseIds":${Gson().toJson(cases)},"insufficientEvidence":true}]}"""
+        val fixture = Fixture(200, completed(Gson().toJson(payload)))
+        val response = fixture.provider.learnPreference(PreferenceLearningRequest("子节点", merging = true)).getOrThrow()
+        assertEquals(cases, response.rules.single().representativeCaseIds)
+        assertTrue(fixture.bodies.single().contains("最多保留 8 个"))
+
+        val extraction = fixture.provider.learnPreference(PreferenceLearningRequest("叶子节点"))
+        assertEquals("模型返回的代表案例数超过上限", (extraction.exceptionOrNull() as LlmResponseException).failureDetail)
     }
 
     @Test fun providerRefusalDoesNotSendToNextProvider() = runBlocking {

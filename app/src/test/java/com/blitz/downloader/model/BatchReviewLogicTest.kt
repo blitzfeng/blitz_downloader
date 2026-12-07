@@ -5,7 +5,6 @@ import com.blitz.downloader.data.db.AiTagSuggestionPendingEntity
 import com.blitz.downloader.data.db.DownloadedVideoEntity
 import com.blitz.downloader.data.db.TagEntity
 import com.blitz.downloader.viewmodel.BatchTagReviewUiState
-import com.blitz.downloader.viewmodel.TagEditFilter
 import com.blitz.downloader.viewmodel.TagReviewGroup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -134,25 +133,6 @@ class BatchReviewLogicTest {
 
         val expectedIds = listOf("latest_1", "prev_unlabeled")
         assertEquals(expectedIds, merged.map { it.awemeId })
-    }
-
-    @Test
-    fun filterVideosByEditCount_filtersCorrectly() {
-        val videos = listOf(
-            createFakeVideo("v1", tagEditCount = 0),
-            createFakeVideo("v2", tagEditCount = 1),
-            createFakeVideo("v3", tagEditCount = 0),
-            createFakeVideo("v4", tagEditCount = 5),
-        )
-
-        val all = BatchReviewLogic.filterVideosByEditCount(videos, TagEditFilter.ALL)
-        assertEquals(listOf("v1", "v2", "v3", "v4"), all.map { it.awemeId })
-
-        val unedited = BatchReviewLogic.filterVideosByEditCount(videos, TagEditFilter.UNEDITED)
-        assertEquals(listOf("v1", "v3"), unedited.map { it.awemeId })
-
-        val edited = BatchReviewLogic.filterVideosByEditCount(videos, TagEditFilter.EDITED)
-        assertEquals(listOf("v2", "v4"), edited.map { it.awemeId })
     }
 
     @Test

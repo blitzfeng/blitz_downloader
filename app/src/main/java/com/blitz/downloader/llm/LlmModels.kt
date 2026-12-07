@@ -44,7 +44,10 @@ data class TagThresholdSuggestion(
     val upperFrame: ImagePart,
     val lowerFrame: ImagePart,
     val preferenceRule: String? = null,
+    val supplements: List<TagThresholdReferenceFrame> = emptyList(),
 )
+
+data class TagThresholdReferenceFrame(val label: String, val reason: String, val frame: ImagePart)
 
 /** 一次 AI 建议标签请求的完整输入。 */
 data class TagSuggestionRequest(

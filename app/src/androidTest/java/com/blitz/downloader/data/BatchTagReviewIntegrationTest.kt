@@ -13,8 +13,10 @@ import com.blitz.downloader.config.AppSettings
 import com.blitz.downloader.BlitzApp
 import com.blitz.downloader.activity.BatchTagReviewActivity
 import com.blitz.downloader.data.db.*
+import com.blitz.downloader.llm.TagCandidate
 import com.blitz.downloader.viewmodel.BatchTagReviewViewModel
 import com.google.gson.Gson
+import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +49,7 @@ class BatchTagReviewIntegrationTest {
 
     @After fun cleanup() { scenario?.close(); db.clearAllTables() }
 
-    private fun seed(allFailed: Boolean = false) = runBlocking {
+    private fun seed(allFailed: Boolean = false, reason: String? = null) = runBlocking {
         val videos = listOf(video("success"), video("failure"), video("empty"), video("edited", 1), video("image", media = "image"))
         videos.forEach { db.downloadedVideoDao().insert(it) }
         val batchId = db.downloadBatchDao().insert(DownloadBatchEntity(createdAtMillis = 1, awemeIds = videos.joinToString("|") { it.awemeId }))
@@ -60,8 +62,12 @@ class BatchTagReviewIntegrationTest {
                 suggestedTags = if (!allFailed && v.awemeId == "success") "review-a|review-b" else "")
         })
         if (!allFailed) {
+            val suggestion = if (reason == null) "901:0.9|902:0.8" else SuggestedTagCodec.encode(listOf(
+                TagCandidate(901, .9f, changeReason = reason, thresholdTagId = 902),
+                TagCandidate(902, .8f),
+            ))
             db.videoAiAnalysisDao().insert(VideoAiAnalysisEntity(id = 100, awemeId = "success", provider = "test", model = "test",
-                profileVersion = 1, suggestedTagIds = "901:0.9|902:0.8", succeeded = true, createdAtMillis = 1))
+                profileVersion = 1, suggestedTagIds = suggestion, succeeded = true, createdAtMillis = 1))
             db.aiTagSuggestionPendingDao().upsert(AiTagSuggestionPendingEntity("success", 100, "review-a|review-b", 1))
         }
     }
@@ -88,12 +94,9 @@ class BatchTagReviewIntegrationTest {
     @Test fun validation_automaticallyMarksAfterConfirmationAndRechecksAfterSave() {
         seed(); seedExclusiveRules(); open()
         compose.onNodeWithTag("review_validate").assertIsNotEnabled()
-        act { it.setEditFilter(com.blitz.downloader.viewmodel.TagEditFilter.EDITED) }
-        compose.waitUntil(10_000) { vm.uiState.value.groups.isEmpty() }
         assertFalse(vm.uiState.value.canValidateTags)
         act { it.validateTags() }
         assertTrue(vm.uiState.value.conflictingVideoIds.isEmpty())
-        act { it.setEditFilter(com.blitz.downloader.viewmodel.TagEditFilter.ALL) }
         compose.waitUntil(10_000) { vm.uiState.value.groups.size == 2 }
         act { it.confirmGroup("review-a") }
         assertFalse(vm.uiState.value.isReviewCompleted)
@@ -123,9 +126,8 @@ class BatchTagReviewIntegrationTest {
         compose.onNodeWithTag("review_list").performScrollToNode(hasTestTag("review_all"))
         compose.onNodeWithTag("review_all_success").assert(conflict.not())
         screenshot("validation-corrected")
-        // 标签配置变更也必须重新读取，且不受修改次数显示筛选影响。
+        // 标签配置变更后，包含已编辑视频的校验范围也应读取最新规则。
         runBlocking { db.tagDao().updateIsExclusive("exclusive", false) }
-        act { it.setEditFilter(com.blitz.downloader.viewmodel.TagEditFilter.UNEDITED) }
         act { it.validateTags() }
         assertTrue(vm.uiState.value.conflictingVideoIds.isEmpty())
     }
@@ -204,11 +206,7 @@ class BatchTagReviewIntegrationTest {
         seed(); open()
         assertEquals(setOf("success", "failure", "empty"), vm.uiState.value.allVideos.map { it.awemeId }.toSet())
         compose.onNodeWithTag("review_all").assertDoesNotExist()
-        scenario!!.onActivity { vm.setEditFilter(com.blitz.downloader.viewmodel.TagEditFilter.EDITED) }
-        compose.waitUntil(10_000) { vm.uiState.value.groups.isEmpty() }
         assertFalse(vm.uiState.value.isReviewCompleted)
-        compose.onNodeWithTag("review_all").assertDoesNotExist()
-        scenario!!.onActivity { vm.setEditFilter(com.blitz.downloader.viewmodel.TagEditFilter.ALL) }
         compose.waitUntil(10_000) { vm.uiState.value.groups.size == 2 }
         compose.onNodeWithTag("review_list").performScrollToNode(hasTestTag("review_group_review-a"))
         compose.onNodeWithTag("review_group_review-a").assertExists()
@@ -249,6 +247,66 @@ class BatchTagReviewIntegrationTest {
         act { it.undoGroup("review-a") }
         assertFalse(vm.uiState.value.isReviewCompleted)
         compose.onNodeWithTag("review_all").assertDoesNotExist()
+    }
+
+    @Test fun compactReasonsQuickTagsAndSingleVideoDeletion() {
+        val reason = "画面判断依据需要完整保留。".repeat(14)
+        seed(reason = reason)
+        val local = kotlin.io.path.createTempDirectory(BlitzApp.instance.cacheDir.toPath(), "review-delete-").toFile()
+        val targetFile = File(local, "one.mp4").apply { writeText("目标") }
+        val otherFile = File(local, "another.mp4").apply { writeText("保留") }
+        val sharedCover = File(local, "shared.jpg").apply { writeText("共同封面") }
+        try {
+            runBlocking {
+                val videos = db.downloadedVideoDao()
+                videos.update(videos.getByAwemeId("success")!!.copy(filePath = targetFile.path, coverPath = sharedCover.path))
+                videos.update(videos.getByAwemeId("failure")!!.copy(filePath = otherFile.path, coverPath = sharedCover.path))
+                db.tagDao().insert(TagEntity("外观分类", id = 903, categoryOnly = true))
+                db.tagDao().updateParentTagName("review-a", "外观分类")
+                db.tagDao().insert(TagEntity("额外标签", id = 904))
+            }
+            open()
+            compose.onNodeWithText("未打标 (0次)").assertDoesNotExist()
+            compose.onNodeWithText("已打标 (≥1次)").assertDoesNotExist()
+            compose.onNodeWithText(reason, substring = true).assertDoesNotExist()
+            compose.onNodeWithText("查看理由").performClick()
+            compose.onNodeWithTag("review_reason_text").assertTextContains(reason, substring = true)
+            compose.onNodeWithText(BlitzApp.instance.getString(android.R.string.ok)).performClick()
+            act { it.confirmGroup("review-a") }
+            act { it.confirmGroup("review-b") }
+
+            fun editResult(id: String) {
+                compose.onNodeWithTag("review_list").performScrollToNode(hasTestTag("review_all_$id"))
+                compose.onNode(hasText("修改标签") and hasAnyAncestor(hasTestTag("review_all_$id"))).performClick()
+            }
+            editResult("failure")
+            compose.onNodeWithText("外观分类").assertExists()
+            compose.onNodeWithTag("review_quick_tag_外观分类").assertDoesNotExist()
+            compose.onNodeWithTag("review_quick_tag_额外标签").performClick()
+            compose.onNodeWithText("保存").performClick()
+            compose.waitUntil(10_000) { vm.uiState.value.videoExistingTags["failure"] == setOf("额外标签") }
+
+            editResult("success")
+            compose.onNodeWithTag("review_delete_video").performClick()
+            compose.onNodeWithTag("review_delete_cancel").performClick()
+            assertTrue(targetFile.isFile)
+            compose.onNodeWithTag("review_delete_video").performClick()
+            compose.onNodeWithTag("review_delete_confirm").performClick()
+            compose.waitUntil(10_000) { vm.uiState.value.busyAction == null &&
+                vm.uiState.value.sessionVideos.none { it.awemeId == "success" } }
+            assertFalse(targetFile.exists())
+            assertTrue(otherFile.isFile)
+            assertTrue(sharedCover.isFile)
+            runBlocking {
+                assertNull(db.downloadedVideoDao().getByAwemeId("success"))
+                assertEquals(setOf("empty", "failure"), db.batchAnalysisDao().items("session").map { it.awemeId }.toSet())
+            }
+            scenario?.close()
+            open()
+            assertEquals(setOf("empty", "failure"), vm.uiState.value.sessionVideos.map { it.awemeId }.toSet())
+        } finally {
+            local.deleteRecursively()
+        }
     }
 
     private fun screenshot(name: String) {

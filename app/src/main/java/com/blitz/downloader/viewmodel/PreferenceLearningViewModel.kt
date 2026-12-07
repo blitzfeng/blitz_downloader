@@ -8,6 +8,7 @@ import com.blitz.downloader.data.PreferenceOverview
 import com.blitz.downloader.data.PreferencePlanPreview
 import com.blitz.downloader.data.PreferenceReview
 import com.blitz.downloader.data.PreferenceSourceReview
+import com.blitz.downloader.data.db.TagEntity
 import com.blitz.downloader.model.PreferenceRuleOverride
 import com.blitz.downloader.service.PreferenceLearningService
 import kotlinx.coroutines.CancellationException
@@ -27,6 +28,8 @@ class PreferenceLearningViewModel(app: Application) : AndroidViewModel(app) {
         val preview: PreferencePlanPreview? = null,
         val review: PreferenceReview? = null,
         val sourceDescriptions: Map<String, PreferenceSourceReview> = emptyMap(),
+        val filterTags: List<TagEntity>? = null,
+        val excludedTagIds: Set<Long> = emptySet(),
         val configured: Boolean = false,
         val busy: Boolean = false,
         val message: String? = null,
@@ -43,8 +46,16 @@ class PreferenceLearningViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh() = action { readOverview() }
 
+    fun openTagFilter() = action {
+        mutable.value = mutable.value.copy(filterTags = repository.learningTags())
+    }
+
+    fun closeTagFilter(excludedTagIds: Set<Long> = mutable.value.excludedTagIds) {
+        mutable.value = mutable.value.copy(filterTags = null, excludedTagIds = excludedTagIds)
+    }
+
     fun plan() = action {
-        mutable.value = mutable.value.copy(preview = repository.createPlan())
+        mutable.value = mutable.value.copy(preview = repository.createPlan(mutable.value.excludedTagIds))
     }
 
     fun closePlan() { mutable.value = mutable.value.copy(preview = null) }
@@ -77,9 +88,10 @@ class PreferenceLearningViewModel(app: Application) : AndroidViewModel(app) {
         mutable.value = mutable.value.copy(sourceDescriptions = mutable.value.sourceDescriptions + descriptions)
     }
 
-    fun edit(version: Long, key: String, edit: PreferenceRuleOverride) = action {
+    fun edit(version: Long, key: String, edit: PreferenceRuleOverride, onSaved: () -> Unit = {}) = action {
         repository.editRule(version, key, edit)
         mutable.value = mutable.value.copy(review = repository.review(version))
+        onSaved()
     }
 
     fun activate(version: Long) = action {
@@ -87,6 +99,12 @@ class PreferenceLearningViewModel(app: Application) : AndroidViewModel(app) {
         mutable.value = mutable.value.copy(review = repository.review(version))
         readOverview()
         check(success) { "请检查待核实规则是否已确认，并确认版本仍兼容当前资料" }
+    }
+
+    fun recoverThresholdOnlyVersion(version: Long) = action {
+        check(repository.recoverThresholdOnlyVersion(version)) { "无法确认只有门槛样例发生变化，请用当前资料生成新草稿" }
+        mutable.value = mutable.value.copy(review = repository.review(version))
+        readOverview()
     }
 
     fun clearMessage() { mutable.value = mutable.value.copy(message = null) }

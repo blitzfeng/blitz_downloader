@@ -7,9 +7,24 @@ internal data class TagThresholdInput(
     val lower: ThresholdReference,
     val candidates: List<String>,
     val preferenceRule: String? = null,
-)
+    val supplements: ThresholdSupplements? = null,
+) {
+    val references get() = mapOf(ThresholdComparison.UPPER to upper, ThresholdComparison.LOWER to lower) +
+        (supplements?.byCode()).orEmpty()
+}
 
 internal data class ThresholdReference(val videoId: String, val reason: String)
+
+internal data class ThresholdSupplements(
+    val upper: List<ThresholdReference> = emptyList(),
+    val lower: List<ThresholdReference> = emptyList(),
+) {
+    val all get() = upper + lower
+    fun byCode(): Map<String, ThresholdReference> = buildMap {
+        upper.forEachIndexed { index, sample -> put("upper-extra-${index + 1}", sample) }
+        lower.forEachIndexed { index, sample -> put("lower-extra-${index + 1}", sample) }
+    }
+}
 
 internal enum class ThresholdVerdict(val wire: String) {
     REACHES("reaches_threshold"),
@@ -49,6 +64,8 @@ internal object ThresholdComparison {
     const val MODIFIER = "夯"
     const val MAX_CANDIDATES = 16
     const val MAX_REASON = 500
+    const val MAX_SUPPLEMENTS_PER_SIDE = 2
+    const val MAX_COMPARISON_IMAGES = 8
     const val UPPER = "upper"
     const val LOWER = "lower"
     const val UPPER_LABEL = "刚达标样例"
@@ -62,8 +79,12 @@ internal object ThresholdComparison {
     fun imageLabel(code: String): String = when (code) {
         UPPER -> UPPER_LABEL
         LOWER -> LOWER_LABEL
+        "upper-extra-1", "upper-extra-2" -> "$UPPER_LABEL（补充 ${code.last()}）"
+        "lower-extra-1", "lower-extra-2" -> "$LOWER_LABEL（补充 ${code.last()}）"
         else -> "候选 $code"
     }
+
+    fun isSupplement(code: String) = code in setOf("upper-extra-1", "upper-extra-2", "lower-extra-1", "lower-extra-2")
 
     fun describeReferences(reason: String): String = legacyReference.replace(reason) {
         if (it.groupValues[1].equals(UPPER, ignoreCase = true)) UPPER_LABEL else LOWER_LABEL

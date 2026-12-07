@@ -47,6 +47,10 @@ interface VideoTagDao {
     @Query("SELECT awemeId FROM video_tags WHERE tagName = :tagName")
     suspend fun getAwemeIdsByTag(tagName: String): List<String>
 
+    @Query("""SELECT t.awemeId FROM video_tags t WHERE t.tagName = :tagName AND EXISTS
+        (SELECT 1 FROM video_tags m WHERE m.awemeId = t.awemeId AND m.tagName = :required)""")
+    suspend fun getAwemeIdsWithBothTags(tagName: String, required: String): List<String>
+
     @Query("SELECT COUNT(*) FROM video_tags WHERE tagName = :tagName")
     suspend fun countByTag(tagName: String): Int
 

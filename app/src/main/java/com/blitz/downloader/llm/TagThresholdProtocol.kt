@@ -13,23 +13,31 @@ internal data class TagThresholdRequest(
     val lowerReason: String,
     val images: Map<String, List<ImagePart>>,
     val preferenceRule: String? = null,
+    val supplementReasons: Map<String, String> = emptyMap(),
 ) {
     val counts = images.mapValues { it.value.size }
+    val candidateCodes get() = images.keys - setOf(ThresholdComparison.UPPER, ThresholdComparison.LOWER) - supplementReasons.keys
 
     init {
-        val codes = images.keys - setOf(ThresholdComparison.UPPER, ThresholdComparison.LOWER)
         require(ThresholdComparison.UPPER in images && ThresholdComparison.LOWER in images)
-        require(codes.size in 1..2 && codes.all { it.matches(Regex("0[1-9]|1[0-6]")) })
-        require(counts.values.all { it in 1..2 } && counts.values.sum() <= 8)
+        require(supplementReasons.keys.all { ThresholdComparison.isSupplement(it) && counts[it] == 1 })
+        require(candidateCodes.size in 1..2 && candidateCodes.all { it.matches(Regex("0[1-9]|1[0-6]")) })
+        require(counts.values.all { it in 1..2 } && counts.values.sum() <= ThresholdComparison.MAX_COMPARISON_IMAGES)
     }
 
     fun prompt(): String = buildString {
         val upper = ThresholdComparison.UPPER_LABEL
         val lower = ThresholdComparison.LOWER_LABEL
-        appendLine("对照用户的两条样例，独立判断每条候选的「$tagName」表现是否达到「夯」门槛。")
+        appendLine("对照用户的门槛样例，独立判断每条候选的「$tagName」表现是否达到「夯」门槛。")
         if (description.isNotBlank()) appendLine("标签描述：$description")
         appendLine("「$upper」代表最低可接受水准。用户理由：${ThresholdComparison.describeReferences(upperReason)}")
         appendLine("「$lower」代表接近门槛但仍未达标的水准。用户理由：${ThresholdComparison.describeReferences(lowerReason)}")
+        if (supplementReasons.isNotEmpty()) {
+            appendLine("补充样例用于理解不同表现下的同一条门槛。刚达标补充为正例，略低补充为反例。")
+            supplementReasons.forEach { (code, reason) ->
+                appendLine("「${ThresholdComparison.imageLabel(code)}」的用户理由：${ThresholdComparison.describeReferences(reason)}")
+            }
+        }
         appendLine("先根据两条理由确定用户优先看的表现，再找出候选和样例的具体差异。用户列为首要条件的表现低于「$upper」时，其他加分只记录在理由中。")
         if (tagName == "纯欲") {
             appendLine("比较纯欲时，先看面容、眼神和清纯神态，再看穿搭、身材和姿态带出的反差。露肤程度只作为辅助加分。")
@@ -64,7 +72,7 @@ internal object TagThresholdProtocol {
 
     fun parse(text: String, request: TagThresholdRequest): List<ThresholdFinding> {
         val rows = JsonParser.parseString(text).asJsonObject.getAsJsonArray("items")
-        val expected = request.counts.keys - setOf(ThresholdComparison.UPPER, ThresholdComparison.LOWER)
+        val expected = request.candidateCodes
         val results = rows.map { node ->
             val row = node.asJsonObject
             val code = row.getAsJsonPrimitive("code").also { require(it.isString) }.asString

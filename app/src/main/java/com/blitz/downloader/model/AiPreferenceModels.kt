@@ -41,6 +41,10 @@ data class PreferenceManifest(
     val strategyVersion: Int,
     val overrides: Map<String, PreferenceRuleOverride> = emptyMap(),
     val tracksThresholdCases: Boolean? = null,
+    val excludedTagIds: Set<Long>? = null,
+    val ordinaryCaseHashes: Map<String, String>? = null,
+    val thresholdReferenceHashes: Map<Long, String>? = null,
+    val staleThresholdTagIds: Set<Long>? = null,
 )
 
 data class PreferenceRule(
@@ -56,10 +60,23 @@ data class PreferenceRule(
     val insufficientEvidence: Boolean,
 ) {
     val scopeKey: String get() = "$scope:${tagIds.joinToString(",")}"
-    val body: String get() = (listOf(criteria) + positiveSignals + negativeSignals +
-        replacementConditions + coexistenceConditions).joinToString("\n")
+    val content: PreferenceRuleContent get() = PreferenceRuleContent(
+        criteria, positiveSignals, negativeSignals, replacementConditions, coexistenceConditions,
+    )
+    val body: String get() = content.body
 
     fun covers(decision: ThresholdPreferenceDecision): Boolean = scope == "threshold" && tagIds == decision.tagIds
+}
+
+data class PreferenceRuleContent(
+    val criteria: String,
+    val positiveSignals: List<String> = emptyList(),
+    val negativeSignals: List<String> = emptyList(),
+    val replacementConditions: List<String> = emptyList(),
+    val coexistenceConditions: List<String> = emptyList(),
+) {
+    val body: String get() = (listOf(criteria) + positiveSignals + negativeSignals +
+        replacementConditions + coexistenceConditions).joinToString("\n")
 }
 
 data class PreferenceRuleCoverage(
@@ -74,7 +91,11 @@ data class PreferenceRuleOverride(
     val text: String? = null,
     val enabled: Boolean = true,
     val reviewed: Boolean = false,
-)
+    val content: PreferenceRuleContent? = null,
+) {
+    val editedContent: PreferenceRuleContent? get() = content ?: text?.let { PreferenceRuleContent(it) }
+    val body: String? get() = content?.body ?: text
+}
 
 data class PreferenceProvider(val providerId: String, val modelId: String)
 

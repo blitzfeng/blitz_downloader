@@ -16,7 +16,7 @@ open class BlitzApp : Application() {
 
     val cameraVideoOrganizer by lazy { com.blitz.downloader.data.CameraVideoOrganizer(this) }
 
-    val aiPreferenceRepository by lazy { AiPreferenceRepository(this) }
+    open val aiPreferenceRepository by lazy { AiPreferenceRepository(this) }
 
     internal val tagThresholdRepository by lazy {
         com.blitz.downloader.data.TagThresholdRepository(this, database, videoTagRepository)

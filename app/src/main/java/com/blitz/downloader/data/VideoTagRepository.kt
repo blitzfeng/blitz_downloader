@@ -352,6 +352,7 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         analysisId: Long? = null,
         captureDiff: Boolean = true,
         thresholdBelow: Boolean = false,
+        thresholdPositiveTag: String? = null,
     ): Boolean = db.withTransaction {
         val excluded = getCategoryOnlyTags()
         val normalized = assignable(tagNames, excluded)
@@ -366,20 +367,19 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         val modifier = ThresholdComparison.MODIFIER
         val scope = analysisId?.let { thresholdScope(awemeId, it) }
         val applicableDecisions = (diff + decisions).filterKeys { name ->
-            name !in excluded && !(scope != null && name == modifier && modifier !in normalized && modifier !in before)
+            name !in excluded && !(scope != null && name == modifier)
         }
         if (applicableDecisions.isNotEmpty()) {
             backfillTagIds()
             preferenceCases.update(awemeId, applicableDecisions, analysisId)
         }
         if (scope != null && scope.tagName in normalized) {
-            val addsModifier = modifier in normalized &&
-                (modifier !in before || decisions[modifier]?.first == PreferenceJudgment.POSITIVE)
-            if (addsModifier || (thresholdBelow && modifier !in normalized)) {
+            val attributed = modifier in normalized && thresholdPositiveTag == scope.tagName
+            if (attributed || (thresholdBelow && modifier !in normalized)) {
                 db.tagThresholdDao().saveLearningExamples(listOf(
-                    TagThresholdLearningExample(scope.id, awemeId, TagThresholdLearningExample.REVIEW, addsModifier, ""),
+                    TagThresholdLearningExample(scope.id, awemeId, TagThresholdLearningExample.REVIEW, attributed, ""),
                 ))
-                sourceInvalidation.thresholdCasesChanged(setOf(awemeId))
+                sourceInvalidation.thresholdCasesChanged(scope.id, setOf(awemeId))
             }
         }
         changed

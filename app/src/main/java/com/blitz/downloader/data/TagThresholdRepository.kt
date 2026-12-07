@@ -20,6 +20,7 @@ import com.blitz.downloader.model.ThresholdComparison
 import com.blitz.downloader.model.ThresholdFinding
 import com.blitz.downloader.model.ThresholdReference
 import com.blitz.downloader.model.ThresholdStep
+import com.blitz.downloader.model.ThresholdSupplements
 import com.blitz.downloader.model.ThresholdVerdict
 import com.blitz.downloader.service.AiWorkGate
 import com.blitz.downloader.util.DownloadedMediaFileManager
@@ -60,15 +61,21 @@ internal class TagThresholdRepository(
         ThresholdReference(it.videoId, it.reason)
     }
 
+    suspend fun supplements(tagId: Long): ThresholdSupplements = dao.references(tagId).toSupplements()
+
     suspend fun choices(tagName: String): List<ThresholdVideo> = withContext(Dispatchers.IO) {
-        tags.getVideosByTag(tagName).filter { it.mediaType == "video" }.map(::video).filter { it.file != null }
+        val (videos, marked) = db.withTransaction {
+            tags.getVideosByTag(tagName) to db.videoTagDao().getAwemeIdsWithBothTags(tagName, ThresholdComparison.MODIFIER).toSet()
+        }
+        videos.map { video(it).copy(hasModifier = it.awemeId in marked) }.filter { it.file != null }
     }
 
     suspend fun videos(ids: List<String>): List<ThresholdVideo> = withContext(Dispatchers.IO) {
         ids.distinct().chunked(500).flatMap { batch -> db.downloadedVideoDao().getByAwemeIds(batch) }.map(::video)
     }
 
-    suspend fun saveExamples(examples: TagThresholdExamples, excellent: List<ThresholdReference>? = null) = withContext(Dispatchers.IO) {
+    suspend fun saveExamples(examples: TagThresholdExamples, excellent: List<ThresholdReference>? = null,
+        supplements: ThresholdSupplements? = null) = withContext(Dispatchers.IO) {
         db.withTransaction {
             val tag = requireTag(examples.tagId)
             val upper = examples.upperReason.trim()
@@ -83,16 +90,33 @@ internal class TagThresholdRepository(
             val revised = examples.copy(upperReason = upper, lowerReason = lower)
             val previous = dao.examples(tag.id)
             val oldExcellent = this@TagThresholdRepository.excellent(tag.id)
-            val optional = (excellent ?: oldExcellent).map { it.copy(reason = it.reason.trim()) }.sortedBy { it.videoId }
-            require(optional.size <= 2 && optional.distinctBy { it.videoId }.size == optional.size) { "最多选择两条不同的优秀案例" }
-            require(optional.none { it.videoId in setOf(revised.upperVideoId, revised.lowerVideoId) }) {
-                "优秀案例请选择门槛样例以外的视频"
-            }
-            for (case in optional) {
+            val oldSupplements = this@TagThresholdRepository.supplements(tag.id)
+            fun normalize(items: List<ThresholdReference>) = items.map { it.copy(reason = it.reason.trim()) }.sortedBy { it.videoId }
+            val optional = normalize(excellent ?: oldExcellent)
+            val extra = supplements?.let { ThresholdSupplements(normalize(it.upper), normalize(it.lower)) } ?: oldSupplements
+            require(optional.size <= 2) { "最多选择两条优秀案例" }
+            val limit = ThresholdComparison.MAX_SUPPLEMENTS_PER_SIDE
+            require(extra.upper.size <= limit && extra.lower.size <= limit) { "刚达标和略低各最多补充 $limit 条" }
+            val optionalIds = (optional + extra.all).map { it.videoId }
+            val allIds = optionalIds + listOf(revised.upperVideoId, revised.lowerVideoId)
+            require(allIds.distinct().size == allIds.size) { "每个样例请选择不同的视频" }
+            for (case in optional + extra.all) {
                 require(case.reason.length in 1..ThresholdComparison.MAX_REASON && usableExample(case.videoId, tag.tagName)) {
-                    "优秀案例需要有这个普通标签、视频可播放并填好理由"
+                    "可选样例需要有这个普通标签、视频可播放并填好理由"
                 }
             }
+            suspend fun requirePolarity(newIds: List<String>, previousIds: List<String>, positive: Boolean) {
+                for (videoId in newIds - previousIds.toSet()) {
+                    require((ThresholdComparison.MODIFIER in tags.getTagsForVideo(videoId)) == positive) {
+                        if (positive) "新选的刚达标样例需要同时带有「夯」" else "新选的略低样例需要尚未标为「夯」"
+                    }
+                }
+            }
+            // 已保存的旧基准可以继续使用和修改理由。
+            requirePolarity(listOf(revised.upperVideoId), listOfNotNull(previous?.upperVideoId), true)
+            requirePolarity(listOf(revised.lowerVideoId), listOfNotNull(previous?.lowerVideoId), false)
+            requirePolarity(extra.upper.map { it.videoId }, oldSupplements.upper.map { it.videoId }, true)
+            requirePolarity(extra.lower.map { it.videoId }, oldSupplements.lower.map { it.videoId }, false)
             val changed = mutableSetOf<String>()
             if (previous != revised) {
                 dao.saveExamples(revised)
@@ -105,15 +129,24 @@ internal class TagThresholdRepository(
                 })
                 changed += (optional + oldExcellent).map { it.videoId }
             }
-            PreferenceSourceInvalidation(db).thresholdCasesChanged(changed)
+            if (extra != oldSupplements) {
+                dao.deleteSupplements(tag.id)
+                dao.saveLearningExamples(extra.upper.map {
+                    TagThresholdLearningExample(tag.id, it.videoId, TagThresholdLearningExample.UPPER_EXTRA, true, it.reason)
+                } + extra.lower.map {
+                    TagThresholdLearningExample(tag.id, it.videoId, TagThresholdLearningExample.LOWER_EXTRA, false, it.reason)
+                })
+                changed += (extra.all + oldSupplements.all).map { it.videoId }
+            }
+            PreferenceSourceInvalidation(db).thresholdCasesChanged(tag.id, changed, referenceChanged = true)
         }
     }
 
     suspend fun prepare(tagId: Long, ids: List<String>): ThresholdPreparation = withContext(Dispatchers.IO) {
-        prepare(requireTag(tagId), ids, dao.examples(tagId))
+        prepare(requireTag(tagId), ids, dao.examples(tagId), supplements(tagId))
     }
 
-    private suspend fun prepare(tag: TagEntity, ids: List<String>, examples: TagThresholdExamples?): ThresholdPreparation {
+    private suspend fun prepare(tag: TagEntity, ids: List<String>, examples: TagThresholdExamples?, supplements: ThresholdSupplements): ThresholdPreparation {
         val unique = ids.distinct()
         val videos = videos(unique).associateBy { it.id }
         val tagsByVideo = unique.chunked(500).fold(mutableMapOf<String, List<String>>()) { map, batch ->
@@ -124,11 +157,12 @@ internal class TagThresholdRepository(
         var mismatched = 0
         var alreadyMarked = 0
         var reference = 0
+        val referenceIds = listOfNotNull(examples?.upperVideoId, examples?.lowerVideoId) + supplements.all.map { it.videoId }
         for (id in unique) {
             val existingTags = tagsByVideo[id].orEmpty()
             when {
                 videos[id]?.file == null -> missing++
-                id == examples?.upperVideoId || id == examples?.lowerVideoId -> reference++
+                id in referenceIds -> reference++
                 tag.tagName !in existingTags -> mismatched++
                 ThresholdComparison.MODIFIER in existingTags -> alreadyMarked++
                 else -> eligible.add(id)
@@ -145,7 +179,8 @@ internal class TagThresholdRepository(
         db.withTransaction {
             val tag = requireTag(tagId)
             val examples = checkNotNull(dao.examples(tagId)) { "请先保存两条门槛样例" }
-            val prep = prepare(tag, ids, examples)
+            val supplements = supplements(tag.id)
+            val prep = prepare(tag, ids, examples, supplements)
             check(prep.hasExamples) { "有门槛样例已失效，请更换后重试" }
             check(prep.eligible.size in 1..ThresholdComparison.MAX_CANDIDATES) { "请选择 1 至 16 条符合条件的视频" }
             val model = checkNotNull(configuredModel()) { "请在设置中配置 OpenAI 图片分析模型" }
@@ -158,6 +193,7 @@ internal class TagThresholdRepository(
                 lower = ThresholdReference(examples.lowerVideoId, examples.lowerReason),
                 candidates = prep.eligible.sorted(),
                 preferenceRule = modifierId?.let { AiPreferenceRepository(context, db).thresholdRule(tag.id, it) },
+                supplements = supplements.takeIf { it.all.isNotEmpty() },
             )
             val id = UUID.randomUUID().toString()
             dao.saveReview(TagThresholdReview(id, tag.id, tag.tagName, System.currentTimeMillis(), gson.toJson(input)))
@@ -195,8 +231,7 @@ internal class TagThresholdRepository(
 
     private suspend fun freezeFrames(review: ThresholdReviewState): Map<String, List<ImagePart>> {
         val sources = ThresholdComparison.codes(review.input.candidates.size).zip(review.input.candidates) +
-            (ThresholdComparison.UPPER to review.input.upper.videoId) +
-            (ThresholdComparison.LOWER to review.input.lower.videoId)
+            review.input.references.map { (code, sample) -> code to sample.videoId }
         val local = videos(sources.map { it.second }).associateBy { it.id }
         val alreadyCompared = review.steps.isNotEmpty()
         return sources.associate { (code, id) ->
@@ -229,9 +264,18 @@ internal class TagThresholdRepository(
             }
         }
         if (findings.size == codes.size) return ThresholdStep(findings)
+        val extras = review.input.supplements?.byCode().orEmpty().filterKeys { !snapshots[it].isNullOrEmpty() }
+        if (extras.isNotEmpty()) {
+            val candidateLimit = if (extras.size <= ThresholdComparison.MAX_SUPPLEMENTS_PER_SIDE) 2 else 1
+            for ((code, captured) in images.toMap()) {
+                images[code] = captured.take(if (code in codes) candidateLimit else 1)
+            }
+            extras.keys.forEach { code -> images[code] = snapshots.getValue(code).take(1) }
+        }
         val request = TagThresholdRequest(
             review.row.tagName, review.input.description,
             review.input.upper.reason, review.input.lower.reason, images, review.input.preferenceRule,
+            extras.mapValues { it.value.reason },
         )
         val remote = withTimeoutOrNull(78_000) { provider.compareThreshold(request) }
             ?: return ThresholdStep(error = "请求超时")
@@ -289,7 +333,7 @@ internal class TagThresholdRepository(
                 TagThresholdLearningExample(tag.id, videoId, TagThresholdLearningExample.REVIEW, false, "")
             }
             dao.saveLearningExamples(feedback)
-            PreferenceSourceInvalidation(db).thresholdCasesChanged(feedback.mapTo(mutableSetOf()) { it.videoId })
+            PreferenceSourceInvalidation(db).thresholdCasesChanged(tag.id, feedback.mapTo(mutableSetOf()) { it.videoId })
             dao.saveReview(row.copy(approvedJson = gson.toJson(eligible), belowJson = gson.toJson(negatives)))
             ThresholdApproval(eligible.size, choices.size - eligible.size)
         }
@@ -327,7 +371,12 @@ internal class TagThresholdRepository(
     }
 }
 
-internal data class ThresholdVideo(val id: String, val title: String, val file: File?, val cover: File?)
+internal data class ThresholdVideo(val id: String, val title: String, val file: File?, val cover: File?, val hasModifier: Boolean = false)
+
+internal fun List<TagThresholdLearningExample>.toSupplements() = ThresholdSupplements(
+    filter { it.kind == TagThresholdLearningExample.UPPER_EXTRA }.map { ThresholdReference(it.videoId, it.reason) },
+    filter { it.kind == TagThresholdLearningExample.LOWER_EXTRA }.map { ThresholdReference(it.videoId, it.reason) },
+)
 
 internal data class ThresholdPreparation(
     val eligible: List<String>, val missing: Int, val mismatched: Int, val alreadyMarked: Int,

@@ -11,6 +11,8 @@ import androidx.test.espresso.matcher.ViewMatchers.withContentDescription
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.blitz.downloader.BlitzApp
 import com.blitz.downloader.R
 import com.blitz.downloader.viewmodel.ListDownloadViewModel
@@ -27,6 +29,54 @@ import java.io.File
 
 class MediaRecoveryScreenTest {
     @get:Rule val screen = createAndroidComposeRule<MediaRecoveryActivity>()
+
+    @Test fun unmatchedVideoWithoutWorkIdPlaysInBothOrders() {
+        val app = screen.activity.application as com.blitz.downloader.RecoveryValidationApp
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val path = "Download/bDouyin/videos/测试作者_无编号的本地作品.mp4"
+        val video = File(app.fixture, path)
+        val list = screen.onNode(hasScrollToIndexAction())
+        fun clickRow(text: String) {
+            list.performScrollToNode(hasText(text))
+            screen.onNodeWithText(text).performSemanticsAction(SemanticsActions.OnClick)
+        }
+        fun playAndReturn() {
+            clickRow("播放视频 · ${video.name}")
+            var played = false
+            screen.waitUntil(15000) {
+                instrument.runOnMainSync {
+                    val player = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                        .filterIsInstance<VideoPlayerActivity>().firstOrNull()
+                    if (player != null && player.findViewById<android.widget.SeekBar>(R.id.seekBar).progress > 0) {
+                        assertEquals(path, player.intent.getStringExtra(VideoPlayerActivity.EXTRA_FILE_PATH))
+                        player.finish()
+                        played = true
+                    }
+                }
+                played
+            }
+        }
+        try {
+            video.parentFile!!.mkdirs()
+            instrument.context.assets.open("video-tap.mp4").use { input -> video.outputStream().use(input::copyTo) }
+            val session = runBlocking {
+                app.mediaRecovery.scan()
+                app.mediaRecovery.dao.lastCompleteScan()!!.sessionId
+            }
+            val requests = app.requests.get()
+            clickRow("未匹配")
+            playAndReturn()
+            clickRow("原顺序")
+            playAndReturn()
+            clickRow("补充链接")
+            screen.onNodeWithText("作品 ID 或抖音作品链接").assertExists()
+            screen.onNodeWithText("取消").performClick()
+            assertTrue(runBlocking { app.mediaRecovery.dao.unboundPaths(session).first().any { it.logicalPath == path } })
+            assertEquals(requests, app.requests.get())
+        } finally {
+            video.delete()
+        }
+    }
 
     @Test fun unmatchedDeletionRequiresConfirmationInBothOrders() {
         val app = screen.activity.application as com.blitz.downloader.RecoveryValidationApp
