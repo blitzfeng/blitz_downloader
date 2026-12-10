@@ -179,6 +179,18 @@ class AiPreferenceRepository internal constructor(
         } }.toMap()
     }
 
+    suspend fun copyAsDraft(version: Long): Long = db.withTransaction {
+        val active = checkNotNull(dao.active()?.takeIf { it.version == version }) {
+            "启用版本已变更，请打开当前启用版本复制"
+        }
+        dao.saveProfile(active.copy(
+            version = 0,
+            status = "DRAFT",
+            createdAtMillis = System.currentTimeMillis(),
+            activatedAtMillis = null,
+        ))
+    }
+
     suspend fun editRule(version: Long, key: String, override: PreferenceRuleOverride) = db.withTransaction {
         val profile = checkNotNull(dao.profile(version))
         check(profile.status == "DRAFT") { "仅可编辑规则草稿" }

@@ -43,11 +43,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TagThresholdReview::class,
         TagThresholdLearningExample::class,
     ],
-    version = 40,
+    version = 41,
     autoMigrations = [androidx.room.AutoMigration(from = 31, to = 32), androidx.room.AutoMigration(from = 33, to = 34),
         androidx.room.AutoMigration(from = 34, to = 35), androidx.room.AutoMigration(from = 35, to = 36),
         androidx.room.AutoMigration(from = 36, to = 37), androidx.room.AutoMigration(from = 37, to = 38),
-        androidx.room.AutoMigration(from = 38, to = 39), androidx.room.AutoMigration(from = 39, to = 40)],
+        androidx.room.AutoMigration(from = 38, to = 39), androidx.room.AutoMigration(from = 39, to = 40),
+        androidx.room.AutoMigration(from = 40, to = 41)],
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {

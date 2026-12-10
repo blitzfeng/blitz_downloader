@@ -357,7 +357,7 @@ class ManageVideoFragment : Fragment(R.layout.fragment_manage_video) {
                 awemeId, tags, aiAnalysisId,
                 bundle.getStringArrayList(TagEditDialogFragment.RESULT_EVALUATED).orEmpty(),
                 bundle.getStringArrayList(TagEditDialogFragment.RESULT_REPLACEMENTS).orEmpty(),
-                bundle.getBoolean(TagEditDialogFragment.RESULT_THRESHOLD_BELOW),
+                bundle.getStringArrayList(TagEditDialogFragment.RESULT_THRESHOLD_BELOW_TAGS).orEmpty(),
                 bundle.getString(TagEditDialogFragment.RESULT_THRESHOLD_POSITIVE_TAG),
             )
         }

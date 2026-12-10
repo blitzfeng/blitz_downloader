@@ -194,6 +194,7 @@ internal class TagThresholdRepository(
                 candidates = prep.eligible.sorted(),
                 preferenceRule = modifierId?.let { AiPreferenceRepository(context, db).thresholdRule(tag.id, it) },
                 supplements = supplements.takeIf { it.all.isNotEmpty() },
+                commonThresholdRules = AppSettings.getCommonThresholdRules(context),
             )
             val id = UUID.randomUUID().toString()
             dao.saveReview(TagThresholdReview(id, tag.id, tag.tagName, System.currentTimeMillis(), gson.toJson(input)))
@@ -275,7 +276,8 @@ internal class TagThresholdRepository(
         val request = TagThresholdRequest(
             review.row.tagName, review.input.description,
             review.input.upper.reason, review.input.lower.reason, images, review.input.preferenceRule,
-            extras.mapValues { it.value.reason },
+            supplementReasons = extras.mapValues { it.value.reason },
+            commonThresholdRules = review.input.commonThresholdRules,
         )
         val remote = withTimeoutOrNull(78_000) { provider.compareThreshold(request) }
             ?: return ThresholdStep(error = "请求超时")

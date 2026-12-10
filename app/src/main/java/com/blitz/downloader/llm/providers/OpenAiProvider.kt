@@ -65,13 +65,13 @@ internal class OpenAiProvider(
                 ))
                 sample.evidenceImage?.let { add(imagePart(it, "low")) }
             }
-            request.threshold?.let { threshold ->
-                add(textPart(ThresholdComparison.UPPER_LABEL))
+            request.thresholds.forEach { threshold ->
+                add(textPart(threshold.referenceLabel(ThresholdComparison.UPPER_LABEL)))
                 add(imagePart(threshold.upperFrame, "high"))
-                add(textPart(ThresholdComparison.LOWER_LABEL))
+                add(textPart(threshold.referenceLabel(ThresholdComparison.LOWER_LABEL)))
                 add(imagePart(threshold.lowerFrame, "high"))
                 threshold.supplements.forEach { sample ->
-                    add(textPart(sample.label))
+                    add(textPart(threshold.referenceLabel(sample.label)))
                     add(imagePart(sample.frame, "high"))
                 }
             }

@@ -104,28 +104,46 @@ class OpenAiProviderTest {
     }
 
     @Test fun ordinaryAnalysisCarriesThresholdAndSupplementFramesWithOneAttributedSuggestion() = runBlocking {
-        val output = """{"visualFeatureProfile":{},"candidates":[{"tagId":7,"tagName":"纯欲","confidence":0.9,"evidenceFrames":[0]},{"tagId":8,"tagName":"夯","confidence":0.8,"evidenceFrames":[0],"action":"add","changeReason":"神态自然，反差达到刚达标样例","thresholdTagId":7}]}"""
+        val output = """{"visualFeatureProfile":{},"candidates":[{"tagId":10,"tagName":"优雅","confidence":0.9,"evidenceFrames":[0]},{"tagId":8,"tagName":"夯","confidence":0.8,"evidenceFrames":[0],"action":"add","changeReason":"举止从容，达到刚达标样例","thresholdTagId":10}]}"""
         val fixture = Fixture(200, completed(Gson().toJson(output)))
+        fun frame(id: Byte) = ImagePart(byteArrayOf(id), true)
         val request = TagSuggestionRequest(
-            ImagePart(byteArrayOf(3), false), emptyList(), "", listOf(TagWordEntry(7, "纯欲"), TagWordEntry(8, "夯")),
-            threshold = TagThresholdSuggestion(7, "纯欲", 8, "最低理由", "略低理由",
-                ImagePart(byteArrayOf(1), true), ImagePart(byteArrayOf(2), true), "人工启用规则",
-                listOf(TagThresholdReferenceFrame("略低样例（补充 1）", "出现太短", ImagePart(byteArrayOf(4), true)))),
+            frame(8), emptyList(), "", listOf(TagWordEntry(7, "纯欲"), TagWordEntry(8, "夯"),
+                TagWordEntry(9, "甜妹"), TagWordEntry(10, "优雅")),
+            thresholds = listOf(
+                TagThresholdSuggestion(7, "纯欲", 8, "纯欲最低理由", "纯欲略低理由", frame(1), frame(2), "纯欲启用规则",
+                    listOf(TagThresholdReferenceFrame("略低样例（补充 1）", "出现太短", frame(3)))),
+                TagThresholdSuggestion(9, "甜妹", 8, "甜妹最低理由", "甜妹略低理由", frame(4), frame(5), "甜妹启用规则"),
+                TagThresholdSuggestion(10, "优雅", 8, "举止从容", "姿势略显僵硬", frame(6), frame(7), "优雅启用规则"),
+            ),
+            commonThresholdRules = "需要清晰的证据",
         )
         val result = fixture.provider.generateTagSuggestion(request).getOrThrow()
         assertEquals(1, fixture.requests.size)
         val body = JsonParser.parseString(fixture.bodies.single()).asJsonObject
         val content = body["input"].asJsonArray[0].asJsonObject["content"].asJsonArray.map { it.asJsonObject }
-        assertTrue(content.first()["text"].asString.contains("人工启用规则"))
-        assertTrue(content.first()["text"].asString.contains("出现太短"))
-        assertEquals(listOf("刚达标样例", "略低样例", "略低样例（补充 1）"), listOf(1, 3, 5).map { content[it]["text"].asString })
-        assertEquals(listOf("data:image/jpeg;base64,AQ==", "data:image/jpeg;base64,Ag==", "data:image/jpeg;base64,BA==", "data:image/jpeg;base64,Aw=="),
+        val prompt = content.first()["text"].asString
+        val pure = prompt.substringAfter("【纯欲 × 夯】").substringBefore("【甜妹 × 夯】")
+        val sweet = prompt.substringAfter("【甜妹 × 夯】").substringBefore("【优雅 × 夯】")
+        val elegant = prompt.substringAfter("【优雅 × 夯】")
+        assertTrue(pure.contains("纯欲启用规则") && pure.contains("出现太短") && pure.contains("清纯神态"))
+        assertTrue(sweet.contains("甜妹启用规则"))
+        assertFalse(sweet.contains("清纯神态"))
+        assertTrue(elegant.contains("优雅启用规则") && elegant.contains("需要清晰的证据"))
+        assertFalse(elegant.contains("甜妹启用规则"))
+        assertEquals(listOf("纯欲 × 夯 · 刚达标样例", "纯欲 × 夯 · 略低样例", "纯欲 × 夯 · 略低样例（补充 1）",
+            "甜妹 × 夯 · 刚达标样例", "甜妹 × 夯 · 略低样例", "优雅 × 夯 · 刚达标样例", "优雅 × 夯 · 略低样例"),
+            listOf(1, 3, 5, 7, 9, 11, 13).map { content[it]["text"].asString })
+        assertEquals(listOf("AQ==", "Ag==", "Aw==", "BA==", "BQ==", "Bg==", "Bw==", "CA==").map { "data:image/jpeg;base64,$it" },
             content.mapNotNull { it["image_url"]?.asString })
         val candidates = TagChangeSuggestions.checkThreshold(result.candidates, request, emptySet())
-        assertEquals(listOf(7L, 8L), candidates.map { it.tagId })
-        assertEquals(7L, SuggestedTagCodec.decode(SuggestedTagCodec.encode(candidates)).getValue(8).thresholdTagId)
+        assertEquals(listOf(10L, 8L), candidates.map { it.tagId })
+        assertEquals(10L, SuggestedTagCodec.decode(SuggestedTagCodec.encode(candidates)).getValue(8).thresholdTagId)
         assertTrue(TagChangeSuggestions.checkThreshold(result.candidates.drop(1), request, emptySet()).isEmpty())
-        assertEquals(listOf(7L), TagChangeSuggestions.checkThreshold(
+        assertEquals(listOf(10L), TagChangeSuggestions.checkThreshold(
+            result.candidates, request.copy(thresholds = request.thresholds.dropLast(1)), emptySet(),
+        ).map { it.tagId })
+        assertEquals(listOf(10L), TagChangeSuggestions.checkThreshold(
             listOf(candidates.first(), candidates.last().copy(evidenceFrames = listOf(2))), request, emptySet(),
         ).map { it.tagId })
     }

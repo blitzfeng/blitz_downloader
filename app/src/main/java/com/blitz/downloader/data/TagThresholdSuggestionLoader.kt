@@ -18,36 +18,47 @@ internal class TagThresholdSuggestionLoader(dbCache: File, private val db: AppDa
     private val cache = File(dbCache, "threshold-reference-frames")
 
     /** 由建议仓库的抽帧名额串行调用，避免并发重复解码。 */
-    suspend fun load(currentId: String, tags: List<TagEntity>, preference: PreferenceContext?): TagThresholdSuggestion? {
-        val ordinary = tags.firstOrNull { it.tagName == "纯欲" && isUsable(it) } ?: return null
-        val modifier = tags.firstOrNull { it.tagName == ThresholdComparison.MODIFIER && isUsable(it) } ?: return null
-        val prepared = db.withTransaction {
+    suspend fun load(currentId: String, tags: List<TagEntity>, preference: PreferenceContext?): List<TagThresholdSuggestion> {
+        val usable = tags.filter { it.id > 0 && it.enableAi && !it.categoryOnly }
+        val modifier = usable.firstOrNull { it.tagName == ThresholdComparison.MODIFIER } ?: return emptyList()
+        val ordinaryTags = usable.filterNot { it.id == modifier.id }.associateBy { it.id }
+        val configured = db.withTransaction {
             val dao = db.tagThresholdDao()
-            val samples = dao.examples(ordinary.id) ?: return@withTransaction null
-            val references = dao.references(ordinary.id)
+            val examples = dao.allExamples().filter {
+                it.tagId in ordinaryTags && currentId != it.upperVideoId && currentId != it.lowerVideoId
+            }
+            if (examples.isEmpty()) return@withTransaction emptyList()
+            val references = dao.allReferences().groupBy { it.tagId }
+            examples.map { it to references[it.tagId].orEmpty() }
+        }
+        val pairs = configured.mapNotNull { (samples, references) ->
+            val ordinary = ordinaryTags.getValue(samples.tagId)
+            val upper = frame(samples.upperVideoId, ordinary.tagName) ?: return@mapNotNull null
+            val lower = frame(samples.lowerVideoId, ordinary.tagName) ?: return@mapNotNull null
             val rule = preference?.let { context ->
                 context.thresholdRules[listOf(ordinary.id, modifier.id).sorted()]?.takeIf {
                     context.thresholdReferenceHashes[ordinary.id] == thresholdReferenceHash(samples, references)
                 }
             }
-            Triple(samples, rule, references.toSupplements())
-        } ?: return null
-        val (samples, rule, supplements) = prepared
-        if (currentId in setOf(samples.upperVideoId, samples.lowerVideoId)) return null
-        val upper = frame(samples.upperVideoId, ordinary.tagName) ?: return null
-        val lower = frame(samples.lowerVideoId, ordinary.tagName) ?: return null
-        return TagThresholdSuggestion(
-            ordinary.id, ordinary.tagName, modifier.id, samples.upperReason, samples.lowerReason,
-            upper, lower, rule, supplements.byCode().mapNotNull { (code, sample) ->
-                if (sample.videoId == currentId) null
-                else frame(sample.videoId, ordinary.tagName)?.let {
-                    TagThresholdReferenceFrame(ThresholdComparison.imageLabel(code), sample.reason, it)
+            TagThresholdSuggestion(
+                ordinary.id, ordinary.tagName, modifier.id, samples.upperReason, samples.lowerReason, upper, lower, rule,
+            ) to references.toSupplements()
+        }
+        if (pairs.isEmpty()) return emptyList()
+        val extraLimit = REFERENCE_IMAGES_WITH_SUPPLEMENTS / pairs.size - 2
+        if (extraLimit <= 0) return pairs.map { it.first }
+        return pairs.map { (pair, supplements) ->
+            val frames = buildList {
+                for ((code, sample) in supplements.byCode()) {
+                    if (size == extraLimit) break
+                    if (sample.videoId == currentId) continue
+                    val image = frame(sample.videoId, pair.ordinaryTagName) ?: continue
+                    add(TagThresholdReferenceFrame(ThresholdComparison.imageLabel(code), sample.reason, image))
                 }
-            },
-        )
+            }
+            pair.copy(supplements = frames)
+        }
     }
-
-    private fun isUsable(tag: TagEntity) = tag.id > 0 && tag.enableAi && !tag.categoryOnly
 
     private suspend fun frame(id: String, tagName: String): ImagePart? {
         val video = db.downloadedVideoDao().getByAwemeId(id) ?: return null
@@ -73,5 +84,9 @@ internal class TagThresholdSuggestionLoader(dbCache: File, private val db: AppDa
             // 写缓存失败仍可以使用本次提取的画面。
         }
         return chosen
+    }
+
+    private companion object {
+        const val REFERENCE_IMAGES_WITH_SUPPLEMENTS = 6
     }
 }

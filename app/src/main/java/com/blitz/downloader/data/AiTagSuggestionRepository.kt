@@ -7,6 +7,7 @@ import com.blitz.downloader.config.AppSettings
 import com.blitz.downloader.data.db.AppDatabase
 import com.blitz.downloader.data.db.ConfirmedFeedbackRow
 import com.blitz.downloader.data.db.VideoAiAnalysisEntity
+import com.blitz.downloader.data.db.thresholdScopeIds
 import com.blitz.downloader.data.db.VideoTagFeedbackEntity
 import com.blitz.downloader.data.db.VideoVisualFeatureEntity
 import com.blitz.downloader.llm.withFailure
@@ -108,7 +109,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         val candidateTagIds: List<Long>,
         val candidateTagNames: List<String> = emptyList(),
         val tagChanges: List<TagChangeSuggestion> = emptyList(),
-        val examinedThresholdTag: String? = null,
+        val examinedThresholdTags: List<String> = emptyList(),
     )
 
     /**
@@ -193,10 +194,10 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         }
         val preferenceProfileText = preference?.text ?: preferenceRepository.compatibleLegacySummary()
         preparation.enter("夯门槛样例读取")
-        val thresholdReference = frameExtraction.withPermit {
+        val thresholdReferences = frameExtraction.withPermit {
             thresholdLoader.load(awemeId, tags, preference)
         }
-        val keyFrames = if (thresholdReference != null && extractedFrames.size > 6) {
+        val keyFrames = if (thresholdReferences.isNotEmpty() && extractedFrames.size > 6) {
             extractedFrames.take(5) + extractedFrames.last()
         } else extractedFrames
 
@@ -218,11 +219,19 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
             multimodalEvidenceSamples = multimodalEvidenceSamples,
             existingTagNames = currentTagNames,
             preferenceTextExamples = preference?.examples.orEmpty(),
-        ).copy(threshold = thresholdReference)
+        ).copy(
+            thresholds = thresholdReferences,
+            commonThresholdRules = AppSettings.getCommonThresholdRules(appContext),
+        )
 
         val faceCount = keyFrames.count { it.hasFace }
-        val framesSummary = "封面 1 张，关键帧 ${keyFrames.size} 张 (含人脸 $faceCount 张)" +
-            thresholdReference?.let { "，夯门槛样例 ${2 + it.supplements.size} 张" }.orEmpty()
+        val framesSummary = buildString {
+            append("封面 1 张，关键帧 ${keyFrames.size} 张 (含人脸 $faceCount 张)")
+            if (thresholdReferences.isNotEmpty()) {
+                append("，夯门槛样例 ${thresholdReferences.sumOf { 2 + it.supplements.size }} 张")
+                append("（${thresholdReferences.joinToString("、") { it.ordinaryTagName }}）")
+            }
+        }
         val vocabSummary = AiAnalysisLogFormatter.formatVocabulary(request.tagVocabulary)
         val authorTagsSummary = if (authorProfile != null && authorProfile.topTags.isNotEmpty()) {
             "已下载 ${authorProfile.sampleCount} 个视频，高频标签: " + authorProfile.topTags.joinToString("、") { tag ->
@@ -415,6 +424,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
             )
         }
 
+        val examinedTagIds = thresholdReferences.map { it.ordinaryTagId }
         val analysisId = videoAiAnalysisDao.insert(
             VideoAiAnalysisEntity(
                 awemeId = awemeId,
@@ -424,7 +434,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
                 suggestedTagIds = SuggestedTagCodec.encode(deduplicatedCandidates, tagIdToEvidencePath),
                 succeeded = true,
                 createdAtMillis = now,
-                examinedThresholdTagId = thresholdReference?.ordinaryTagId,
+                examinedThresholdTagIds = examinedTagIds.joinToString(","),
             ),
         )
         videoVisualFeatureDao.insert(
@@ -443,7 +453,9 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
                 candidateTagIds = deduplicatedCandidates.map { it.tagId },
                 candidateTagNames = deduplicatedCandidates.map { it.tagName },
                 tagChanges = TagChangeSuggestions.describe(deduplicatedCandidates, latestTags),
-                examinedThresholdTag = latestTags.firstOrNull { it.id == thresholdReference?.ordinaryTagId }?.tagName,
+                examinedThresholdTags = examinedTagIds.mapNotNull { id ->
+                    latestTags.firstOrNull { it.id == id && it.enableAi && !it.categoryOnly }?.tagName
+                },
             ),
         )
     }
@@ -459,6 +471,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
      */
     suspend fun recordFeedback(
         analysisId: Long, confirmedTagIds: Set<Long>, @Suppress("UNUSED_PARAMETER") refreshProfile: Boolean = false,
+        excludeThresholdModifier: Boolean = false,
     ) = db.withTransaction {
         val analysis = videoAiAnalysisDao.getById(analysisId) ?: return@withTransaction
         val tags = videoTagRepository.getAvailableTagEntities()
@@ -466,7 +479,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         val decoded = SuggestedTagCodec.decode(analysis.suggestedTagIds)
         // 门槛分析的夯反馈由带属性的案例承载。
         excludedIds += decoded.values.filter { it.thresholdTagId != null }.map { it.tagId }
-        if (analysis.examinedThresholdTagId != null) {
+        if (excludeThresholdModifier || analysis.thresholdScopeIds().isNotEmpty()) {
             tags.firstOrNull { it.tagName == "夯" }?.let { excludedIds += it.id }
         }
         val suggested = decoded.filterKeys { it !in excludedIds }

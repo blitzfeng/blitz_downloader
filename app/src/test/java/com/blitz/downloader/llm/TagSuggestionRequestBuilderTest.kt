@@ -44,6 +44,29 @@ class TagSuggestionRequestBuilderTest {
     private val cover = ImagePart(jpegBytes = ByteArray(0), hasFace = false)
 
     @Test
+    fun commonThresholdRulesApplyToAnEnabledModifierEvenWithoutSamples() {
+        val modifier = TagEntity("夯", id = 8)
+        val ordinary = TagEntity("纯欲", id = 7)
+        val rules = "关键表现须有清晰画面\n单帧偶然表现不足以达标"
+        fun request(tag: TagEntity) = TagSuggestionRequestBuilder.build(
+            cover, emptyList(), "", listOf(ordinary, tag),
+        ).copy(commonThresholdRules = rules)
+
+        val current = request(modifier)
+        val prompt = TagSuggestionRequestBuilder::buildTagSuggestionPrompt
+        assertTrue(prompt(current).contains(rules))
+        assertTrue(!prompt(request(modifier.copy(enableAi = false))).contains(rules))
+        assertEquals(prompt(current.copy(commonThresholdRules = null)), prompt(current.copy(commonThresholdRules = " \n")))
+
+        val withSamples = current.copy(thresholds = listOf(TagThresholdSuggestion(
+            7, "纯欲", 8, "刚够门槛", "略低门槛", cover, cover, "属性专用组合规则",
+        )))
+        assertTrue(prompt(withSamples).contains(rules))
+        assertTrue(prompt(withSamples).contains("属性专用组合规则"))
+        assertTrue(prompt(withSamples).contains("刚够门槛"))
+    }
+
+    @Test
     fun build_withoutAuthorProfileOrPreference_constructsRequestWithNullContext() {
         val tags = listOf(
             TagEntity(tagName = "可爱", sortOrder = 0, id = 1, description = "笑容甜美"),

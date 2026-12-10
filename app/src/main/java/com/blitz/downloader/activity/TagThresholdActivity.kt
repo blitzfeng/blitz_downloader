@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import com.blitz.downloader.R
+import com.blitz.downloader.config.AppSettings
 import com.blitz.downloader.data.BatchReviewSelection
 import com.blitz.downloader.data.ThresholdReviewState
 import com.blitz.downloader.data.ThresholdVideo
@@ -90,6 +91,7 @@ class TagThresholdActivity : AppCompatActivity() {
     @Composable
     private fun Screen() {
         val state by viewModel.state.collectAsState()
+        var commonRulesDraft by rememberSaveable { mutableStateOf<String?>(null) }
         var editor by rememberSaveable { mutableStateOf(false) }
         var picking by rememberSaveable { mutableStateOf<String?>(null) }
         val revisionAtOpen = remember(editor) { state.savedExamplesCount }
@@ -108,14 +110,16 @@ class TagThresholdActivity : AppCompatActivity() {
         }
         val back = {
             when {
+                commonRulesDraft != null -> commonRulesDraft = null
                 picking != null -> picking = null
                 editor -> editor = false
                 state.openId != null && !state.busy -> viewModel.closeReview()
                 else -> finish()
             }
         }
-        BackHandler(enabled = editor || state.openId != null) { back() }
+        BackHandler(enabled = commonRulesDraft != null || editor || state.openId != null) { back() }
         val title = when {
+            commonRulesDraft != null -> "通用门槛规则"
             picking != null -> "选择样例视频"
             editor -> "编辑门槛样例"
             state.openId != null -> "同类优选"
@@ -154,26 +158,46 @@ class TagThresholdActivity : AppCompatActivity() {
                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 state.message?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
                 val opened = state.opened
+                val commonRules = commonRulesDraft
                 when {
+                    commonRules != null -> CommonRulesEditor(commonRules, { commonRulesDraft = it }) {
+                        viewModel.saveCommonRules(commonRules)
+                        commonRulesDraft = null
+                    }
                     editor && state.tag != null -> Editor(state, picking) { picking = it }
                     opened != null -> Review(state, opened)
-                    state.openId == null -> Overview(state) {
-                        editor = true
-                        viewModel.loadChoices()
-                    }
+                    state.openId == null -> Overview(
+                        state, editCommonRules = { commonRulesDraft = state.commonRules.orEmpty() },
+                        edit = {
+                            editor = true
+                            viewModel.loadChoices()
+                        },
+                    )
                 }
             }
         }
     }
 
     @Composable
-    private fun Overview(state: TagThresholdState, edit: () -> Unit) {
+    private fun Overview(state: TagThresholdState, editCommonRules: () -> Unit, edit: () -> Unit) {
         var selectingTag by remember { mutableStateOf(false) }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item {
+                Card(onClick = editCommonRules, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("通用门槛规则", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            state.commonRules ?: "为所有「夯」判断设置共用条件",
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
             item {
                 if (state.tags.isEmpty() && !state.busy) Text("暂无可用于 AI 优选的普通标签")
                 if (state.tags.isNotEmpty()) Box {
@@ -247,6 +271,31 @@ class TagThresholdActivity : AppCompatActivity() {
                     }
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun CommonRulesEditor(text: String, onChange: (String) -> Unit, save: () -> Unit) {
+        val limit = AppSettings.MAX_COMMON_THRESHOLD_RULES_LENGTH
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item { Text("用于普通 AI 分析和同类优选判断是否达到「夯」。每行写一条，清空后保存可移除规则。") }
+            item {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = onChange,
+                    label = { Text("规则内容") },
+                    supportingText = { Text("${text.length} / $limit") },
+                    isError = text.length > limit,
+                    minLines = 4,
+                    maxLines = 7,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            item { Button(onClick = save, enabled = text.length <= limit) { Text("保存规则") } }
         }
     }
 

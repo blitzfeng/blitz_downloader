@@ -94,6 +94,12 @@ class PreferenceLearningViewModel(app: Application) : AndroidViewModel(app) {
         onSaved()
     }
 
+    fun copyAsDraft(version: Long, onCopied: (Long) -> Unit) = action {
+        val draftVersion = repository.copyAsDraft(version)
+        mutable.value = mutable.value.copy(review = repository.review(draftVersion), sourceDescriptions = emptyMap())
+        onCopied(draftVersion)
+    }
+
     fun activate(version: Long) = action {
         val success = repository.activate(version)
         mutable.value = mutable.value.copy(review = repository.review(version))

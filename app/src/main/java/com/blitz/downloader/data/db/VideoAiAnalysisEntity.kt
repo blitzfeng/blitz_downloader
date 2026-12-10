@@ -32,4 +32,9 @@ data class VideoAiAnalysisEntity(
     val succeeded: Boolean,
     val createdAtMillis: Long,
     @ColumnInfo(defaultValue = "NULL") val examinedThresholdTagId: Long? = null,
+    @ColumnInfo(defaultValue = "''") val examinedThresholdTagIds: String = "",
 )
+
+internal fun VideoAiAnalysisEntity.thresholdScopeIds(): Set<Long> =
+    examinedThresholdTagIds.split(',').mapNotNullTo(linkedSetOf(), String::toLongOrNull)
+        .ifEmpty { setOfNotNull(examinedThresholdTagId) }

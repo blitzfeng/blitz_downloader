@@ -75,6 +75,12 @@ interface TagThresholdDao {
     @Query("SELECT * FROM tag_threshold_learning_example WHERE videoId = :videoId ORDER BY tagId, kind")
     suspend fun learningExamples(videoId: String): List<TagThresholdLearningExample>
 
+    @Query("SELECT * FROM tag_threshold_learning_example WHERE tagId = :tagId AND videoId = :videoId AND kind = 'REVIEW'")
+    suspend fun judgment(tagId: Long, videoId: String): TagThresholdLearningExample?
+
+    @Query("DELETE FROM tag_threshold_learning_example WHERE tagId = :tagId AND videoId = :videoId AND kind = 'REVIEW'")
+    suspend fun deleteJudgment(tagId: Long, videoId: String)
+
     @Query("DELETE FROM tag_threshold_learning_example WHERE tagId = :tagId AND kind = 'EXCELLENT'")
     suspend fun deleteExcellent(tagId: Long)
 

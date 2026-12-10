@@ -163,6 +163,11 @@ class PreferenceLearningActivity : AppCompatActivity() {
                                     Button(enabled = !state.busy, onClick = { viewModel.recoverThresholdOnlyVersion(review.profile.version) }) {
                                         Text("检查并恢复可用规则")
                                     }
+                                } else if (review.profile.status == "ACTIVE") {
+                                    Button(enabled = !state.busy, onClick = {
+                                        val source = review.profile.version
+                                        viewModel.copyAsDraft(source) { draft -> if (version == source) version = draft }
+                                    }) { Text("复制为草稿") }
                                 } else if (review.profile.status in setOf("DRAFT", "ARCHIVED")) {
                                     Button(enabled = !state.busy && editingRuleKey == null,
                                         onClick = { viewModel.activate(review.profile.version) }) {

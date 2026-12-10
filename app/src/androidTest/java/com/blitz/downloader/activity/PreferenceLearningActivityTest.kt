@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -27,12 +28,18 @@ import com.blitz.downloader.config.AiConnectionConfig
 import com.blitz.downloader.config.AiService
 import com.blitz.downloader.config.AppSettings
 import com.blitz.downloader.data.VideoTagRepository
+import com.blitz.downloader.data.AiPreferenceCases
 import com.blitz.downloader.data.db.AiPreferenceRuleProfileEntity
 import com.blitz.downloader.data.db.DownloadedVideoEntity
 import com.blitz.downloader.data.db.TagEntity
 import com.blitz.downloader.model.PreferenceJson
+import com.blitz.downloader.model.PreferenceLearningPolicy
+import com.blitz.downloader.model.PreferenceManifest
 import com.blitz.downloader.model.PreferenceRule
+import com.blitz.downloader.model.PreferenceRuleCoverage
+import com.blitz.downloader.model.PreferenceRuleOverride
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,6 +47,82 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PreferenceLearningActivityTest {
     @get:Rule val compose = createAndroidComposeRule<PreferenceLearningActivity>()
+
+    @Test fun copiesActiveVersionForManualEditsAndRollsBackWithoutLearning() {
+        val app = compose.activity.application as RecoveryValidationApp
+        val repository = app.aiPreferenceRepository
+        val db = repository.db
+        val videoId = "copy-draft-reference"
+        val tag = TagEntity("草稿来源标签", id = 901_126)
+        val rule = PreferenceRule("global", emptyList(), "模型规则原文", emptyList(), emptyList(),
+            emptyList(), emptyList(), listOf("原学习节点"), listOf(videoId), true)
+        val initial = "原版本的人工判断"
+        val updated = "新草稿里的人工判断"
+        fun click(label: String) = compose.onNodeWithText(label).performScrollTo().performClick()
+        fun waitFor(text: String) = compose.waitUntil(10_000) {
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun openVersion(version: Long, status: String) {
+            val label = "版本 $version · $status"
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+            click(label)
+        }
+        suspend fun currentRuleText() = checkNotNull(repository.context("新视频", listOf(tag), emptySet(), emptySet())).text
+        try {
+            val original = runBlocking {
+                db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId = videoId, downloadType = "post", userName = "测试"))
+                db.tagDao().insert(tag)
+                VideoTagRepository(app, db).addTagsAsUserEdit(listOf(videoId), listOf(tag.tagName))
+                val sample = checkNotNull(repository.cases.get(videoId, listOf(tag)))
+                val manifest = PreferenceManifest(listOf(sample.stamp(includeThreshold = false)),
+                    AiPreferenceCases.tagFingerprints(listOf(tag)), PreferenceLearningPolicy.VERSION)
+                val coverage = PreferenceRuleCoverage(listOf(videoId), listOf(videoId), emptyList(), emptyList(), emptyList())
+                val version = repository.dao.saveProfile(AiPreferenceRuleProfileEntity(
+                    runId = "prior-learning-run", status = "DRAFT", rulesJson = PreferenceJson.encode(listOf(rule)),
+                    manifestJson = PreferenceJson.encode(manifest),
+                    overridesJson = PreferenceJson.encode(mapOf(rule.scopeKey to PreferenceRuleOverride(text = initial, reviewed = true))),
+                    coverageJson = PreferenceJson.encode(mapOf(rule.scopeKey to coverage)), createdAtMillis = 1, activatedAtMillis = null,
+                ))
+                assertTrue(repository.activate(version))
+                checkNotNull(repository.dao.active())
+            }
+            val runsBefore = runBlocking { repository.observeRuns().first() }
+            openVersion(original.version, "已启用")
+            waitFor("复制为草稿")
+            click("复制为草稿")
+            waitFor("应用此草稿")
+            val draft = runBlocking { repository.dao.usableProfiles().single { it.status == "DRAFT" } }
+            assertEquals(original.copy(version = draft.version, status = "DRAFT", createdAtMillis = draft.createdAtMillis,
+                activatedAtMillis = null), draft)
+
+            waitFor(initial)
+            click("编辑规则")
+            compose.onNode(hasSetTextAction() and hasText(initial)).performTextReplacement(updated)
+            click("保存修改")
+            waitFor(updated)
+            assertEquals(original, runBlocking { repository.dao.active() })
+            assertTrue(runBlocking { currentRuleText().contains(initial) })
+
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("应用此草稿"))
+            click("应用此草稿")
+            waitFor("版本 ${draft.version} · 已启用")
+            assertEquals("ARCHIVED", runBlocking { repository.dao.profile(original.version)?.status })
+            assertTrue(runBlocking { currentRuleText().contains(updated) })
+            compose.onNodeWithContentDescription("返回").performClick()
+            openVersion(original.version, "已归档")
+            waitFor("回滚到此版本")
+            click("回滚到此版本")
+            waitFor("版本 ${original.version} · 已启用")
+            runBlocking {
+                assertEquals(original.version, repository.dao.active()?.version)
+                assertEquals("ARCHIVED", repository.dao.profile(draft.version)?.status)
+                assertTrue(currentRuleText().contains(initial))
+                assertEquals(runsBefore, repository.observeRuns().first())
+            }
+        } finally {
+            db.clearAllTables()
+        }
+    }
 
     @Test fun draftRuleEditorPrefillsSavesCancelsAndRestoresInPlace() {
         val repository = (compose.activity.application as RecoveryValidationApp).aiPreferenceRepository

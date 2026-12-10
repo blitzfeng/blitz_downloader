@@ -3,6 +3,7 @@ package com.blitz.downloader.llm
 import com.blitz.downloader.data.AuthorProfile
 import com.blitz.downloader.data.db.TagEntity
 import com.blitz.downloader.data.db.VideoTagFeedbackEntity
+import com.blitz.downloader.model.ThresholdComparison
 
 /**
  * 组装一次 [TagSuggestionRequest]。**纯函数，不做任何 IO**——封面/关键帧/标签词表/作者画像/
@@ -128,12 +129,12 @@ object TagSuggestionRequestBuilder {
         appendLine("   只能建议替换当前视频已有、且属于同一互斥父分类的直属子标签，保留其他分类与独立标签。互斥分类常规单选，满足下述反差兼具例外时允许共存，并对涉及的候选标记 coexist。")
         appendLine("   注意：evidenceFrames 只需填写观察到相关特征的少数关键图片序号，不要无脑填入全部图片序号。")
         appendLine("普通建议的 thresholdTagId 填 0。")
-        request.threshold?.let {
-            val upper = com.blitz.downloader.model.ThresholdComparison.UPPER_LABEL
-            val lower = com.blitz.downloader.model.ThresholdComparison.LOWER_LABEL
+        request.thresholds.forEach {
+            val upper = ThresholdComparison.UPPER_LABEL
+            val lower = ThresholdComparison.LOWER_LABEL
             appendLine()
             appendLine("【${it.ordinaryTagName} × 夯】")
-            appendLine("同一次判断普通标签及是否够「夯」。先判「${it.ordinaryTagName}」，再把这项表现和两张独立标注的门槛参考图比较。")
+            appendLine("先判断「${it.ordinaryTagName}」是否成立，再与标有该属性的两张门槛参考图比较。")
             appendLine("「$upper」代表最低可接受水准。用户理由：${it.upperReason}")
             appendLine("「$lower」代表接近但仍低于门槛。用户理由：${it.lowerReason}")
             if (it.supplements.isNotEmpty()) {
@@ -141,8 +142,16 @@ object TagSuggestionRequestBuilder {
                 it.supplements.forEach { sample -> appendLine("「${sample.label}」的用户理由：${sample.reason}") }
             }
             it.preferenceRule?.let { rule -> appendLine("用户已启用的辅助偏好：$rule。以两条样例标定实际门槛。") }
-            appendLine("先看面容、眼神和清纯神态，再看反差。露肤只作辅助加分。首要表现低于刚达标样例或画面证据不足时，保留成立的普通标签。")
-            appendLine("只有「${it.ordinaryTagName}」已存在或本次建议，且实际达到门槛时，才返回夯 [ID: ${it.modifierTagId}]。action 填 add，thresholdTagId 填 ${it.ordinaryTagId}，changeReason 写清相对门槛的具体画面理由。evidenceFrames 只引用当前视频。")
+            if (it.ordinaryTagName == "纯欲") {
+                appendLine("先看面容、眼神和清纯神态，再看反差。露肤只作辅助加分。")
+            }
+            appendLine("首要表现低于刚达标样例或画面证据不足时，保留成立的普通标签。仅当「${it.ordinaryTagName}」已存在或本次建议且达到这组门槛时，才可将「夯」归因给它（thresholdTagId 填 ${it.ordinaryTagId}）。")
+        }
+        request.thresholds.firstOrNull()?.let {
+            appendLine("夯 [ID: ${it.modifierTagId}] 最多返回一次。若有多组达标，选择当前视频画面依据最充分的一组作为唯一归因。无达标组时省略夯。action 填 add，changeReason 写清与该组门槛的比较，evidenceFrames 只引用当前视频。")
+        }
+        if (request.tagVocabulary.any { it.name == ThresholdComparison.MODIFIER }) {
+            appendCommonThresholdRules(request.commonThresholdRules)
         }
         appendLine()
         appendLine("【核心主体原则（宁缺毋滥）】")

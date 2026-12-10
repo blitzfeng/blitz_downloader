@@ -15,6 +15,7 @@ import com.blitz.downloader.activity.BatchTagReviewActivity
 import com.blitz.downloader.data.db.*
 import com.blitz.downloader.llm.TagCandidate
 import com.blitz.downloader.viewmodel.BatchTagReviewViewModel
+import com.blitz.downloader.viewmodel.BatchThresholdBelowNote
 import com.google.gson.Gson
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -89,6 +90,87 @@ class BatchTagReviewIntegrationTest {
         db.tagDao().updateParentTagName("review-a", "exclusive")
         db.tagDao().updateParentTagName("review-b", "exclusive")
         db.tagDao().updateEnableAi("review-b", false)
+    }
+
+    @Test fun manualModifierUsesOneOrExplicitlySelectedAttribution() {
+        seed()
+        runBlocking {
+            db.tagDao().insert(TagEntity("夯", id = 903))
+            db.tagDao().insert(TagEntity("颜值", id = 904))
+            BlitzApp.instance.videoTagRepository.addTag("failure", "颜值")
+            BlitzApp.instance.videoTagRepository.addTag("empty", "颜值")
+            BlitzApp.instance.videoTagRepository.addTag("empty", "review-b")
+        }
+        open()
+        act { it.skipGroup("review-a") }
+        act { it.skipGroup("review-b") }
+
+        fun editVideo(id: String) {
+            compose.onNodeWithTag("review_list").performScrollToNode(hasTestTag("review_all_$id"))
+            compose.onNode(hasText("修改标签") and hasAnyAncestor(hasTestTag("review_all_$id"))).performClick()
+            compose.onNodeWithTag("review_quick_tags").performScrollToNode(hasTestTag("review_quick_tag_夯"))
+            compose.onNodeWithTag("review_quick_tag_夯").performClick()
+        }
+
+        editVideo("failure")
+        compose.onNodeWithText("归因为「颜值」").assertExists()
+        compose.onNodeWithText("保存").performClick()
+        compose.waitUntil(10_000) { vm.uiState.value.thresholdAttributions["failure"] == 904L }
+
+        editVideo("empty")
+        compose.onNodeWithText("选择夯的归因").assertExists()
+        compose.onNodeWithTag("review_attribution_review-b").performClick()
+        compose.onNodeWithText("归因为「review-b」").assertExists()
+        compose.onNodeWithText("保存").performClick()
+        compose.waitUntil(10_000) { vm.uiState.value.thresholdAttributions["empty"] == 902L }
+        runBlocking {
+            assertTrue(db.tagThresholdDao().judgment(904, "failure")!!.positive)
+            assertTrue(db.tagThresholdDao().judgment(902, "empty")!!.positive)
+            assertNull(db.tagThresholdDao().judgment(904, "empty"))
+        }
+    }
+
+    @Test fun cancelingModifierOnlyCreatesAnAttributedNegativeWhenAReasonIsConfirmed() {
+        seed()
+        val reason = "笑容只在一张画面出现，表情证据不足"
+        runBlocking {
+            db.tagDao().insert(TagEntity("夯", id = 903))
+            BlitzApp.instance.videoTagRepository.addTag("success", "review-a")
+            val item = db.batchAnalysisDao().items("session").first { it.awemeId == "success" }
+            val id = db.videoAiAnalysisDao().insert(VideoAiAnalysisEntity(
+                awemeId = "success", provider = "test", model = "test", profileVersion = 1,
+                suggestedTagIds = SuggestedTagCodec.encode(listOf(TagCandidate(903, .9f,
+                    changeReason = "模拟建议", thresholdTagId = 901))), succeeded = true, createdAtMillis = 2,
+                examinedThresholdTagIds = "901",
+            ))
+            db.batchAnalysisDao().saveItems(listOf(item.copy(analysisId = id, suggestedTags = "夯")))
+            db.aiTagSuggestionPendingDao().upsert(AiTagSuggestionPendingEntity("success", id, "夯", 2))
+        }
+        open()
+        act { it.toggleVideoSelection("夯", "success") }
+        assertNull(runBlocking { db.tagThresholdDao().judgment(901, "success") })
+        act { it.saveThresholdBelowNote("success", BatchThresholdBelowNote(901, "待重新选择")) }
+        act { it.toggleVideoSelection("夯", "success") }
+        assertNull(vm.uiState.value.thresholdBelowNotes["success"])
+        act { it.toggleVideoSelection("夯", "success") }
+
+        compose.onNodeWithTag("review_list").performScrollToNode(hasText("填写略低原因"))
+        compose.onNodeWithText("填写略低原因").performClick()
+        compose.onNodeWithText("具体原因").performTextInput(reason)
+        compose.onNodeWithText("保存原因").performClick()
+        compose.waitUntil(10_000) { vm.uiState.value.thresholdBelowNotes["success"]?.reason == reason }
+        assertNull(runBlocking { db.tagThresholdDao().judgment(901, "success") })
+        scenario?.close()
+        open()
+        assertEquals(reason, vm.uiState.value.thresholdBelowNotes["success"]?.reason)
+
+        act { it.confirmGroup("夯") }
+        val saved = runBlocking { db.tagThresholdDao().judgment(901, "success") }
+        assertNotNull(saved)
+        assertFalse(saved!!.positive)
+        assertEquals(reason, saved.reason)
+        act { it.undoGroup("夯") }
+        assertNull(runBlocking { db.tagThresholdDao().judgment(901, "success") })
     }
 
     @Test fun validation_automaticallyMarksAfterConfirmationAndRechecksAfterSave() {

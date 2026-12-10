@@ -6,6 +6,7 @@ import com.blitz.downloader.model.TagThresholdInput
 import com.blitz.downloader.model.ThresholdVerdict
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,6 +20,7 @@ class TagThresholdProtocolTest {
         }"""))
         assertEquals(listOf("a", "b"), saved.references.values.map { it.videoId })
         assertEquals(listOf("c"), saved.candidates)
+        assertNull(saved.commonThresholdRules)
     }
 
     @Test

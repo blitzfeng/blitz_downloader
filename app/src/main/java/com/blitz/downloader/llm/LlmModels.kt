@@ -45,7 +45,9 @@ data class TagThresholdSuggestion(
     val lowerFrame: ImagePart,
     val preferenceRule: String? = null,
     val supplements: List<TagThresholdReferenceFrame> = emptyList(),
-)
+) {
+    fun referenceLabel(label: String): String = "$ordinaryTagName × 夯 · $label"
+}
 
 data class TagThresholdReferenceFrame(val label: String, val reason: String, val frame: ImagePart)
 
@@ -63,7 +65,8 @@ data class TagSuggestionRequest(
     val existingTags: List<TagWordEntry> = emptyList(),
     val preferenceTextExamples: List<MultimodalEvidenceSample> = emptyList(),
     val categoryOnlyGroups: List<TagWordEntry> = emptyList(),
-    val threshold: TagThresholdSuggestion? = null,
+    val thresholds: List<TagThresholdSuggestion> = emptyList(),
+    val commonThresholdRules: String? = null,
 )
 
 /** 单个视觉维度的可见证据；`visibility` 取值 "high"/"medium"/"low"/"none"。 */

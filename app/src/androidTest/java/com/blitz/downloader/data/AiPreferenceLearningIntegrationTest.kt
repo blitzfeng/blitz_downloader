@@ -487,6 +487,10 @@ class AiPreferenceLearningIntegrationTest {
             assertEquals(draft.version, repo.dao.active()?.version)
             assertEquals(1, repo.overview().pending)
 
+            val copiedDraft = repo.copyAsDraft(draft.version)
+            assertEquals(draft.version, repo.dao.active()?.version)
+            assertEquals(draft.runId, repo.dao.profile(copiedDraft)?.runId)
+
             db.withTransaction {
                 db.aiReferenceDao().setExcluded(listOf("video-1"), true, 1000)
                 PreferenceSourceInvalidation(db).casesChanged(setOf("video-1"))
@@ -494,6 +498,8 @@ class AiPreferenceLearningIntegrationTest {
             db.aiReferenceDao().setExcluded(listOf("video-1"), false, 1001)
             assertFalse(repo.activate(draft.version))
             assertEquals("INVALID", repo.dao.profile(draft.version)?.status)
+            assertFalse(repo.activate(copiedDraft))
+            assertEquals("INVALID", repo.dao.profile(copiedDraft)?.status)
         } finally { db.close() }
     }
 }

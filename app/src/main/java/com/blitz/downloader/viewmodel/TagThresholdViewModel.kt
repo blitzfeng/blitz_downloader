@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.blitz.downloader.BlitzApp
+import com.blitz.downloader.config.AppSettings
 import com.blitz.downloader.data.BatchReviewSelection
 import com.blitz.downloader.data.ThresholdPreparation
 import com.blitz.downloader.data.ThresholdReviewState
@@ -27,7 +28,10 @@ internal class TagThresholdViewModel(
     private val savedState: SavedStateHandle,
 ) : AndroidViewModel(app) {
     private val repository = (app as BlitzApp).tagThresholdRepository
-    private val _state = MutableStateFlow(TagThresholdState(openId = savedState["review"]))
+    private val _state = MutableStateFlow(TagThresholdState(
+        commonRules = AppSettings.getCommonThresholdRules(app),
+        openId = savedState["review"],
+    ))
     val state = _state.asStateFlow()
     private var loaded = false
     private var ids: List<String>? = null
@@ -56,6 +60,12 @@ internal class TagThresholdViewModel(
     }
 
     fun chooseTag(tag: TagEntity) = task { loadTag(tag) }
+
+    fun saveCommonRules(text: String) {
+        val app = getApplication<Application>()
+        AppSettings.setCommonThresholdRules(app, text)
+        _state.update { it.copy(commonRules = AppSettings.getCommonThresholdRules(app)) }
+    }
 
     private suspend fun loadTag(tag: TagEntity?) {
         savedState["tag"] = tag?.id
@@ -147,6 +157,7 @@ internal class TagThresholdViewModel(
 }
 
 internal data class TagThresholdState(
+    val commonRules: String? = null,
     val tags: List<TagEntity> = emptyList(),
     val tag: TagEntity? = null,
     val examples: TagThresholdExamples? = null,

@@ -491,7 +491,7 @@
     <string name="ai_reference_title">历史参考案例</string>
     <string name="ai_reference_manage">管理历史参考案例</string>
     <string name="tag_threshold_examples">夯门槛样例</string>
-    <string name="tag_threshold_examples_summary">按普通标签设置两条参考视频和理由，查看优选记录</string>
+    <string name="tag_threshold_examples_summary">设置通用规则和各标签的门槛样例，查看优选记录</string>
     <string name="tag_threshold_shortlist">同类优选</string>
     <string name="ai_reference_settings_summary">查看参考文案和图片，移除或恢复 AI 历史案例</string>
     <string name="ai_reference_hint">按视频移除全部参考案例，视频和标签会保留。移除后对新分析生效，可在“已移除”中恢复。</string>

@@ -32,6 +32,88 @@ import retrofit2.Response
 @RunWith(AndroidJUnit4::class)
 class TagThresholdDeviceTest {
     @Test
+    fun ordinaryAnalysisLoadsAllUsablePairsAndLimitsSupplementalImages() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val cache = kotlin.io.path.createTempDirectory(context.cacheDir.toPath(), "threshold-pairs-").toFile()
+        val source = File(cache, "samples.mp4")
+        instrumentation.context.assets.open("video-tap.mp4").use { input ->
+            source.outputStream().use { input.copyTo(it) }
+        }
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val tags = VideoTagRepository(context, db)
+            val styles = listOf("纯欲", "甜妹", "美腿", "优雅")
+            (styles + listOf("穿搭", "夯")).forEach { tags.createTag(it) }
+            val vocabulary = tags.getAvailableTagEntities()
+            val ids = vocabulary.associate { it.tagName to it.id }
+            val repository = TagThresholdRepository(context, db, tags)
+            val loader = TagThresholdSuggestionLoader(cache, db)
+            suspend fun saveSamples(name: String) {
+                for (suffix in listOf("上", "下", "补上", "补下")) {
+                    val id = "$name$suffix"
+                    db.downloadedVideoDao().insert(DownloadedVideoEntity(
+                        awemeId = id, downloadType = "post", userName = "测试", filePath = source.absolutePath,
+                    ))
+                    tags.addTag(id, name)
+                    if (suffix.endsWith("上")) tags.addTag(id, "夯")
+                }
+                repository.saveExamples(TagThresholdExamples(ids.getValue(name), "${name}上", "${name}上理由", "${name}下", "${name}下理由"),
+                    supplements = ThresholdSupplements(
+                        listOf(ThresholdReference("${name}补上", "补充达标")), listOf(ThresholdReference("${name}补下", "补充略低")),
+                    ))
+            }
+            saveSamples("甜妹")
+            assertEquals("甜妹", loader.load("待评", vocabulary, null).single().ordinaryTagName)
+            saveSamples("纯欲")
+            val thresholdDao = db.tagThresholdDao()
+            val hashes = listOf("纯欲", "甜妹").associate { name ->
+                val id = ids.getValue(name)
+                id to thresholdReferenceHash(checkNotNull(thresholdDao.examples(id)), thresholdDao.references(id))
+            }
+            val rules = listOf("纯欲", "甜妹").associate { name -> listOf(ids.getValue(name), ids.getValue("夯")).sorted() to "${name}组合规则" }
+            val preference = PreferenceContext(1, "", emptyList(), emptyList(), emptyList(), rules, hashes)
+            val both = loader.load("待评", vocabulary, preference)
+            assertEquals(listOf("纯欲上理由", "甜妹上理由"), both.map { it.upperReason })
+            assertEquals(listOf("纯欲组合规则", "甜妹组合规则"), both.map { it.preferenceRule })
+            assertEquals(listOf(1, 1), both.map { it.supplements.size })
+            assertEquals("甜妹", loader.load("纯欲上", vocabulary, preference).single().ordinaryTagName)
+
+            saveSamples("美腿")
+            saveSamples("优雅")
+            tags.renameTag("美腿", "长腿")
+            val expandedVocabulary = tags.getAvailableTagEntities()
+            val legsId = ids.getValue("美腿")
+            val legsHash = thresholdReferenceHash(checkNotNull(thresholdDao.examples(legsId)), thresholdDao.references(legsId))
+            val expandedPreference = preference.copy(
+                thresholdRules = rules + (listOf(legsId, ids.getValue("夯")).sorted() to "长腿组合规则"),
+                thresholdReferenceHashes = hashes + (legsId to legsHash),
+            )
+            val all = loader.load("待评", expandedVocabulary, expandedPreference)
+            assertEquals(setOf("纯欲", "甜妹", "长腿", "优雅"), all.map { it.ordinaryTagName }.toSet())
+            assertEquals(8, all.sumOf { 2 + it.supplements.size })
+            val legs = all.single { it.ordinaryTagName == "长腿" }
+            assertEquals(legsId, legs.ordinaryTagId)
+            assertEquals("美腿上理由", legs.upperReason)
+            assertEquals("长腿组合规则", legs.preferenceRule)
+
+            tags.removeTag("甜妹下", "甜妹")
+            val restricted = expandedVocabulary.map { tag ->
+                when (tag.tagName) {
+                    "长腿" -> tag.copy(enableAi = false)
+                    "优雅" -> tag.copy(categoryOnly = true)
+                    else -> tag
+                }
+            }
+            assertEquals("纯欲", loader.load("待评", restricted, expandedPreference).single().ordinaryTagName)
+            assertTrue(loader.load("待评", expandedVocabulary.filterNot { it.tagName == "夯" }, expandedPreference).isEmpty())
+        } finally {
+            db.close()
+            cache.deleteRecursively()
+        }
+    }
+
+    @Test
     fun migratesV38AndResumesOnlyFailedComparisonBeforeConfirmingSelectedVideos() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -67,6 +149,7 @@ class TagThresholdDeviceTest {
         val db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
         val tags = VideoTagRepository(context, db)
         val existingConfig = AppSettings.getAiConnections(context).firstOrNull { it.service == AiService.OPENAI }
+        val existingRules = AppSettings.getCommonThresholdRules(context)
         val source = File.createTempFile("threshold-fixture-", ".mp4", context.cacheDir)
         var persistedFrames: File? = null
         try {
@@ -120,7 +203,9 @@ class TagThresholdDeviceTest {
             assertEquals(1, prep.alreadyMarked)
             assertEquals(1, prep.missing)
 
+            AppSettings.setCommonThresholdRules(context, "对照清晰可见的画面")
             val id = first.create(7, selected)
+            AppSettings.setCommonThresholdRules(context, "关键表现须持续出现")
             val frameDirectory = File(context.filesDir, "tag-threshold-frames/$id")
             persistedFrames = frameDirectory
             check(frameDirectory.mkdirs())
@@ -142,6 +227,7 @@ class TagThresholdDeviceTest {
             assertEquals("new-upper", newComparison.input.upper.videoId)
             assertEquals("更新后的刚达标", newComparison.input.upper.reason)
             assertNull(newComparison.input.supplements)
+            assertEquals("关键表现须持续出现", newComparison.input.commonThresholdRules)
             val resumed = repository()
             resumed.run(id)
             val complete = resumed.readReview(id)!!
@@ -149,6 +235,7 @@ class TagThresholdDeviceTest {
             assertEquals("刚达标理由", complete.input.upper.reason)
             assertEquals("略低理由", complete.input.lower.reason)
             assertEquals(supplements, complete.input.supplements)
+            assertEquals("对照清晰可见的画面", complete.input.commonThresholdRules)
             assertEquals(listOf(listOf("01", "02"), listOf("03", "04"), listOf("02", "03"), listOf("04", "01"),
                 listOf("03", "04")), api.callCodes)
             assertEquals("02", complete.candidates.first().code)
@@ -189,7 +276,7 @@ class TagThresholdDeviceTest {
             assertEquals(setOf("纯欲改名", "美腿", "夯"), tags.getTagsForVideo("a").toSet())
             assertTrue(db.tagThresholdDao().learningExamples("a").isEmpty())
             assertTrue(learner.cases.get("a", db.tagDao().getAllEntities())!!.decisions.none { it.tagId == 8L })
-            tags.setTagsAsUserEdit("a", listOf("纯欲改名"), analysisId = analysisId, thresholdBelow = true)
+            tags.setTagsAsUserEdit("a", listOf("纯欲改名"), analysisId = analysisId, thresholdBelowTags = listOf("纯欲改名"))
             assertFalse(db.tagThresholdDao().learningExamples("a").single().positive)
             tags.setTagsAsUserEdit("a", listOf("纯欲改名", "夯"), analysisId = analysisId)
             assertFalse(db.tagThresholdDao().learningExamples("a").single().positive)
@@ -197,8 +284,23 @@ class TagThresholdDeviceTest {
                 thresholdPositiveTag = "纯欲改名")
             assertEquals(7L, db.tagThresholdDao().learningExamples("a").single().tagId)
             assertTrue(db.tagThresholdDao().learningExamples("a").single().positive)
+
+            val sweetId = db.tagDao().getAllEntities().single { it.tagName == "甜妹" }.id
+            val dualAnalysisId = db.videoAiAnalysisDao().insert(VideoAiAnalysisEntity(
+                awemeId = "a", provider = "fake", model = "fixture", profileVersion = 1,
+                succeeded = true, createdAtMillis = 2L, examinedThresholdTagIds = "7,$sweetId",
+            ))
+            tags.setTagsAsUserEdit("a", listOf("纯欲改名", "甜妹", "美腿"), analysisId = dualAnalysisId,
+                thresholdBelowTags = listOf("甜妹", "美腿"))
+            assertEquals(mapOf(7L to true, sweetId to false),
+                db.tagThresholdDao().learningExamples("a").associate { it.tagId to it.positive })
+            tags.setTagsAsUserEdit("a", listOf("纯欲改名", "甜妹", "夯"), analysisId = dualAnalysisId,
+                thresholdPositiveTag = "甜妹")
+            assertEquals(mapOf(7L to true, sweetId to true),
+                db.tagThresholdDao().learningExamples("a").associate { it.tagId to it.positive })
         } finally {
             AppSettings.setOpenAiConfig(context, existingConfig?.apiKey.orEmpty(), existingConfig?.model.orEmpty())
+            AppSettings.setCommonThresholdRules(context, existingRules.orEmpty())
             db.close()
             context.deleteDatabase(databaseName)
             source.delete()
@@ -220,6 +322,8 @@ class TagThresholdDeviceTest {
             val text = content.mapNotNull { (it as Map<*, *>)["text"] as? String }
             assertTrue(text.first().contains("刚达标理由") && text.first().contains("略低理由"))
             assertTrue(text.first().contains("自然表现达标") && text.first().contains("表现较弱"))
+            assertTrue(text.first().contains("对照清晰可见的画面"))
+            assertFalse(text.first().contains("关键表现须持续出现"))
             assertEquals(8, content.count { (it as Map<*, *>)["type"] == "input_image" })
             assertEquals(4, text.drop(1).count { it.contains("补充") })
             assertEquals("gpt-6.1-terra", body["model"])

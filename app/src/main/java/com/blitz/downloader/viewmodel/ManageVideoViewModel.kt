@@ -141,7 +141,7 @@ class ManageVideoViewModel(app: Application) : ManageTabViewModel(app) {
      */
     fun applyTagsToVideo(awemeId: String, tags: List<String>, aiAnalysisId: Long? = null,
         evaluated: List<String> = emptyList(), replacements: List<String> = emptyList(),
-        thresholdBelow: Boolean = false,
+        thresholdBelowTags: List<String> = emptyList(),
         thresholdPositiveTag: String? = null,
     ) {
         viewModelScope.launch {
@@ -171,7 +171,7 @@ class ManageVideoViewModel(app: Application) : ManageTabViewModel(app) {
                     }
                 }
                 tagRepo.setTagsAsUserEdit(awemeId, tags, decisions, aiAnalysisId,
-                    thresholdBelow = thresholdBelow, thresholdPositiveTag = thresholdPositiveTag)
+                    thresholdBelowTags = thresholdBelowTags, thresholdPositiveTag = thresholdPositiveTag)
                 if (aiAnalysisId != null) {
                     val confirmedTagIds = tagRepo.getAvailableTagEntities()
                         .filter { it.tagName in tags }

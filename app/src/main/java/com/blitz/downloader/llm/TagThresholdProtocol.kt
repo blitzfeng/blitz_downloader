@@ -14,6 +14,7 @@ internal data class TagThresholdRequest(
     val images: Map<String, List<ImagePart>>,
     val preferenceRule: String? = null,
     val supplementReasons: Map<String, String> = emptyMap(),
+    val commonThresholdRules: String? = null,
 ) {
     val counts = images.mapValues { it.value.size }
     val candidateCodes get() = images.keys - setOf(ThresholdComparison.UPPER, ThresholdComparison.LOWER) - supplementReasons.keys
@@ -43,10 +44,18 @@ internal data class TagThresholdRequest(
             appendLine("比较纯欲时，先看面容、眼神和清纯神态，再看穿搭、身材和姿态带出的反差。露肤程度只作为辅助加分。")
         }
         preferenceRule?.let { appendLine("用户已启用的夯偏好规则：$it。以两条样例标定实际门槛。") }
-        appendLine("逐条以样例为依据判断，同组候选可以同时达标。达到「$upper」的水准填 reaches_threshold，低于门槛填 below_threshold，画面不足以支持判断填 insufficient_evidence，并指出缺少的证据。")
+        appendCommonThresholdRules(commonThresholdRules)
+        appendLine("逐条判断，同组候选可以同时达标。达到门槛填 reaches_threshold，低于门槛填 below_threshold，画面不足以支持判断填 insufficient_evidence，并指出缺少的证据。")
         appendLine("逐条返回给出的候选编号和简短中文理由。描述参照时直接使用「$upper」和「$lower」，说明候选具体表现在哪方面达到门槛或还有差距。")
         append("帧从 1 编号。frames 引用当前候选，upperFrames 引用「$upper」，lowerFrames 引用「$lower」。没有引用时用空数组。")
     }
+}
+
+internal fun StringBuilder.appendCommonThresholdRules(rules: String?) {
+    if (rules.isNullOrBlank()) return
+    appendLine("【用户设置的通用夯门槛】")
+    appendLine("以下条件只用于判断是否达到「夯」。判断达标时须满足通用条件，有该属性的门槛样例时也须达到样例标定的水准。")
+    appendLine(rules)
 }
 
 internal object TagThresholdProtocol {

@@ -30,6 +30,8 @@ object AppSettings {
      * 涉及把视频封面/关键帧、文案发给第三方 LLM 服务，不能默认开启。
      */
     private const val KEY_AI_SUGGESTION_ENABLED = "ai_suggestion_enabled"
+    private const val KEY_COMMON_THRESHOLD_RULES = "common_threshold_rules"
+    internal const val MAX_COMMON_THRESHOLD_RULES_LENGTH = 1_000
 
     /**
      * Gemini API Key，**明文存储**（用户决策：当前阶段不引入 `androidx.security:security-crypto`）。
@@ -100,6 +102,15 @@ object AppSettings {
 
     fun setAiSuggestionEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AI_SUGGESTION_ENABLED, enabled).apply()
+    }
+
+    internal fun getCommonThresholdRules(context: Context): String? =
+        prefs(context).getString(KEY_COMMON_THRESHOLD_RULES, null)
+
+    internal fun setCommonThresholdRules(context: Context, rules: String) {
+        val text = rules.trim()
+        require(text.length <= MAX_COMMON_THRESHOLD_RULES_LENGTH)
+        prefs(context).edit().putString(KEY_COMMON_THRESHOLD_RULES, text.takeIf { it.isNotEmpty() }).apply()
     }
 
     /** Gemini API Key，未配置时返回空字符串（不是 `null`，避免调用方到处判空）。 */

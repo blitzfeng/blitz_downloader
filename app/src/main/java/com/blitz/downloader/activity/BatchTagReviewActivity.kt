@@ -105,6 +105,9 @@ import com.blitz.downloader.viewmodel.BatchTagReviewEvent
 import com.blitz.downloader.viewmodel.BatchTagReviewUiState
 import com.blitz.downloader.viewmodel.BatchTagReviewViewModel
 import com.blitz.downloader.viewmodel.TagReviewGroup
+import com.blitz.downloader.viewmodel.BatchThresholdBelowNote
+import com.blitz.downloader.model.ThresholdComparison
+import androidx.compose.material3.OutlinedTextField
 import com.blitz.downloader.llm.TagChangeSuggestion
 import com.blitz.downloader.llm.TagChangeSuggestions
 
@@ -239,11 +242,14 @@ fun BatchTagReviewScreen(
             tagChanges = uiState.videoTagChanges[targetVideo.awemeId].orEmpty(),
             parentMap = uiState.parentMap,
             tagCategories = uiState.tagCategories,
+            thresholdTagIds = uiState.thresholdTagIds,
+            initialAttribution = uiState.thresholdAttributions[targetVideo.awemeId],
+            initialBelowNote = uiState.thresholdBelowNotes[targetVideo.awemeId],
             isBusy = uiState.busyAction != null,
             canDelete = !uiState.isAnalyzing,
             onDelete = { videoToDelete = targetVideo },
-            onSave = { awemeId, newTags ->
-                viewModel.saveSingleVideoTags(awemeId, newTags)
+            onSave = { awemeId, newTags, attribution, below, belowEdited ->
+                viewModel.saveSingleVideoTags(awemeId, newTags, attribution, below, belowEdited)
                 editingVideo = null
             },
             onDismiss = { editingVideo = null },
@@ -390,6 +396,7 @@ fun BatchTagReviewScreen(
 
                 GroupsListSection(
                     uiState = uiState,
+                    onSaveBelowNote = viewModel::saveThresholdBelowNote,
                     onToggleVideo = { tag, id -> viewModel.toggleVideoSelection(tag, id) },
                     onInvertSelection = { viewModel.invertGroupSelection(it) },
                     onConfirmGroup = { viewModel.confirmGroup(it) },
@@ -544,6 +551,7 @@ private fun BatchHeaderSection(
 @Composable
 private fun GroupsListSection(
     uiState: BatchTagReviewUiState,
+    onSaveBelowNote: (String, BatchThresholdBelowNote?) -> Unit,
     onToggleVideo: (String, String) -> Unit,
     onInvertSelection: (String) -> Unit,
     onConfirmGroup: (String) -> Unit,
@@ -554,7 +562,31 @@ private fun GroupsListSection(
 ) {
     var groupToUndo by remember { mutableStateOf<String?>(null) }
     var reasons by remember { mutableStateOf(emptyList<TagChangeSuggestion>()) }
+    var belowVideoId by rememberSaveable { mutableStateOf<String?>(null) }
+    var viewingBelowReason by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    belowVideoId?.let { id ->
+        val note = uiState.thresholdBelowNotes[id]
+        val suggested = uiState.videoTagChanges[id].orEmpty().firstNotNullOfOrNull { it.thresholdTag }
+        if (viewingBelowReason) {
+            note?.let {
+                val tag = uiState.thresholdTagIds.entries.firstOrNull { entry -> entry.value == note.tagId }?.key
+                ComposeAlertDialog(onDismissRequest = { belowVideoId = null },
+                    title = { Text(if (tag == null) "未达到夯门槛的原因" else "$tag × 夯 · 略低原因") },
+                    text = { Text(note.reason, Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) },
+                    confirmButton = { TextButton(onClick = { belowVideoId = null }) { Text("关闭") } },
+                )
+            }
+        } else {
+            val candidates = uiState.videoExistingTags[id].orEmpty() + listOfNotNull(suggested)
+            ThresholdBelowDialog(
+                videoId = id, choices = uiState.thresholdTagIds.filterKeys { it in candidates }, note = note,
+                suggestedTagId = uiState.thresholdTagIds[suggested],
+                onSave = { edited -> onSaveBelowNote(id, edited); belowVideoId = null },
+                onDismiss = { belowVideoId = null },
+            )
+        }
+    }
     if (reasons.isNotEmpty()) {
         ComposeAlertDialog(
             onDismissRequest = { reasons = emptyList() },
@@ -645,6 +677,7 @@ private fun GroupsListSection(
                         onPlayVideo = { video -> onPlayVideo(TagReviewGroup(key, videos, emptySet(), true), video) },
                         onEditVideo = onEditVideo,
                         onShowReasons = { reasons = it },
+                        onShowBelowReason = { id -> viewingBelowReason = true; belowVideoId = id },
                     )
                 } else TagGroupCard(
                     group = group,
@@ -657,6 +690,9 @@ private fun GroupsListSection(
                     onPlayVideo = { video -> onPlayVideo(group, video) },
                     onEditVideo = onEditVideo,
                     onShowReason = { reasons = listOf(it) },
+                    belowReasons = uiState.thresholdBelowNotes,
+                    belowEligibleIds = uiState.videoSuggestedTags.filterValues { ThresholdComparison.MODIFIER in it }.keys,
+                    onEditBelowReason = { id -> viewingBelowReason = false; belowVideoId = id },
                 )
             }
         }
@@ -676,6 +712,9 @@ private fun TagGroupCard(
     onPlayVideo: (DownloadedVideoEntity) -> Unit,
     onEditVideo: (DownloadedVideoEntity) -> Unit,
     onShowReason: (TagChangeSuggestion) -> Unit,
+    belowReasons: Map<String, BatchThresholdBelowNote>,
+    belowEligibleIds: Set<String>,
+    onEditBelowReason: (String) -> Unit,
 ) {
     Card(
         modifier = Modifier
@@ -823,6 +862,10 @@ private fun TagGroupCard(
                                 group.tagChanges[video.awemeId]?.let { change ->
                                     ReviewReasonButton { onShowReason(change) }
                                 }
+                                if (group.tagName == ThresholdComparison.MODIFIER && !group.isProcessed && !isChecked &&
+                                    video.awemeId in belowEligibleIds) {
+                                    ThresholdBelowButton(belowReasons[video.awemeId], !busy) { onEditBelowReason(video.awemeId) }
+                                }
                             }
                         }
                         repeat(3 - rowVideos.size) {
@@ -852,6 +895,70 @@ private fun ReviewReasonButton(onClick: () -> Unit) {
     }
 }
 
+@Composable
+private fun ThresholdBelowButton(note: BatchThresholdBelowNote?, enabled: Boolean, readOnly: Boolean = false, onClick: () -> Unit) {
+    TextButton(onClick = onClick, enabled = enabled, contentPadding = PaddingValues(horizontal = 4.dp)) {
+        Text(
+            when {
+                readOnly -> "查看略低原因"
+                note == null -> "填写略低原因"
+                else -> "编辑略低原因"
+            },
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ThresholdAttributionOptions(choices: Map<String, Long>, selected: Long?, onSelect: (Long?) -> Unit) {
+    if (choices.isEmpty()) return
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        choices.forEach { (name, id) ->
+            FilterChip(selected == id, onClick = { onSelect(id) }, label = { Text(name) },
+                modifier = Modifier.testTag("review_attribution_$name"))
+        }
+        FilterChip(selected == null, onClick = { onSelect(null) }, label = { Text("不归因") })
+    }
+}
+
+@Composable
+private fun ThresholdBelowDialog(
+    videoId: String, choices: Map<String, Long>, note: BatchThresholdBelowNote?, suggestedTagId: Long?,
+    onSave: (BatchThresholdBelowNote?) -> Unit, onDismiss: () -> Unit,
+) {
+    var reason by rememberSaveable(videoId) { mutableStateOf(note?.reason.orEmpty()) }
+    var tagId by rememberSaveable(videoId) {
+        mutableStateOf(if (note != null) note.tagId else suggestedTagId?.takeIf { it in choices.values } ?: choices.values.singleOrNull())
+    }
+    val limit = ThresholdComparison.MAX_REASON
+    ComposeAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("未达到夯门槛的原因") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (choices.isNotEmpty()) {
+                    Text("归因", style = MaterialTheme.typography.labelLarge)
+                    ThresholdAttributionOptions(choices, tagId) { tagId = it }
+                }
+                OutlinedTextField(reason, { reason = it }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("具体原因") }, minLines = 3, maxLines = 5,
+                    isError = reason.length > limit, supportingText = { Text("${reason.length} / $limit") })
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(BatchThresholdBelowNote(tagId?.takeIf { it in choices.values }, reason.trim())) },
+                enabled = reason.isNotBlank() && reason.length <= limit) { Text("保存原因") }
+        },
+        dismissButton = {
+            Row {
+                if (note != null) TextButton(onClick = { onSave(null) }) { Text("移除原因") }
+                TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
+            }
+        },
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ResultVideosCard(
@@ -862,6 +969,7 @@ private fun ResultVideosCard(
     onPlayVideo: (DownloadedVideoEntity) -> Unit,
     onEditVideo: (DownloadedVideoEntity) -> Unit,
     onShowReasons: (List<TagChangeSuggestion>) -> Unit,
+    onShowBelowReason: (String) -> Unit,
 ) {
     val results = uiState.analysisItems.associateBy { it.awemeId }
     Card(modifier = Modifier.fillMaxWidth().testTag("review_$sectionKey")) {
@@ -886,6 +994,9 @@ private fun ResultVideosCard(
                             )
                             val changes = uiState.videoTagChanges[video.awemeId].orEmpty()
                             if (changes.isNotEmpty()) ReviewReasonButton { onShowReasons(changes) }
+                            uiState.thresholdBelowNotes[video.awemeId]?.let { note ->
+                                ThresholdBelowButton(note, true, readOnly = true) { onShowBelowReason(video.awemeId) }
+                            }
                             Text(
                                 text = stringResource(R.string.batch_review_author,
                                     video.userName.trim().ifBlank { stringResource(R.string.batch_review_unknown_author) }),
@@ -934,6 +1045,13 @@ private fun ResultVideosCard(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
+                                }
+                            }
+                            if (ThresholdComparison.MODIFIER in tags) {
+                                val id = uiState.thresholdAttributions[video.awemeId]
+                                tags.firstOrNull { id != null && uiState.thresholdTagIds[it] == id }?.let { tag ->
+                                    Text("归因为「$tag」", modifier = Modifier.padding(top = 4.dp),
+                                        style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                             TextButton(onClick = { onEditVideo(video) }, enabled = uiState.busyAction == null) {
@@ -1382,10 +1500,13 @@ private fun SingleVideoTagEditSheet(
     tagChanges: List<TagChangeSuggestion>,
     parentMap: Map<String, String>,
     tagCategories: Map<String, String>,
+    thresholdTagIds: Map<String, Long>,
+    initialAttribution: Long?,
+    initialBelowNote: BatchThresholdBelowNote?,
     isBusy: Boolean,
     canDelete: Boolean,
     onDelete: () -> Unit,
-    onSave: (awemeId: String, newTags: List<String>) -> Unit,
+    onSave: (String, List<String>, Long?, BatchThresholdBelowNote?, Boolean) -> Unit,
     onDismiss: () -> Unit,
     onPlayVideo: () -> Unit,
 ) {
@@ -1404,6 +1525,37 @@ private fun SingleVideoTagEditSheet(
             .entries.sortedByDescending { group -> group.value.any { it in relevant } }
     }
     var showReasons by rememberSaveable(video.awemeId) { mutableStateOf(false) }
+    val modifier = ThresholdComparison.MODIFIER
+    val aiAttribution = thresholdTagIds[tagChanges.firstNotNullOfOrNull { it.thresholdTag }]
+    var chosenAttribution by rememberSaveable(video.awemeId) {
+        mutableStateOf(initialAttribution ?: aiAttribution.takeIf { currentTags.isEmpty() && modifier in initialTags })
+    }
+    var attributionEdited by rememberSaveable(video.awemeId) { mutableStateOf(false) }
+    var modifierToggled by rememberSaveable(video.awemeId) { mutableStateOf(false) }
+    var belowReason by rememberSaveable(video.awemeId) { mutableStateOf(initialBelowNote?.reason) }
+    var belowTagId by rememberSaveable(video.awemeId) { mutableStateOf(initialBelowNote?.tagId) }
+    var belowEdited by rememberSaveable(video.awemeId) { mutableStateOf(false) }
+    var editBelowReason by rememberSaveable(video.awemeId) { mutableStateOf(false) }
+    val choices = thresholdTagIds.filterKeys { it in checked }
+    val attribution = if (modifier in checked) {
+        chosenAttribution?.takeIf { it in choices.values } ?: choices.values.singleOrNull()?.takeIf {
+            !attributionEdited && (modifier !in currentTags || modifierToggled)
+        }
+    } else null
+    val belowNote = belowReason?.let { BatchThresholdBelowNote(belowTagId, it) }
+    if (editBelowReason) {
+        ThresholdBelowDialog(
+            videoId = video.awemeId, choices = thresholdTagIds.filter { (name, id) -> name in checked || id == aiAttribution },
+            note = belowNote, suggestedTagId = aiAttribution,
+            onSave = { edited ->
+                belowReason = edited?.reason
+                belowTagId = edited?.tagId
+                belowEdited = true
+                editBelowReason = false
+            },
+            onDismiss = { editBelowReason = false },
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1496,6 +1648,11 @@ private fun SingleVideoTagEditSheet(
                                 FilterChip(
                                     selected = selected,
                                     onClick = {
+                                        if (tag == modifier) {
+                                            modifierToggled = true
+                                            chosenAttribution = null
+                                            attributionEdited = false
+                                        }
                                         if (selected) checked.remove(tag)
                                         else {
                                             val additions = listOf(tag) + TagHierarchy.ancestorsOf(tag, parentMap)
@@ -1506,6 +1663,18 @@ private fun SingleVideoTagEditSheet(
                                     label = { Text(tag, style = MaterialTheme.typography.labelMedium) },
                                     modifier = Modifier.testTag("review_quick_tag_$tag"),
                                 )
+                            }
+                        }
+                        if (modifier in tags) {
+                            if (modifier in checked && choices.isNotEmpty()) {
+                                val name = choices.entries.firstOrNull { it.value == attribution }?.key
+                                Text(name?.let { "归因为「$it」" } ?: "选择夯的归因", style = MaterialTheme.typography.labelLarge)
+                                ThresholdAttributionOptions(choices, attribution) {
+                                    chosenAttribution = it
+                                    attributionEdited = true
+                                }
+                            } else if (modifier !in checked && modifier in suggestedTags) {
+                                ThresholdBelowButton(belowNote, !isBusy) { editBelowReason = true }
                             }
                         }
                     }
@@ -1524,7 +1693,10 @@ private fun SingleVideoTagEditSheet(
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
                 Button(
-                    onClick = { onSave(video.awemeId, allTags.filter { it in checked }) },
+                    onClick = {
+                        onSave(video.awemeId, allTags.filter { it in checked }, attribution,
+                            belowNote?.takeIf { modifier !in checked }, belowEdited)
+                    },
                     enabled = !isBusy,
                 ) { Text(stringResource(R.string.batch_review_save_video_tags)) }
             }

@@ -8,6 +8,7 @@ internal data class TagThresholdInput(
     val candidates: List<String>,
     val preferenceRule: String? = null,
     val supplements: ThresholdSupplements? = null,
+    val commonThresholdRules: String? = null,
 ) {
     val references get() = mapOf(ThresholdComparison.UPPER to upper, ThresholdComparison.LOWER to lower) +
         (supplements?.byCode()).orEmpty()

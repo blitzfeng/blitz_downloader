@@ -9,15 +9,19 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.blitz.downloader.RecoveryValidationApp
+import com.blitz.downloader.config.AppSettings
 import com.blitz.downloader.data.db.DownloadedVideoEntity
 import com.blitz.downloader.data.db.TagThresholdExamples
 import java.io.File
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,6 +29,41 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class TagThresholdActivityTest {
     @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun savesAndClearsCommonRulesFromTheOverview() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val original = AppSettings.getCommonThresholdRules(context)
+        val rules = "关键表现须有清晰画面\n单帧偶然表现不足以达标"
+        fun openEditor() {
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText("通用门槛规则").fetchSemanticsNodes()
+                    .any { SemanticsProperties.Disabled !in it.config }
+            }
+            compose.onNodeWithText("通用门槛规则").performClick()
+        }
+        fun save() {
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存规则"))
+            compose.onNodeWithText("保存规则").performClick()
+        }
+        try {
+            AppSettings.setCommonThresholdRules(context, "")
+            ActivityScenario.launch(TagThresholdActivity::class.java).use {
+                openEditor()
+                compose.onNodeWithText("规则内容").performTextInput(rules)
+                save()
+            }
+            ActivityScenario.launch(TagThresholdActivity::class.java).use {
+                compose.onNodeWithText(rules).assertExists()
+                openEditor()
+                compose.onNodeWithText("规则内容").performTextClearance()
+                save()
+                compose.onNodeWithText("为所有「夯」判断设置共用条件").assertExists()
+            }
+            assertNull(AppSettings.getCommonThresholdRules(context))
+        } finally {
+            AppSettings.setCommonThresholdRules(context, original.orEmpty())
+        }
+    }
 
     @Test fun registeredThresholdPickersShowOnlyTheAppropriateTagCombination() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as RecoveryValidationApp

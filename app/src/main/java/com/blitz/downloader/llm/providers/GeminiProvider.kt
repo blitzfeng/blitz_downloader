@@ -100,13 +100,13 @@ class GeminiProvider(
                 }
                 add(GeminiPart(text = "【以下是当前需要分析的新视频，候选标签的 evidenceFrames 序号仅针对以下待分析图片】："))
             }
-            request.threshold?.let { threshold ->
-                add(GeminiPart(text = com.blitz.downloader.model.ThresholdComparison.UPPER_LABEL))
+            request.thresholds.forEach { threshold ->
+                add(GeminiPart(text = threshold.referenceLabel(com.blitz.downloader.model.ThresholdComparison.UPPER_LABEL)))
                 add(toGeminiPart(threshold.upperFrame, resolution = MEDIA_RESOLUTION_MEDIUM))
-                add(GeminiPart(text = com.blitz.downloader.model.ThresholdComparison.LOWER_LABEL))
+                add(GeminiPart(text = threshold.referenceLabel(com.blitz.downloader.model.ThresholdComparison.LOWER_LABEL)))
                 add(toGeminiPart(threshold.lowerFrame, resolution = MEDIA_RESOLUTION_MEDIUM))
                 threshold.supplements.forEach { sample ->
-                    add(GeminiPart(text = sample.label))
+                    add(GeminiPart(text = threshold.referenceLabel(sample.label)))
                     add(toGeminiPart(sample.frame, resolution = MEDIA_RESOLUTION_MEDIUM))
                 }
             }

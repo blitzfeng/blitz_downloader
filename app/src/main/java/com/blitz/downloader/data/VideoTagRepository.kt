@@ -10,6 +10,7 @@ import com.blitz.downloader.data.db.TagEntity
 import com.blitz.downloader.data.db.TagThresholdLearningExample
 import com.blitz.downloader.data.db.VideoTagDao
 import com.blitz.downloader.data.db.VideoTagEntity
+import com.blitz.downloader.data.db.thresholdScopeIds
 import com.blitz.downloader.model.TagHierarchy
 import com.blitz.downloader.model.ThresholdComparison
 
@@ -351,8 +352,9 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         decisions: Map<String, Pair<PreferenceJudgment, PreferenceSource>> = emptyMap(),
         analysisId: Long? = null,
         captureDiff: Boolean = true,
-        thresholdBelow: Boolean = false,
+        thresholdBelowTags: Collection<String> = emptyList(),
         thresholdPositiveTag: String? = null,
+        includeModifierFeedback: Boolean = true,
     ): Boolean = db.withTransaction {
         val excluded = getCategoryOnlyTags()
         val normalized = assignable(tagNames, excluded)
@@ -365,17 +367,17 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         val removals = (before - normalized).associateWith { PreferenceJudgment.NEGATIVE to PreferenceSource.HUMAN_REMOVE }
         val diff = if (captureDiff) additions + removals else emptyMap()
         val modifier = ThresholdComparison.MODIFIER
-        val scope = analysisId?.let { thresholdScope(awemeId, it) }
+        val scopes = analysisId?.let { thresholdScopes(awemeId, it) }.orEmpty()
         val applicableDecisions = (diff + decisions).filterKeys { name ->
-            name !in excluded && !(scope != null && name == modifier)
+            name !in excluded && !((scopes.isNotEmpty() || !includeModifierFeedback) && name == modifier)
         }
         if (applicableDecisions.isNotEmpty()) {
             backfillTagIds()
             preferenceCases.update(awemeId, applicableDecisions, analysisId)
         }
-        if (scope != null && scope.tagName in normalized) {
+        for (scope in scopes.filter { it.tagName in normalized }) {
             val attributed = modifier in normalized && thresholdPositiveTag == scope.tagName
-            if (attributed || (thresholdBelow && modifier !in normalized)) {
+            if (attributed || (scope.tagName in thresholdBelowTags && modifier !in normalized)) {
                 db.tagThresholdDao().saveLearningExamples(listOf(
                     TagThresholdLearningExample(scope.id, awemeId, TagThresholdLearningExample.REVIEW, attributed, ""),
                 ))
@@ -385,13 +387,49 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         changed
     }
 
-    private suspend fun thresholdScope(awemeId: String, analysisId: Long): TagEntity? {
-        val analysis = db.videoAiAnalysisDao().getById(analysisId)?.takeIf { it.awemeId == awemeId } ?: return null
+    /** 批量人工判断可以归因给任一可赋值的已保留属性。 */
+    internal suspend fun recordBatchThresholdJudgment(
+        awemeId: String, tagId: Long, positive: Boolean, reason: String = "", pendingTagId: Long? = null,
+    ): ThresholdJudgmentChange? {
+        val tags = tagDao.getAllEntities()
+        val modifier = ThresholdComparison.MODIFIER
+        val tag = tags.firstOrNull { it.id == tagId && it.id > 0 && !it.categoryOnly && it.tagName != modifier }
+            ?: return null
+        val current = videoTagDao.getTagsForVideo(awemeId)
+        if (positive != (modifier in current)) return null
+        if (tag.tagName !in current && (positive || tagId != pendingTagId)) return null
+        val note = reason.trim()
+        require(positive || note.length in 1..ThresholdComparison.MAX_REASON) { "请填写未达到夯门槛的原因" }
+
+        val dao = db.tagThresholdDao()
+        val previous = dao.judgment(tagId, awemeId)
+        val saved = TagThresholdLearningExample(tagId, awemeId, TagThresholdLearningExample.REVIEW, positive, note)
+        if (previous != saved) {
+            dao.saveLearningExamples(listOf(saved))
+            sourceInvalidation.thresholdCasesChanged(tagId, setOf(awemeId))
+        }
+        return ThresholdJudgmentChange(previous, saved)
+    }
+
+    internal suspend fun restoreBatchThresholdJudgment(change: ThresholdJudgmentChange) {
+        val saved = change.saved
+        if (change.previous == saved) return
+        val dao = db.tagThresholdDao()
+        if (dao.judgment(saved.tagId, saved.videoId) != saved) return
+        val previous = change.previous
+        if (previous != null) dao.saveLearningExamples(listOf(previous))
+        else dao.deleteJudgment(saved.tagId, saved.videoId)
+        sourceInvalidation.thresholdCasesChanged(saved.tagId, setOf(saved.videoId))
+    }
+
+    private suspend fun thresholdScopes(awemeId: String, analysisId: Long): List<TagEntity> {
+        val analysis = db.videoAiAnalysisDao().getById(analysisId)?.takeIf { it.awemeId == awemeId } ?: return emptyList()
         val available = tagDao.getAllEntities().filter { it.id > 0 && !it.categoryOnly && it.enableAi }
-        val modifier = available.firstOrNull { it.tagName == ThresholdComparison.MODIFIER } ?: return null
-        val id = analysis.examinedThresholdTagId
-            ?: SuggestedTagCodec.decode(analysis.suggestedTagIds)[modifier.id]?.thresholdTagId ?: return null
-        return available.firstOrNull { it.id == id && it.id != modifier.id }
+        val modifier = available.firstOrNull { it.tagName == ThresholdComparison.MODIFIER } ?: return emptyList()
+        val ids = analysis.thresholdScopeIds().ifEmpty {
+            setOfNotNull(SuggestedTagCodec.decode(analysis.suggestedTagIds)[modifier.id]?.thresholdTagId)
+        }
+        return available.filter { it.id in ids && it.id != modifier.id }
     }
 
     /**
@@ -601,6 +639,11 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         }
     }
 }
+
+internal data class ThresholdJudgmentChange(
+    val previous: TagThresholdLearningExample?,
+    val saved: TagThresholdLearningExample,
+)
 
 /** [VideoTagRepository.getAuthorProfileForAi] 的返回结果，对应评审文档第 9 节的 AuthorProfile。 */
 data class AuthorProfile(
