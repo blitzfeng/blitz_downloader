@@ -30,6 +30,77 @@ import java.io.File
 class MediaRecoveryScreenTest {
     @get:Rule val screen = createAndroidComposeRule<MediaRecoveryActivity>()
 
+    @Test fun unmatchedImagesRestoreAsOneOfflineAlbumInBothOrders() {
+        val app = screen.activity.application as com.blitz.downloader.RecoveryValidationApp
+        val prefix = "图集作者_相册" + System.nanoTime().toString().takeLast(8)
+        val folder = "Download/bDouyin/images/"
+        val first = "$folder${prefix}_2.png"
+        val second = "$folder${prefix}_10.png"
+        val live = "$folder${prefix}_10.mp4"
+        val recordId = com.blitz.downloader.data.localFileId(first)
+        val list = screen.onNode(hasScrollToIndexAction())
+        val dao = app.database.mediaRecoveryDao()
+        fun open(path: String) {
+            val tag = "recover-album-$path"
+            list.performScrollToNode(hasTestTag(tag))
+            screen.onNodeWithTag(tag).performClick()
+            screen.waitUntil(10000) { screen.onAllNodesWithText("备份并恢复图集").fetchSemanticsNodes().isNotEmpty() }
+            screen.onNodeWithText("2 张图片 · 1 个实况视频，将写入为一条图集。").assertExists()
+        }
+        try {
+            File(app.fixture, folder).mkdirs()
+            val bitmap = android.graphics.Bitmap.createBitmap(16, 12, android.graphics.Bitmap.Config.ARGB_8888)
+            for (path in listOf(first, second)) File(app.fixture, path).outputStream().use {
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            }
+            bitmap.recycle()
+            InstrumentationRegistry.getInstrumentation().context.assets.open("video-tap.mp4").use { input ->
+                File(app.fixture, live).outputStream().use(input::copyTo)
+            }
+            val session = runBlocking { app.mediaRecovery.scan(); dao.lastCompleteScan()!!.sessionId }
+            val requests = app.requests.get()
+            list.performScrollToNode(hasText("未匹配"))
+            screen.onNodeWithText("未匹配").performClick()
+            list.performScrollToNode(hasText("图集作者 · 未匹配图片 2 张"))
+            open(second)
+            screen.onNodeWithText("预览整组图片").performClick()
+            var viewed = false
+            screen.waitUntil(10000) {
+                InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                    ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                        .filterIsInstance<ImageViewerActivity>().firstOrNull()?.let { viewer ->
+                            assertEquals(listOf(first, second, live), viewer.intent.getStringArrayListExtra(ImageViewerActivity.EXTRA_MEMBERS))
+                            viewer.finish()
+                            viewed = true
+                        }
+                }
+                viewed
+            }
+            screen.onNodeWithText("取消").performClick()
+            assertNull(runBlocking { dao.work(session, recordId) })
+            list.performScrollToNode(hasText("原顺序"))
+            screen.onNodeWithText("原顺序").performClick()
+            open(first)
+            screen.onNodeWithText("备份并恢复图集").performClick()
+            screen.waitUntil(25000) { runBlocking { dao.provenance(recordId) != null } }
+            runBlocking {
+                val row = app.database.downloadedVideoDao().getByAwemeId(recordId)!!
+                assertEquals("image", row.mediaType)
+                assertEquals("图集作者", row.userName)
+                assertEquals(first, row.filePath)
+                assertEquals(first, row.coverPath)
+                assertTrue(row.hasLivePhoto)
+                val record = dao.provenance(recordId)!!
+                assertEquals(listOf(first, second, live), app.mediaRecovery.gson.fromJson(record.inputsJson, RecoveryInputs::class.java).members)
+                assertTrue(dao.batch(record.batchId)!!.backupLocator.isNotBlank())
+                assertTrue(dao.unboundPaths(session).first().none { it.logicalPath in setOf(first, second) })
+            }
+            assertEquals(requests, app.requests.get())
+        } finally {
+            listOf(first, second, live).forEach { File(app.fixture, it).delete() }
+        }
+    }
+
     @Test fun unmatchedVideoWithoutWorkIdPlaysInBothOrders() {
         val app = screen.activity.application as com.blitz.downloader.RecoveryValidationApp
         val instrument = InstrumentationRegistry.getInstrumentation()

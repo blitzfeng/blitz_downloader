@@ -11,6 +11,8 @@ import com.blitz.downloader.BlitzApp
 import com.blitz.downloader.R
 import com.blitz.downloader.activity.MediaRecoveryActivity
 import com.blitz.downloader.data.LocalAuthorPlan
+import com.blitz.downloader.data.LocalAlbumPlan
+import com.blitz.downloader.data.prepareLocalAlbum
 import com.blitz.downloader.data.MediaRecoveryRepository
 import com.blitz.downloader.data.RecoveryPreview
 import com.blitz.downloader.data.db.RecoveryCandidate
@@ -26,6 +28,7 @@ class MediaRecoveryService : Service() {
         data class ConfirmAndWrite(val candidate: RecoveryCandidate, val selection: RecoveryInputs) : Command
         data class WriteConfirmed(val candidates: List<RecoveryCandidate>) : Command
         data class WriteLocalAuthor(val plan: LocalAuthorPlan) : Command
+        data class WriteLocalAlbum(val plan: LocalAlbumPlan) : Command
         data class WritePreview(val preview: RecoveryPreview) : Command
     }
 
@@ -89,6 +92,7 @@ class MediaRecoveryService : Service() {
                             .filter(String::isNotBlank).joinToString(" ")
                     }
                     is Command.WriteLocalAuthor -> write(repo, repo.localAuthor.prepareConfirmed(cmd.plan))
+                    is Command.WriteLocalAlbum -> write(repo, repo.prepareLocalAlbum(cmd.plan))
                     is Command.WritePreview -> write(repo, cmd.preview)
                 }
             } catch (e: CancellationException) { throw e }

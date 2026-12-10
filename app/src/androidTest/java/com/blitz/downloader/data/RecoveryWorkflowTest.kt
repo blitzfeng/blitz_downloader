@@ -113,6 +113,29 @@ class RecoveryWorkflowTest {
         assertEquals(1, dao.unboundPaths(session).first().size)
     }
 
+    @Test fun localAlbumRejectsConflictingMembersAndChangedFiles(): Unit = runBlocking {
+        val one = file("images/同名_作品_01.png", "图片一")
+        val two = file("images/同名_作品_02.png", "图片二")
+        file("images/同名_其他作品_01.png", "其他图片")
+        repo.scan()
+        val session = dao.lastCompleteScan()!!.sessionId
+        val first = one.relativeTo(storage).invariantSeparatorsPath
+        val second = two.relativeTo(storage).invariantSeparatorsPath
+        val plan = repo.planLocalAlbum(session, second)
+        assertEquals(listOf(first, second), plan.inputs.members)
+        val other = RecoveryCandidate(session, work, "另一主图", repo.gson.toJson(RecoveryInputs("另一主图",
+            listOf("另一主图", second))), "", "", "CONFIRMED")
+        dao.insertWorks(listOf(RecoveryWork(session, work)))
+        dao.insert(other)
+        assertTrue(runCatching { repo.prepareLocalAlbum(plan) }.isFailure)
+        dao.deleteCandidate(other)
+        two.appendText("已更改")
+        assertTrue(runCatching { repo.prepareLocalAlbum(plan) }.isFailure)
+        assertNull(dao.work(session, localFileId(first)))
+        assertNull(db.downloadedVideoDao().getByAwemeId(localFileId(first)))
+        assertEquals(0, calls.get())
+    }
+
     private suspend fun prepare(vararg ids: String): RecoveryPreview {
         ids.forEach { file("videos/作者_描述_${it}.mp4","").writeBytes(video) }
         repo.initialize()

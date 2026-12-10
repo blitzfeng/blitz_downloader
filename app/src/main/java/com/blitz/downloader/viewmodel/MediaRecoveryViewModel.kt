@@ -24,6 +24,7 @@ class MediaRecoveryViewModel(app: Application): AndroidViewModel(app) {
     val selected = MutableStateFlow<List<RecoveryCandidate>>(emptyList())
     val preview = MutableStateFlow<RecoveryPreview?>(null)
     val authorPlan = MutableStateFlow<LocalAuthorPlan?>(null)
+    val albumPlan = MutableStateFlow<LocalAlbumPlan?>(null)
     internal val deletion = MutableStateFlow<UnmatchedDeletion?>(null)
     val deletionError = MutableStateFlow<String?>(null)
     fun previewFileDeletion(id: String, path: String) = perform(onFailure = { deletionError.value = it }) {
@@ -49,6 +50,12 @@ class MediaRecoveryViewModel(app: Application): AndroidViewModel(app) {
     }
     fun confirmAuthor(plan: LocalAuthorPlan) {
         if (authorPlan.value == plan && dispatch(Command.WriteLocalAuthor(plan))) authorPlan.value = null
+    }
+    fun previewAlbum(session: String, path: String) = perform {
+        albumPlan.value = repo.planLocalAlbum(session, path)
+    }
+    fun confirmAlbum(plan: LocalAlbumPlan) {
+        if (albumPlan.value == plan && dispatch(Command.WriteLocalAlbum(plan))) albumPlan.value = null
     }
     val error = MutableStateFlow("")
     val localBusy = MutableStateFlow(false)

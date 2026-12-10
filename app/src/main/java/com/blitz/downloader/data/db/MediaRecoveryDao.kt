@@ -50,6 +50,9 @@ interface MediaRecoveryDao {
     suspend fun cacheFullHash(id: String, path: String,digest: String)
     @Query("SELECT * FROM media_recovery_file WHERE sessionId=:id AND logicalPath=:path")
     suspend fun file(id: String, path: String): RecoveryFile?
+    @Query("""SELECT * FROM media_recovery_file WHERE sessionId=:id AND groupKey=:album AND kind IN ('IMAGE','LIVE')
+        ORDER BY ordinal IS NULL, ordinal, kind, logicalPath""")
+    suspend fun albumFiles(id: String, album: String): List<RecoveryFile>
     @Query("UPDATE media_recovery_file SET referenced=1 WHERE sessionId=:id AND logicalPath IN (:paths)")
     suspend fun markReferenced(id: String, paths: List<String>)
 

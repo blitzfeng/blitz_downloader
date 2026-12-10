@@ -70,15 +70,19 @@ private fun AuthorAliasPicker(oldName: String, previous: RecoveryAuthorAlias?, a
 
 @Composable
 private fun UnmatchedAuthorHeader(
-    author: String, videos: Int, alias: RecoveryAuthorAlias?, enabled: Boolean,
+    author: String, videos: Int, images: Int, alias: RecoveryAuthorAlias?, enabled: Boolean,
     linkAuthor: () -> Unit, openPosts: (RecoveryAuthorAlias) -> Unit, recover: () -> Unit,
 ) {
     val canLink = author.isNotBlank() && videos > 0
     Column(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().clickable(enabled = enabled && canLink, onClick = linkAuthor)
             .testTag("link-author-$author").padding(vertical = 6.dp)) {
-            Text(if (author.isBlank()) "作者未知" else "$author · 未匹配视频 $videos 个",
-                style = MaterialTheme.typography.titleSmall)
+            val heading = buildString {
+                append(author.ifBlank { "作者未知" })
+                if (videos > 0) append(" · 未匹配视频 $videos 个")
+                if (images > 0) append(" · 未匹配图片 $images 张")
+            }
+            Text(heading, style = MaterialTheme.typography.titleSmall)
             if (canLink) {
                 val label = when {
                     alias == null -> "关联库内作者"
@@ -124,6 +128,7 @@ class MediaRecoveryActivity : AppCompatActivity() {
         val selected by vm.selected.collectAsState()
         val preview by vm.preview.collectAsState()
         val authorPlan by vm.authorPlan.collectAsState()
+        val albumPlan by vm.albumPlan.collectAsState()
         val deletion by vm.deletion.collectAsState()
         val deletionError by vm.deletionError.collectAsState()
         val aliasPicker by vm.aliasPicker.collectAsState()
@@ -245,7 +250,7 @@ class MediaRecoveryActivity : AppCompatActivity() {
                                 if (i == 0 || rankedPage[i - 1].entry.author != entry.author) item {
                                     val author = entry.author
                                     val alias = if (author.isBlank()) null else aliasesByPrefix[fileNameAuthor(author)]
-                                    UnmatchedAuthorHeader(author, rankedRow.videos, alias, enabled,
+                                    UnmatchedAuthorHeader(author, rankedRow.videos, rankedRow.images, alias, enabled,
                                         linkAuthor = { vm.error.value = ""; vm.aliasPicker.value = author },
                                         openPosts = { target -> startActivity(RecoveryAuthorPostsActivity.intentFor(
                                             this@MediaRecoveryActivity, target.secUserId, target.nickname)) },
@@ -325,6 +330,31 @@ class MediaRecoveryActivity : AppCompatActivity() {
                 dismissButton = { TextButton(onClick = { vm.authorPlan.value = null }) { Text("取消") } })
         }
         detail?.let { c -> CandidateDialog(c,enabled,{ detail = null }) }
+        albumPlan?.takeIf { it.session == id }?.let { plan ->
+            val members = plan.inputs.members
+            val live = members.count { it.endsWith(".mp4", true) }
+            AlertDialog(onDismissRequest = { vm.albumPlan.value = null }, title = { Text("恢复这组图片？") },
+                text = {
+                    LazyColumn(Modifier.heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item {
+                            Text(plan.title)
+                            Text("作者 · " + plan.author.nickname.ifBlank { "未知" })
+                            Text("${members.size - live} 张图片 · ${live} 个实况视频，将写入为一条图集。")
+                            TextButton(onClick = {
+                                startActivity(Intent(this@MediaRecoveryActivity, ImageViewerActivity::class.java)
+                                    .putExtra(ImageViewerActivity.EXTRA_FILE_PATH, plan.inputs.main)
+                                    .putStringArrayListExtra(ImageViewerActivity.EXTRA_MEMBERS, ArrayList(members)))
+                            }) { Text("预览整组图片") }
+                        }
+                        items(members, key = { it }) { path ->
+                            val name = path.substringAfterLast('/')
+                            Text(if (path == plan.inputs.main) "封面 · $name" else name)
+                        }
+                    }
+                },
+                confirmButton = { Button(enabled = enabled, onClick = { vm.confirmAlbum(plan) }) { Text("备份并恢复图集") } },
+                dismissButton = { TextButton(onClick = { vm.albumPlan.value = null }) { Text("取消") } })
+        }
         bind?.let { file ->
             var input by remember(file) { mutableStateOf("") }
             AlertDialog(onDismissRequest = { bind = null },title = { Text("补充作品") },text = {
@@ -368,10 +398,14 @@ class MediaRecoveryActivity : AppCompatActivity() {
     @Composable
     private fun UnmatchedLocalFile(session: String, path: String, kind: String, enabled: Boolean, attach: (String) -> Unit) {
         val action = if (kind == "VIDEO") "播放视频" else "查看图片"
-        UnmatchedActions("$action · ${path.substringAfterLast('/')}", path, enabled,
-            open = { previewLocalFile(kind, path) },
-            delete = { vm.previewFileDeletion(session, path) },
-            attach = { attach(path) })
+        Column {
+            UnmatchedActions("$action · ${path.substringAfterLast('/')}", path, enabled,
+                open = { previewLocalFile(kind, path) },
+                delete = { vm.previewFileDeletion(session, path) },
+                attach = { attach(path) })
+            if (kind == "IMAGE") TextButton(enabled = enabled, onClick = { vm.previewAlbum(session, path) },
+                modifier = Modifier.testTag("recover-album-$path")) { Text("恢复图集") }
+        }
     }
 
     private fun previewLocalFile(kind: String, path: String) {

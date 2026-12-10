@@ -285,9 +285,15 @@ class MediaRecoveryRepository(
         val main = checkNotNull(dao.file(candidate.sessionId,inputs.main))
         val detail = gson.fromJson(work.detailJson,RecoveryDetail::class.java)
         if (work.state == LOCAL_FILE_STATE) {
-            check(main.awemeId == null && inputs.main == candidate.groupKey && inputs.members == listOf(inputs.main) &&
-                inputs.evidence.isEmpty() && dao.competingCandidates(work.sessionId, inputs.main, work.awemeId).isEmpty()) {
+            check(main.awemeId == null && inputs.main == candidate.groupKey && inputs.evidence.isEmpty()) {
                 "这个文件已有作品关联，请重新查看该作者"
+            }
+            if (detail.mediaType == "image") {
+                check(inputs == localAlbumInputs(main)) { "图集成员已变化，请重新核对" }
+            } else {
+                check(inputs.members == listOf(inputs.main) && dao.competingCandidates(work.sessionId, inputs.main, work.awemeId).isEmpty()) {
+                    "这个视频已有其他作品关联，请重新查看该作者"
+                }
             }
         }
         check(!main.referenced && ((detail.mediaType == "video" && main.kind == "VIDEO") ||

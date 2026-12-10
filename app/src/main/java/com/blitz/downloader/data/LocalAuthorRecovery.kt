@@ -64,13 +64,8 @@ internal class LocalAuthorRecovery(private val repo: MediaRecoveryRepository) {
         val covers = files.values.filter { it.kind == "COVER" }.groupBy { RecoveryNames.exactStem(it.logicalPath) }
         val videoCounts = files.values.filter { it.kind == "VIDEO" }.groupingBy { RecoveryNames.exactStem(it.logicalPath) }.eachCount()
         val claimed = repo.writer.claimedPaths()
-        val authorIds = dao.localAuthorIds(author).toMutableSet()
-        dao.works(session).asSequence().filter { it.state == "SUCCESS" }.mapNotNull { it.detailJson }
-            .map { repo.gson.fromJson(it, RecoveryDetail::class.java) }
-            .filter { it.author == author && it.authorId.isNotBlank() }.forEach { authorIds += it.authorId }
         val fileAuthor = BatchDownloadCoordinator.fileNameAuthor(author)
-        val alias = dao.authorAliases().first().find { it.fileAuthor == fileAuthor }
-        val ambiguousName = known.any { it != author && BatchDownloadCoordinator.fileNameAuthor(it) == fileAuthor }
+        val identity = resolveAuthor(session, author, known)
         val videos = paths.mapNotNull { path ->
             val file = files[path] ?: return@mapNotNull null
             val parsed = RecoveryNames.parse("videos", path.substringAfterLast('/')) ?: return@mapNotNull null
@@ -86,8 +81,19 @@ internal class LocalAuthorRecovery(private val repo: MediaRecoveryRepository) {
                 it.logicalPath !in claimed && repo.access.readableCover(it.logicalPath) }
             LocalAuthorVideo(path, cover?.logicalPath, stem.removePrefix("${fileAuthor}_"), metadata.durationMs)
         }
-        val authorId = alias?.secUserId ?: if (ambiguousName) "" else authorIds.singleOrNull().orEmpty()
-        return LocalAuthorPlan(session, author, authorId, grant, videos, paths.size - videos.size, alias?.nickname ?: author)
+        return LocalAuthorPlan(session, author, identity.secUserId, grant, videos, paths.size - videos.size, identity.nickname)
+    }
+
+    suspend fun resolveAuthor(session: String, author: String, known: List<String>): RecoveryAuthor {
+        if (author.isBlank()) return RecoveryAuthor("", "")
+        val prefix = BatchDownloadCoordinator.fileNameAuthor(author)
+        dao.authorAliases().first().find { it.fileAuthor == prefix }?.let { return RecoveryAuthor(it.nickname, it.secUserId) }
+        if (known.any { it != author && BatchDownloadCoordinator.fileNameAuthor(it) == prefix }) return RecoveryAuthor(author, "")
+        val ids = dao.localAuthorIds(author).toMutableSet()
+        dao.works(session).asSequence().filter { it.state == "SUCCESS" }.mapNotNull { it.detailJson }
+            .map { repo.gson.fromJson(it, RecoveryDetail::class.java) }
+            .filter { it.author == author && it.authorId.isNotBlank() }.forEach { ids += it.authorId }
+        return RecoveryAuthor(author, ids.singleOrNull().orEmpty())
     }
 
     /** 只有确认按钮调用此入口。保留原预览范围，拒绝悄悄加入后来出现的文件。 */
@@ -96,27 +102,37 @@ internal class LocalAuthorRecovery(private val repo: MediaRecoveryRepository) {
         val selected = repo.exclusive {
             val current = plan(plan.session, plan.author)
             check(current == plan) { "待恢复文件或作者信息已变化，请重新查看该作者" }
-            val now = System.currentTimeMillis()
-            val pairs = plan.videos.map { video ->
+            val media = plan.videos.map { video ->
                 val id = localFileId(video.path)
                 val detail = RecoveryDetail(id, "video", plan.displayAuthor, plan.authorId, video.title, 0, video.durationMs, 0, 0)
-                val json = repo.gson.toJson(detail)
-                val work = RecoveryWork(plan.session, id, state = LOCAL_FILE_STATE, detailJson = json, detailHash = sha256(json))
                 val input = RecoveryInputs(video.path, listOf(video.path), video.cover)
-                val candidate = RecoveryCandidate(plan.session, id, video.path, repo.gson.toJson(input),
-                    "本地文件", "用户已确认作者及本地文件", "CONFIRMED", UUID.randomUUID().mostSignificantBits, confirmedAt = now)
-                work to candidate.copy(fingerprint = repo.fingerprint(candidate, work, verifyScan = true))
+                detail to input
             }
-            repo.db.withTransaction {
-                for ((work, candidate) in pairs) {
-                    dao.insertWorks(listOf(work))
-                    dao.update(work)
-                    dao.resetCandidates(plan.session, work.awemeId)
-                    dao.insert(candidate)
-                }
-            }
-            pairs.map { it.second }
+            repo.confirmLocalMedia(plan.session, media)
         }
         return repo.writer.preview(selected)
     }
+}
+
+/** 将已核对的本地作品冻结为候选，复用恢复服务的备份、写回和中断处理。 */
+internal suspend fun MediaRecoveryRepository.confirmLocalMedia(
+    session: String, media: List<Pair<RecoveryDetail, RecoveryInputs>>,
+): List<RecoveryCandidate> {
+    val now = System.currentTimeMillis()
+    val pairs = media.map { (detail, input) ->
+        val json = gson.toJson(detail)
+        val work = RecoveryWork(session, detail.awemeId, state = LOCAL_FILE_STATE, detailJson = json, detailHash = sha256(json))
+        val candidate = RecoveryCandidate(session, detail.awemeId, input.main, gson.toJson(input), "本地文件",
+            "用户已确认本地文件", "CONFIRMED", UUID.randomUUID().mostSignificantBits, confirmedAt = now)
+        work to candidate.copy(fingerprint = fingerprint(candidate, work, verifyScan = true))
+    }
+    db.withTransaction {
+        for ((work, candidate) in pairs) {
+            dao.insertWorks(listOf(work))
+            dao.update(work)
+            dao.resetCandidates(session, work.awemeId)
+            dao.insert(candidate)
+        }
+    }
+    return pairs.map { it.second }
 }
