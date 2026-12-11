@@ -1,11 +1,19 @@
 package com.blitz.downloader.dialog
 
 import android.os.Bundle
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,6 +28,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.Fragment
@@ -187,7 +197,7 @@ class TagEditDialogFragment : ComposeDialogFragment() {
 }
 
 @Composable
-private fun TagEditDialogContent(
+internal fun TagEditDialogContent(
     allTags: List<String>,
     currentTags: List<String>,
     parentMap: Map<String, String>,
@@ -285,26 +295,28 @@ private fun TagEditDialogContent(
             }
         }
     }
-    for (tag in examined.filter { it in checked }) {
-        if (modifier in allTags && modifier !in currentTags) {
-            val below = tag in thresholdBelowTags
-            TextButton(onClick = {
+    val feedbackTags = examined.filter { it in checked }
+    val canMarkBelow = modifier in allTags && modifier !in currentTags
+    val canAttribute = modifier in checked
+    if (feedbackTags.isNotEmpty() && (canMarkBelow || canAttribute)) {
+        ThresholdFeedback(
+            tags = feedbackTags,
+            belowTags = thresholdBelowTags,
+            positiveTag = thresholdPositiveTag,
+            canMarkBelow = canMarkBelow,
+            canAttribute = canAttribute,
+            onBelow = { tag ->
+                val below = tag in thresholdBelowTags
                 thresholdBelowTags = ArrayList(if (below) thresholdBelowTags - tag else thresholdBelowTags + tag)
                 if (!below) {
                     checked.remove(modifier)
                     thresholdPositiveTag = null
                 }
-            }, modifier = Modifier.padding(horizontal = 24.dp)) {
-                Text(if (below) "撤回「$tag」略低判断" else "标为「$tag × 夯」略低")
-            }
-        }
-        if (modifier in checked) {
-            TextButton(onClick = {
+            },
+            onAttribute = { tag ->
                 thresholdPositiveTag = if (thresholdPositiveTag == tag) null else tag
-            }, modifier = Modifier.padding(horizontal = 24.dp)) {
-                Text(if (thresholdPositiveTag == tag) "已归因给「$tag」 · 取消归因" else "归因给「$tag」")
-            }
-        }
+            },
+        )
     }
     TagCheckGrid(
         allTags = allTags,
@@ -339,6 +351,52 @@ private fun TagEditDialogContent(
             }
         },
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ThresholdFeedback(
+    tags: List<String>,
+    belowTags: List<String>,
+    positiveTag: String?,
+    canMarkBelow: Boolean,
+    canAttribute: Boolean,
+    onBelow: (String) -> Unit,
+    onAttribute: (String) -> Unit,
+) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+            .heightIn(max = 152.dp).verticalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        for (tag in tags) {
+            val pair = "$tag × 夯"
+            val belowLabel = if (tag in belowTags) "撤回略低" else "标为略低"
+            val attributeLabel = if (positiveTag == tag) "取消归因" else "归因"
+            if (canMarkBelow && canAttribute) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(pair, style = MaterialTheme.typography.bodySmall, modifier = Modifier.align(Alignment.CenterVertically))
+                    ThresholdFeedbackButton(belowLabel, "$belowLabel · $pair") { onBelow(tag) }
+                    ThresholdFeedbackButton(attributeLabel, "$attributeLabel · $pair") { onAttribute(tag) }
+                }
+            } else if (canMarkBelow) {
+                ThresholdFeedbackButton("$pair · $belowLabel", "$belowLabel · $pair") { onBelow(tag) }
+            } else {
+                ThresholdFeedbackButton("$pair · $attributeLabel", "$attributeLabel · $pair") { onAttribute(tag) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThresholdFeedbackButton(label: String, description: String, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.semantics { contentDescription = description },
+        contentPadding = PaddingValues(horizontal = 8.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium)
+    }
 }
 
 @Preview(showBackground = true)

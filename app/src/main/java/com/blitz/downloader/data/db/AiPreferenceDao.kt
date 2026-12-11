@@ -92,13 +92,13 @@ interface AiPreferenceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveProfile(profile: AiPreferenceRuleProfileEntity): Long
 
-    @Query("SELECT * FROM ai_preference_rule_profile WHERE version = :version")
+    @Query("SELECT * FROM ai_preference_rule_profile WHERE version = :version AND status != 'DELETED'")
     suspend fun profile(version: Long): AiPreferenceRuleProfileEntity?
 
     @Query("SELECT * FROM ai_preference_rule_profile WHERE status = 'ACTIVE' ORDER BY version DESC LIMIT 1")
     suspend fun active(): AiPreferenceRuleProfileEntity?
 
-    @Query("SELECT * FROM ai_preference_rule_profile WHERE activatedAtMillis IS NOT NULL ORDER BY activatedAtMillis DESC, version DESC LIMIT 1")
+    @Query("SELECT * FROM ai_preference_rule_profile WHERE activatedAtMillis IS NOT NULL AND status != 'DELETED' ORDER BY activatedAtMillis DESC, version DESC LIMIT 1")
     suspend fun lastActivated(): AiPreferenceRuleProfileEntity?
 
     @Query("SELECT * FROM ai_preference_rule_profile WHERE runId IS NOT NULL ORDER BY version DESC")
@@ -112,6 +112,15 @@ interface AiPreferenceDao {
 
     @Query("UPDATE ai_preference_rule_profile SET status = 'ARCHIVED' WHERE status = 'ACTIVE'")
     suspend fun archiveActive()
+
+    // 清除规则内容，只保留版本历史标记，避免删掉最后一个归档版后自动用回旧偏好摘要。
+    @Query("""
+        UPDATE ai_preference_rule_profile
+        SET status = 'DELETED', runId = NULL, rulesJson = '[]', manifestJson = '{}',
+            overridesJson = '{}', coverageJson = '{}'
+        WHERE version = :version AND status = 'ARCHIVED'
+    """)
+    suspend fun deleteArchived(version: Long): Int
 
     @Query("SELECT rulesJson FROM ai_preference_rule_profile WHERE status = 'LEGACY' AND NOT EXISTS (SELECT 1 FROM ai_preference_rule_profile WHERE activatedAtMillis IS NOT NULL) LIMIT 1")
     suspend fun legacySummary(): String?

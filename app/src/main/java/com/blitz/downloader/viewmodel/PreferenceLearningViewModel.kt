@@ -107,6 +107,13 @@ class PreferenceLearningViewModel(app: Application) : AndroidViewModel(app) {
         check(success) { "请检查待核实规则是否已确认，并确认版本仍兼容当前资料" }
     }
 
+    fun deleteArchived(version: Long, onDeleted: () -> Unit) = action {
+        check(repository.deleteArchived(version)) { "该版本已变更或已删除，仅可删除已归档的版本" }
+        mutable.value = mutable.value.copy(review = null, sourceDescriptions = emptyMap())
+        onDeleted()
+        readOverview()
+    }
+
     fun recoverThresholdOnlyVersion(version: Long) = action {
         check(repository.recoverThresholdOnlyVersion(version)) { "无法确认只有门槛样例发生变化，请用当前资料生成新草稿" }
         mutable.value = mutable.value.copy(review = repository.review(version))

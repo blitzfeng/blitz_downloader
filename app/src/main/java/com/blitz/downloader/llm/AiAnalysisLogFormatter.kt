@@ -230,6 +230,10 @@ object AiAnalysisLogFormatter {
         } else {
             appendLine("• 推荐标签与置信度:")
             appendLine(formatCandidates(entry.suggestedTags))
+            if (entry.candidateNotes.isNotEmpty()) {
+                appendLine("• 建议校验:")
+                entry.candidateNotes.forEach { appendLine(it) }
+            }
             if (entry.visualFeatureProfile != null) {
                 appendLine("• 视觉证据维度分析:")
                 appendLine(formatVisualProfile(entry.visualFeatureProfile))

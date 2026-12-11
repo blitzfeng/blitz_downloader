@@ -131,13 +131,15 @@
 | ai_preference_case | awemeId 主键、revision、analysisId 可空、judgmentsJson、suggestedJson、visualJson、evidenceJson、desc、contentHash、updatedAtMillis；同作品采用最新有效快照 |
 | ai_preference_learning_run | runId 主键、status、manifestJson、strategyVersion、providerPlanJson、plannedNodeCount、completedNodeCount、processedCaseCount、lastError、createdAtMillis、updatedAtMillis |
 | ai_preference_learning_node | nodeId 主键、runId 索引、stage、inputHash、inputJson、childNodeIdsJson、status、outputJson、diagnosticsJson；runId 与 inputHash 唯一 |
-| ai_preference_rule_profile | version 主键、runId 可空、status、rulesJson、manifestJson、overridesJson、coverageJson、createdAtMillis、activatedAtMillis 可空；status 为 DRAFT、ACTIVE、ARCHIVED、INVALID |
+| ai_preference_rule_profile | version 主键、runId 可空、status、rulesJson、manifestJson、overridesJson、coverageJson、createdAtMillis、activatedAtMillis 可空；学习版本状态包括 DRAFT、ACTIVE、ARCHIVED、INVALID、DELETED |
 
 规则 ID 可由 scope、排序 tagIds 和局部条目序号稳定生成，人工覆写按 scope 与稳定 tagIds 关联，在跨学习重建时保留关联。支持同一 scope 下的规则禁用及整段人工覆写。
 
 启用事务先核验 manifest，编译用户审核后的规则，再将当前 ACTIVE 改为 ARCHIVED 并激活新版本。通过单一事务控制最多一个 ACTIVE，仓库不绕过该入口写状态。
 
 「复制为草稿」将当前启用版本的规则、人工覆写、审核状态、来源快照及覆盖统计复制到新版本，保留原学习任务关联。新草稿使用独立版本号和创建时间，启用时间为空。操作只写本地规则表，是否继续使用草稿由用户决定。应用草稿和回滚原版本沿用同一个兼容性核验与状态切换事务。
+
+归档版删除在同一条数据库语句中核对状态并清除规则正文、来源快照、人工覆写和覆盖统计。删除记录保留版本编号及过去的启用标记，用于阻止仅适用于从未启用过新版本的旧摘要自动回到分析请求。版本列表、详情、回滚和学习基线均排除这一记录。
 
 新表 SQL 与 Entity 的默认值一致，显式注册迁移，导出 schema 并执行迁移测试。更新数据库权威文档。兼容旧备份的 DatabaseBackupManager 恢复路径，以及系统选择器恢复入口。
 

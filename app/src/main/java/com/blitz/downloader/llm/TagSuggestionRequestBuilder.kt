@@ -88,10 +88,12 @@ object TagSuggestionRequestBuilder {
                 TagWordEntry(tag.id, tag.tagName, tag.description, isExclusiveCategory = tag.isExclusive, isParent = true)
             } else emptyList(),
             existingTags = tags.filter { !it.categoryOnly && it.tagName in existingTagNames }.map { tag ->
+                val isParent = tag.tagName in parentNamesWithChildren
                 TagWordEntry(
                     tag.id, tag.tagName, tag.description,
                     parentTagId = allTagsByName[tag.parentTagName]?.id,
-                    isExclusiveCategory = allTagsByName[tag.parentTagName]?.isExclusive ?: false,
+                    isExclusiveCategory = if (isParent) tag.isExclusive else allTagsByName[tag.parentTagName]?.isExclusive ?: false,
+                    isParent = isParent,
                 )
             },
         )
@@ -127,6 +129,7 @@ object TagSuggestionRequestBuilder {
         appendLine("   action 标记建议类型：add 为新增或保留；replace 为替换已有标签，replacesTagIds 填要移除的已有标签 ID；coexist 为反差兼具、建议与同类风格共存。")
         appendLine("   replace 和 coexist 必须填写基于当前图片证据的 changeReason；add 的 replacesTagIds 为空，changeReason 可为空。coexist 的 replacesTagIds 必须为空。")
         appendLine("   只能建议替换当前视频已有、且属于同一互斥父分类的直属子标签，保留其他分类与独立标签。互斥分类常规单选，满足下述反差兼具例外时允许共存，并对涉及的候选标记 coexist。")
+        appendLine("   父子标签可以在同一个视频上同时保留。给已有父标签补充子标签时填 add，replacesTagIds 留空。标签层级和互斥关系以本次词表为准。")
         appendLine("   注意：evidenceFrames 只需填写观察到相关特征的少数关键图片序号，不要无脑填入全部图片序号。")
         appendLine("普通建议的 thresholdTagId 填 0。")
         request.thresholds.forEach {
@@ -169,7 +172,8 @@ object TagSuggestionRequestBuilder {
                     if (group != null) "（所属分类：${group.name}）"
                     else "（上级标签 ID: $parent，互斥分类: ${it.isExclusiveCategory}）"
                 }.orEmpty()
-                appendLine("- [ID: ${it.tagId}] ${it.name}$category")
+                val role = if (it.isParent) "（父标签）" else ""
+                appendLine("- [ID: ${it.tagId}] ${it.name}$role$category")
             }
             appendLine("已有标签是本条视频的上下文，可能需要纠正。若更符合另一个互斥标签，请明确提出 replace；若有清晰反差兼具证据，请提出 coexist 并解释依据。")
         }
@@ -192,21 +196,21 @@ object TagSuggestionRequestBuilder {
             exclusiveParents.forEach { parent ->
                 val children = childrenByParentId[parent.tagId].orEmpty()
                 appendLine("【分类：${parent.name}】（主导风格单选分类）：")
-                appendLine("  * [常规约束]：该分类下的各种风格在绝大多数情况下属于互斥关系，原则上至多单选 1 项最核心、最突出的主导风格特征；若画面特征不显著则一项都不选。")
+                appendLine("  * [常规约束]：互斥只约束该分类下并列的直属子标签。通常至多选 1 项最突出的子标签；都不显著时留空。")
                 appendLine("  * [反差兼具例外]：当当前画面有充分、清晰的证据呈现强烈双重反差特质时（例如可爱的动作与甜美笑容在不同镜头中均十分突出），允许破例同时选择至多 2 项，并以 coexist 和 changeReason 明确说明各自证据。历史标签或样例可供参考，但缺少历史兼具案例不阻止当前有充分证据的共存建议。未见清晰双重特质时严禁随意多选。")
                 if (children.isNotEmpty()) {
                     appendLine("  [具体子风格候选]：")
                     children.forEach { child ->
                         val descStr = if (child.description.isNotBlank()) "（说明：${child.description}）" else ""
-                        appendLine("  - [ID: ${child.tagId}] ${child.name}$descStr")
+                        appendLine("  - [ID: ${child.tagId}] ${child.name}$descStr（直属父标签：${parent.name}）")
                     }
                 }
                 val parentDescStr = if (parent.description.isNotBlank()) "（说明：${parent.description}）" else ""
                 if (parent.tagId in categoryOnlyIds) {
                     appendLine("  仅作分类$parentDescStr。子标签均不匹配时整组留空。")
                 } else {
-                    appendLine("  [分类兜底单选项]：")
-                    appendLine("  - [ID: ${parent.tagId}] ${parent.name}$parentDescStr：若人物/画面整体符合该分类大类特征，但没有符合的具体子风格，可选择此父标签作为兜底项。")
+                    appendLine("  [父标签与兜底]：")
+                    appendLine("  - [ID: ${parent.tagId}] ${parent.name}$parentDescStr：若人物/画面整体符合该分类大类特征，但没有符合的具体子风格，可选择此父标签作为兜底项。命中子标签时保留已有父标签，App 会按标签关系自动补齐可用父标签。")
                 }
                 appendLine()
             }
@@ -223,7 +227,7 @@ object TagSuggestionRequestBuilder {
                 appendLine("【分类：${parent.name}】$candidate$parentDesc")
                 children.forEach { child ->
                     val descStr = if (child.description.isNotBlank()) "（说明：${child.description}）" else ""
-                    appendLine("  - [ID: ${child.tagId}] ${child.name}$descStr")
+                    appendLine("  - [ID: ${child.tagId}] ${child.name}$descStr（直属父标签：${parent.name}）")
                 }
                 appendLine()
             }

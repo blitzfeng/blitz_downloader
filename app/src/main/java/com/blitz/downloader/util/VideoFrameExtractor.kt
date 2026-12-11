@@ -1,22 +1,29 @@
 package com.blitz.downloader.util
 
 import android.content.Context
-import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.util.Log
 import com.blitz.downloader.llm.ImagePart
 import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlin.math.abs
+
+internal data class VideoFrameExtraction(
+    val frames: List<ImagePart> = emptyList(),
+    val decodedCount: Int = 0,
+    val duplicateCount: Int = 0,
+    val fallbackAttempts: Int = 0,
+)
 
 /**
  * 为 AI 建议标签抽取视频关键帧（不含封面，封面由调用方单独提供），复用 [MediaOrientationProbe]
  * 已经在用的 `MediaMetadataRetriever` API。
  *
- * 策略：按视频时长均匀抽取候选帧（[MIN_CANDIDATES]~[MAX_CANDIDATES] 张），用 [FaceFrameSelector]
- * 从中优选含清晰人脸的 Face Frames，再从时间跨度均匀补足 Body/General Frames，去重合并后
- * 裁到 [MAX_FINAL_FRAMES]（含封面，本类只产出这里面除封面外的部分），统一缩放压缩控制体积。
+ * 按视频时长均匀抽取同步帧，在人脸检测前按像素去重。优先选取清晰人脸，同时为不同时间段
+ * 和相对宽的取景保留名额。独立同步帧过少时，只补采少量普通帧。
  *
  * 抽帧/解码失败、文件不存在时返回空列表，不抛异常——调用方在没有关键帧时仍应能只用封面图
  * 发起请求，对应 spec"视频本地文件已丢失"的降级场景。**必须在 IO 线程调用。**
@@ -39,6 +46,8 @@ object VideoFrameExtractor {
 
     /** 最终上传张数上限（不含封面，封面由调用方单独提供；从 10 张下调至 8 张以降低冗余与 token 消耗）。 */
     private const val MAX_FINAL_FRAMES = 8
+    private const val MAX_FRAMES_WITH_THRESHOLD_REFERENCES = 6
+    private const val GENERAL_FRAME_SLOTS = 2
 
     /**
      * 上传前统一缩放到的最长边。**真机验证过：这个值对 token 消耗没有影响**——
@@ -54,60 +63,125 @@ object VideoFrameExtractor {
 
     fun extract(file: File, onStage: ((String) -> Unit)? = null): List<ImagePart> {
         if (!file.isFile) return emptyList()
-        return extract(onStage) { setDataSource(file.absolutePath) }
+        return extract(MAX_FINAL_FRAMES, onStage) { setDataSource(file.absolutePath) }.frames
     }
 
     fun extract(context: Context, uri: Uri, onStage: ((String) -> Unit)?): List<ImagePart> =
-        extract(onStage) { setDataSource(context, uri) }
+        extractForAnalysis(context, uri, hasThresholdReferences = false, onStage).frames
 
-    private fun extract(onStage: ((String) -> Unit)?, open: MediaMetadataRetriever.() -> Unit): List<ImagePart> {
+    internal fun extractForAnalysis(
+        context: Context,
+        uri: Uri,
+        hasThresholdReferences: Boolean,
+        onStage: ((String) -> Unit)?,
+    ): VideoFrameExtraction {
+        val limit = if (hasThresholdReferences) MAX_FRAMES_WITH_THRESHOLD_REFERENCES else MAX_FINAL_FRAMES
+        return extract(limit, onStage) { setDataSource(context, uri) }
+    }
+
+    private data class TimedFrame(val timeMs: Long, val bitmap: Bitmap)
+
+    private fun extract(
+        limit: Int,
+        onStage: ((String) -> Unit)?,
+        open: MediaMetadataRetriever.() -> Unit,
+    ): VideoFrameExtraction {
         onStage?.invoke("候选帧解码")
         val retriever = MediaMetadataRetriever()
-        val candidateBitmaps = mutableListOf<Bitmap>()
+        val candidates = mutableListOf<TimedFrame>()
+        var decodedCount = 0
+        var fallbackAttempts = 0
+
+        fun decode(timeMs: Long, mode: Int) {
+            val bitmap = runCatching { retriever.getFrameAtTime(timeMs * 1000, mode) }.getOrNull() ?: return
+            decodedCount++
+            if (candidates.any { it.bitmap.sameAs(bitmap) }) {
+                bitmap.recycle()
+            } else {
+                candidates += TimedFrame(timeMs, bitmap)
+            }
+        }
+
         return try {
             retriever.open()
             val durationMs = retriever
                 .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()
-            if (durationMs == null || durationMs <= 0) return emptyList()
+            if (durationMs == null || durationMs <= 0) return VideoFrameExtraction()
 
             val candidateCount = (durationMs / CANDIDATE_INTERVAL_MS).toInt().coerceIn(MIN_CANDIDATES, MAX_CANDIDATES)
             for (i in 0 until candidateCount) {
-                val timeUs = durationMs * (i + 1) / (candidateCount + 1) * 1000
-                val frame = runCatching {
-                    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                }.getOrNull()
-                if (frame != null) candidateBitmaps.add(frame)
+                val timeMs = durationMs * (i + 1) / (candidateCount + 1)
+                decode(timeMs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
             }
-            if (candidateBitmaps.isEmpty()) return emptyList()
+            for (timeMs in fallbackTimes(durationMs, candidates.size)) {
+                fallbackAttempts++
+                decode(timeMs, MediaMetadataRetriever.OPTION_CLOSEST)
+                if (candidates.size >= 2) break
+            }
+            val duplicateCount = decodedCount - candidates.size
+            if (candidates.isEmpty()) {
+                return VideoFrameExtraction(decodedCount = decodedCount, fallbackAttempts = fallbackAttempts)
+            }
+            val bitmaps = candidates.sortedBy { it.timeMs }.map { it.bitmap }
 
             onStage?.invoke("人脸检测")
-            val faceFrames = FaceFrameSelector.selectFaceFrames(candidateBitmaps, MAX_FINAL_FRAMES)
+            val faceFrames = FaceFrameSelector.selectFaceFrames(bitmaps, bitmaps.size)
             val faceIndices = faceFrames.map { it.index }.toSet()
 
             onStage?.invoke("帧选择、缩放和压缩")
-            val generalBudget = (MAX_FINAL_FRAMES - faceIndices.size).coerceAtLeast(0)
-            val generalIndices = if (generalBudget > 0) {
-                evenlySpacedIndices(candidateBitmaps.size, generalBudget).filter { it !in faceIndices }
-            } else {
-                emptyList()
-            }
-
-            val finalIndices = (faceFrames.map { it.index } + generalIndices).distinct().take(MAX_FINAL_FRAMES)
-
-            finalIndices.map { index ->
-                val bitmap = candidateBitmaps[index]
-                val resized = resizeToMaxDimension(bitmap, MAX_DIMENSION)
-                val bytes = compressJpeg(resized)
-                if (resized !== bitmap) resized.recycle()
+            val frames = selectFrameIndices(bitmaps.size, faceFrames, limit).map { index ->
+                val bytes = encodeScaledFrame(bitmaps[index])
                 ImagePart(jpegBytes = bytes, hasFace = index in faceIndices)
             }
+            VideoFrameExtraction(frames, decodedCount, duplicateCount, fallbackAttempts)
         } catch (e: Exception) {
             Log.w(TAG, "视频抽帧失败", e)
-            emptyList()
+            VideoFrameExtraction(
+                decodedCount = decodedCount,
+                duplicateCount = decodedCount - candidates.size,
+                fallbackAttempts = fallbackAttempts,
+            )
         } finally {
-            candidateBitmaps.forEach { it.recycle() }
+            candidates.forEach { it.bitmap.recycle() }
             runCatching { retriever.release() }
+        }
+    }
+
+    internal fun fallbackTimes(durationMs: Long, uniqueSyncFrames: Int): List<Long> =
+        if (uniqueSyncFrames >= 2 || durationMs <= 0) emptyList()
+        else listOf(durationMs / 3, durationMs * 2 / 3).distinct()
+
+    /** 优先选清晰人脸，其余名额按时间分段选择，优先采用人脸占比较小的画面。 */
+    internal fun selectFrameIndices(
+        frameCount: Int,
+        faces: List<FaceFrameSelector.ScoredFrame>,
+        limit: Int,
+    ): List<Int> {
+        val count = minOf(frameCount, limit)
+        if (count <= 0) return emptyList()
+        val generalSlots = minOf(GENERAL_FRAME_SLOTS, count - 1)
+        val preferred = faces.take(count - generalSlots).map { it.index }
+        val remaining = (0 until frameCount).filterNot { it in preferred }
+        val slots = count - preferred.size
+        if (slots == 0) return preferred
+        if (remaining.size <= slots) return preferred + remaining
+
+        val faceScores = faces.associate { it.index to it.score }
+        return preferred + List(slots) { slot ->
+            val start = slot * remaining.size / slots
+            val end = (slot + 1) * remaining.size / slots
+            val center = remaining[(start + end - 1) / 2]
+            remaining.subList(start, end).minWith(
+                compareBy<Int> { faceScores[it] ?: 0f }.thenBy { abs(it - center) },
+            )
+        }
+    }
+
+    internal fun uniqueRequestFrames(cover: ImagePart, frames: List<ImagePart>): List<ImagePart> = buildList {
+        for (frame in frames) {
+            if (frame.jpegBytes.contentEquals(cover.jpegBytes)) continue
+            if (none { frame.jpegBytes.contentEquals(it.jpegBytes) }) add(frame)
         }
     }
 
@@ -146,15 +220,12 @@ object VideoFrameExtractor {
     }
 
     private fun scaledCover(bitmap: Bitmap): ByteArray = try {
-        val resized = resizeToMaxDimension(bitmap, MAX_DIMENSION)
-        try { compressJpeg(resized) } finally { if (resized !== bitmap) resized.recycle() }
+        encodeScaledFrame(bitmap)
     } finally { bitmap.recycle() }
 
-    /** 在 `[0, total)` 范围内选 [count] 个尽量均匀分布的下标（不足 [count] 个候选时全选）。 */
-    private fun evenlySpacedIndices(total: Int, count: Int): List<Int> {
-        if (total <= 0 || count <= 0) return emptyList()
-        if (count >= total) return (0 until total).toList()
-        return (0 until count).map { i -> i * (total - 1) / (count - 1).coerceAtLeast(1) }.distinct()
+    private fun encodeScaledFrame(bitmap: Bitmap): ByteArray {
+        val resized = resizeToMaxDimension(bitmap, MAX_DIMENSION)
+        return try { compressJpeg(resized) } finally { if (resized !== bitmap) resized.recycle() }
     }
 
     private fun resizeToMaxDimension(bitmap: Bitmap, maxDimension: Int): Bitmap {

@@ -24,14 +24,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import com.blitz.downloader.BlitzApp
 import com.blitz.downloader.RecoveryValidationApp
-import com.blitz.downloader.config.AiConnectionConfig
-import com.blitz.downloader.config.AiService
-import com.blitz.downloader.config.AppSettings
 import com.blitz.downloader.data.VideoTagRepository
 import com.blitz.downloader.data.AiPreferenceCases
 import com.blitz.downloader.data.db.AiPreferenceRuleProfileEntity
 import com.blitz.downloader.data.db.DownloadedVideoEntity
 import com.blitz.downloader.data.db.TagEntity
+import com.blitz.downloader.llm.LlmProvider
+import com.blitz.downloader.llm.PreferenceSummaryRequest
+import com.blitz.downloader.llm.TagSuggestionRequest
 import com.blitz.downloader.model.PreferenceJson
 import com.blitz.downloader.model.PreferenceLearningPolicy
 import com.blitz.downloader.model.PreferenceManifest
@@ -113,9 +113,27 @@ class PreferenceLearningActivityTest {
             waitFor("回滚到此版本")
             click("回滚到此版本")
             waitFor("版本 ${original.version} · 已启用")
+            compose.onNodeWithText("删除此版本").assertDoesNotExist()
             runBlocking {
                 assertEquals(original.version, repository.dao.active()?.version)
                 assertEquals("ARCHIVED", repository.dao.profile(draft.version)?.status)
+                assertTrue(currentRuleText().contains(initial))
+                assertEquals(runsBefore, repository.observeRuns().first())
+            }
+
+            compose.onNodeWithContentDescription("返回").performClick()
+            openVersion(draft.version, "已归档")
+            click("删除此版本")
+            waitFor("删除版本 ${draft.version}？")
+            compose.onNodeWithText("取消").performClick()
+            assertEquals("ARCHIVED", runBlocking { repository.dao.profile(draft.version)?.status })
+            click("删除此版本")
+            compose.onNodeWithText("确认删除").performClick()
+            waitFor("学习我的偏好")
+            runBlocking {
+                assertEquals(null, repository.review(draft.version))
+                assertTrue(repository.observeProfiles().first().none { it.version == draft.version })
+                assertEquals(original.version, repository.dao.active()?.version)
                 assertTrue(currentRuleText().contains(initial))
                 assertEquals(runsBefore, repository.observeRuns().first())
             }
@@ -247,26 +265,31 @@ class PreferenceLearningActivityTest {
     }
 
     @Test fun previewRequiresConfigurationAndShowsDataBeforeConfirmation() {
-        val app = compose.activity.application as BlitzApp
-        val previous = AppSettings.getAiConnections(app).first { it.service == AiService.OPENAI }
-        val previouslyEnabled = AppSettings.isAiSuggestionEnabled(app)
+        val app = compose.activity.application as RecoveryValidationApp
+        val db = app.aiPreferenceRepository.db
+        val previous = app.fixturePreferenceProvider
         val videoId = "test-preference-preview"
         val tag = "测试预览标签"
         try {
             assertToolbarClearsStatusBar("学习我的偏好")
-            AppSettings.setAiSuggestionEnabled(app, false)
+            app.fixturePreferenceProvider = null
             compose.onNodeWithText("刷新概览").performClick()
             compose.onNodeWithText("预览全量学习计划").assertIsNotEnabled()
             compose.onNodeWithText("请在设置中启用 AI 建议并配置可用服务。").assertExists()
 
-            AppSettings.setAiSuggestionEnabled(app, true)
-            AppSettings.setOpenAiConfig(app, "fixture-unused-key", AiConnectionConfig.DEFAULT_OPENAI_MODEL)
+            app.fixturePreferenceProvider = object : LlmProvider {
+                override val providerId = "fixture"
+                override val modelId = "local"
+                override suspend fun generateTagSuggestion(request: TagSuggestionRequest) = error("测试仅预览学习计划")
+                override suspend fun summarizePreference(request: PreferenceSummaryRequest) = error("测试仅预览学习计划")
+                override suspend fun testConnection() = Result.success("fixture")
+            }
             runBlocking {
-                app.database.downloadedVideoDao().insert(DownloadedVideoEntity(
+                db.downloadedVideoDao().insert(DownloadedVideoEntity(
                     awemeId = videoId, downloadType = "post", userName = "测试作者", desc = "预览文案",
                 ))
-                app.database.tagDao().insert(TagEntity(tag, id = 901_123))
-                app.videoTagRepository.addTagsAsUserEdit(listOf(videoId), listOf(tag))
+                db.tagDao().insert(TagEntity(tag, id = 901_123))
+                VideoTagRepository(app, db).addTagsAsUserEdit(listOf(videoId), listOf(tag))
             }
             compose.onNodeWithText("刷新概览").performClick()
             compose.waitUntil(5_000) {
@@ -283,12 +306,8 @@ class PreferenceLearningActivityTest {
             compose.onNodeWithText("返回概览").performClick()
             compose.onNodeWithText("确认开始").assertDoesNotExist()
         } finally {
-            AppSettings.setOpenAiConfig(app, previous.apiKey, previous.model)
-            AppSettings.setAiSuggestionEnabled(app, previouslyEnabled)
-            runBlocking {
-                app.downloadedVideoRepository.deleteByAwemeId(videoId)
-                app.videoTagRepository.deleteTag(tag)
-            }
+            app.fixturePreferenceProvider = previous
+            db.clearAllTables()
         }
     }
 

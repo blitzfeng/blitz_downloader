@@ -191,6 +191,8 @@ class AiPreferenceRepository internal constructor(
         ))
     }
 
+    suspend fun deleteArchived(version: Long): Boolean = dao.deleteArchived(version) == 1
+
     suspend fun editRule(version: Long, key: String, override: PreferenceRuleOverride) = db.withTransaction {
         val profile = checkNotNull(dao.profile(version))
         check(profile.status == "DRAFT") { "仅可编辑规则草稿" }

@@ -38,6 +38,7 @@ data class AiAnalysisLogEntry(
     val errorMessage: String? = null,
     val preparation: AiPreparationTiming? = null,
     val personalization: AiRequestPersonalization? = null,
+    val candidateNotes: List<String> = emptyList(),
 )
 
 /** 所有调用失败共用的日志更新逻辑；没有收到响应时不伪造返回报文。 */

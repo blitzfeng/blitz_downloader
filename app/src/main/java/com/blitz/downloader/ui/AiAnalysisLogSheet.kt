@@ -423,6 +423,9 @@ fun AiAnalysisLogCard(entry: AiAnalysisLogEntry) {
                             label = "推荐标签",
                             content = AiAnalysisLogFormatter.formatCandidates(entry.suggestedTags),
                         )
+                        if (entry.candidateNotes.isNotEmpty()) {
+                            DetailField(label = "建议校验", content = entry.candidateNotes.joinToString("\n"))
+                        }
                         if (entry.visualFeatureProfile != null) {
                             DetailField(
                                 label = "视觉观察",

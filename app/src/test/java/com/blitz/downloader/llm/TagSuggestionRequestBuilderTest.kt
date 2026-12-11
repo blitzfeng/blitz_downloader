@@ -43,6 +43,21 @@ class TagSuggestionRequestBuilderTest {
 
     private val cover = ImagePart(jpegBytes = ByteArray(0), hasFace = false)
 
+    @Test fun learnedPreferencesKeepTheConfiguredParentAndChildCompatible() {
+        val tags = listOf(TagEntity("颜值", id = 15, isExclusive = true),
+            TagEntity("甜妹", id = 13, parentTagName = "颜值"))
+        val request = TagSuggestionRequestBuilder.build(cover, emptyList(), "", tags,
+            existingTagNames = setOf("颜值"), preferenceProfileText = "样例学习规则")
+        assertTrue(request.existingTags.single().isParent)
+        assertTrue(request.existingTags.single().isExclusiveCategory)
+        val prompt = TagSuggestionRequestBuilder.buildTagSuggestionPrompt(request)
+        assertTrue(prompt.contains("[ID: 15] 颜值（父标签）"))
+        assertTrue(prompt.contains("[ID: 13] 甜妹（直属父标签：颜值）"))
+        assertTrue(prompt.contains("父子标签可以在同一个视频上同时保留"))
+        assertTrue(prompt.contains("互斥只约束该分类下并列的直属子标签"))
+        assertTrue(prompt.contains("样例学习规则"))
+    }
+
     @Test
     fun commonThresholdRulesApplyToAnEnabledModifierEvenWithoutSamples() {
         val modifier = TagEntity("夯", id = 8)

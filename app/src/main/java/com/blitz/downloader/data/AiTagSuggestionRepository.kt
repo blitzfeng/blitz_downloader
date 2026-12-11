@@ -30,6 +30,7 @@ import com.blitz.downloader.llm.requestInPriorityOrder
 import com.blitz.downloader.config.AiConnectionConfig
 import com.blitz.downloader.config.AiService
 import com.blitz.downloader.util.EvidenceFileManager
+import com.blitz.downloader.util.VideoFrameExtraction
 import com.blitz.downloader.util.VideoFrameExtractor
 import com.google.gson.Gson
 import android.net.Uri
@@ -175,14 +176,6 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         val tagById = tags.filter { it.id > 0 }.associateBy { it.id }
         val currentTagNames = existingTagNames ?: videoTagRepository.getTagsForVideo(awemeId).toSet()
 
-        preparation.enter("抽帧名额等待")
-        val extractedFrames = frameExtraction.withPermit {
-            preparation.enter(null)
-            coroutineContext.ensureActive()
-            videoUri?.let { VideoFrameExtractor.extract(appContext, it, preparation::enter) }.orEmpty()
-        }
-        preparation.enter(null)
-        coroutineContext.ensureActive()
         val coverImage = ImagePart(jpegBytes = coverBytes, hasFace = false)
 
         preparation.enter("偏好版本及历史资料读取")
@@ -197,9 +190,18 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         val thresholdReferences = frameExtraction.withPermit {
             thresholdLoader.load(awemeId, tags, preference)
         }
-        val keyFrames = if (thresholdReferences.isNotEmpty() && extractedFrames.size > 6) {
-            extractedFrames.take(5) + extractedFrames.last()
-        } else extractedFrames
+
+        preparation.enter("抽帧名额等待")
+        val extraction = frameExtraction.withPermit {
+            preparation.enter(null)
+            coroutineContext.ensureActive()
+            videoUri?.let {
+                VideoFrameExtractor.extractForAnalysis(appContext, it, thresholdReferences.isNotEmpty(), preparation::enter)
+            } ?: VideoFrameExtraction()
+        }
+        preparation.enter(null)
+        coroutineContext.ensureActive()
+        val keyFrames = VideoFrameExtractor.uniqueRequestFrames(coverImage, extraction.frames)
 
         val multimodalEvidenceSamples = if (preference == null && secUserId.isNotBlank()) {
             getMultimodalEvidenceSamplesForAuthor(secUserId, tagById)
@@ -227,6 +229,11 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         val faceCount = keyFrames.count { it.hasFace }
         val framesSummary = buildString {
             append("封面 1 张，关键帧 ${keyFrames.size} 张 (含人脸 $faceCount 张)")
+            if (videoUri != null) {
+                val requestDuplicates = extraction.frames.size - keyFrames.size
+                append("，解码 ${extraction.decodedCount} 张、候选去重 ${extraction.duplicateCount} 张")
+                append("、补帧尝试 ${extraction.fallbackAttempts} 次、发送前去重 $requestDuplicates 张")
+            }
             if (thresholdReferences.isNotEmpty()) {
                 append("，夯门槛样例 ${thresholdReferences.sumOf { 2 + it.supplements.size }} 张")
                 append("（${thresholdReferences.joinToString("、") { it.ordinaryTagName }}）")
@@ -358,7 +365,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
 
         // 解析建议结果，并根据 parentId / parentTagName 在本地自动继承与补齐父标签
         val latestTags = videoTagRepository.getAvailableTagEntities()
-        val deduplicatedCandidates = runCatching {
+        val (deduplicatedCandidates, candidateNotes) = runCatching {
             val requestedIds = request.tagVocabulary.mapTo(mutableSetOf()) { it.tagId }
             val allowedTags = latestTags.map { tag ->
                 if (tag.id in requestedIds) tag else tag.copy(enableAi = false)
@@ -367,8 +374,9 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
             val categoryOnlyNames = latestTags.filter { it.categoryOnly }.mapTo(mutableSetOf()) { it.tagName }
             val existing = currentTagNames - categoryOnlyNames
             val existingIds = latestTags.filter { it.tagName in existing }.mapTo(mutableSetOf()) { it.id }
-            val checked = TagChangeSuggestions.checkThreshold(resolved, request, existingIds)
-            TagChangeSuggestions.validate(checked, latestTags, existing)
+            val repaired = TagChangeSuggestions.repairInvalidReplacements(resolved, latestTags, existing)
+            val checked = TagChangeSuggestions.checkThreshold(repaired.candidates, request, existingIds)
+            TagChangeSuggestions.validate(checked, latestTags, existing) to repaired.notes
         }.getOrElse { error ->
             val failure = response.diagnostics?.let { LlmResponseException(error.message.orEmpty(), it) } ?: error
             AiAnalysisLogStore.updateEntry(logId) { it.withFailure(failure, System.currentTimeMillis() - startTime) }
@@ -384,11 +392,8 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
 
         val frameIndexToPath = mutableMapOf<Int, String>()
         for (idx in referencedFrameIndices) {
-            val rawBytes = when {
-                idx == 0 -> coverBytes
-                idx in 1..keyFrames.size -> keyFrames[idx - 1].jpegBytes
-                else -> null
-            } ?: continue
+            val image = if (idx == 0) request.coverImage else request.keyFrames.getOrNull(idx - 1)
+            val rawBytes = image?.jpegBytes ?: continue
             val savedPath = EvidenceFileManager.saveDownscaledEvidenceFrame(
                 awemeId = awemeId,
                 frameIndex = idx,
@@ -417,6 +422,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
                 preparation = it.preparation ?: preparation.finish(),
                 durationMs = durationMs,
                 suggestedTags = deduplicatedCandidates,
+                candidateNotes = candidateNotes,
                 visualFeatureProfile = response.visualFeatureProfile,
                 rawResponseBody = response.diagnostics?.rawResponseBody
                     ?: AiAnalysisLogFormatter.formatJson(gson.toJson(response)),

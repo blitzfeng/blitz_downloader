@@ -84,6 +84,38 @@ class TagChangeSuggestionsTest {
         }
     }
 
+    @Test fun invalidReplacementOfParentIsRecoveredAsAdditionWithoutDeletingIt() {
+        val vocabulary = listOf(
+            TagEntity("颜值", id = 15, isExclusive = true),
+            TagEntity("甜妹", id = 13, parentTagName = "颜值"),
+            TagEntity("舞蹈", id = 7),
+        )
+        val existing = setOf("颜值")
+        val raw = listOf(TagCandidate(13, .77f, listOf(0, 1, 6), "甜妹", "replace", listOf(15), "笑容清楚"),
+            TagCandidate(7, .9f, tagName = "舞蹈"))
+        val repaired = TagChangeSuggestions.repairInvalidReplacements(raw, vocabulary, existing)
+        val validated = TagChangeSuggestions.validate(repaired.candidates, vocabulary, existing)
+        assertEquals(listOf("甜妹", "舞蹈"), validated.map { it.tagName })
+        assertEquals("add", validated.first().action)
+        assertEquals(emptyList<Long>(), validated.first().replacesTagIds)
+        assertEquals(listOf(0, 1, 6), validated.first().evidenceFrames)
+        assertTrue(repaired.notes.single().contains("普通建议"))
+        assertEquals(setOf("颜值", "甜妹"), TagChangeSuggestions.apply(
+            existing, setOf("甜妹"), TagChangeSuggestions.describe(validated, vocabulary),
+        ))
+    }
+
+    @Test fun invalidReplacementThatCannotBeAddedKeepsValidReplacementAndOtherSuggestions() {
+        val vocabulary = tags + TagEntity("舞蹈", id = 6)
+        val existing = setOf("可爱", "不导出")
+        val valid = TagCandidate(4, .8f, tagName = "清冷", action = "replace", replacesTagIds = listOf(2), changeReason = "神态清冷")
+        val invalid = TagCandidate(3, .9f, tagName = "甜妹", action = "replace", replacesTagIds = listOf(5), changeReason = "笑容甜美")
+        val dance = TagCandidate(6, .9f, tagName = "舞蹈")
+        val repaired = TagChangeSuggestions.repairInvalidReplacements(listOf(invalid, valid, dance), vocabulary, existing)
+        assertEquals(listOf(valid, dance), TagChangeSuggestions.validate(repaired.candidates, vocabulary, existing))
+        assertTrue(repaired.notes.single().contains("已略过"))
+    }
+
     @Test fun rejectsCoexistenceWithoutReasonOrMoreThanTwoSiblings() {
         assertThrows(IllegalArgumentException::class.java) {
             TagChangeSuggestions.validate(listOf(TagCandidate(3, .9f, tagName = "甜妹", action = "coexist")), tags, setOf("可爱"))

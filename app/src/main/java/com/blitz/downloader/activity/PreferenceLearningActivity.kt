@@ -97,6 +97,7 @@ class PreferenceLearningActivity : AppCompatActivity() {
         var runId by rememberSaveable { mutableStateOf(openedRun) }
         var version by rememberSaveable { mutableStateOf<Long?>(null) }
         var editingRuleKey by rememberSaveable(version) { mutableStateOf<String?>(null) }
+        var confirmDelete by rememberSaveable(version) { mutableStateOf(false) }
         var confirmRetry by rememberSaveable { mutableStateOf(false) }
         val run = runs.firstOrNull { it.runId == runId }
         val review = state.review?.takeIf { it.profile.version == version }
@@ -122,6 +123,23 @@ class PreferenceLearningActivity : AppCompatActivity() {
         state.filterTags?.let { tags ->
             LearningTagFilter(tags, state.excludedTagIds, onDismiss = { viewModel.closeTagFilter() },
                 onConfirm = { viewModel.closeTagFilter(it) })
+        }
+        if (confirmDelete && review?.profile?.status == "ARCHIVED") {
+            val target = review.profile.version
+            AlertDialog(
+                onDismissRequest = { confirmDelete = false },
+                title = { Text("删除版本 $target？") },
+                text = { Text("删除后，此版本将从规则列表移除，无法再回滚到此版本。") },
+                confirmButton = {
+                    TextButton(enabled = !state.busy, onClick = {
+                        confirmDelete = false
+                        viewModel.deleteArchived(target) { if (version == target) version = null }
+                    }) { Text("确认删除", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+                },
+            )
         }
         Scaffold(topBar = {
             TopAppBar(
@@ -172,6 +190,11 @@ class PreferenceLearningActivity : AppCompatActivity() {
                                     Button(enabled = !state.busy && editingRuleKey == null,
                                         onClick = { viewModel.activate(review.profile.version) }) {
                                         Text(if (review.profile.status == "ARCHIVED") "回滚到此版本" else "应用此草稿")
+                                    }
+                                    if (review.profile.status == "ARCHIVED") {
+                                        TextButton(enabled = !state.busy, onClick = { confirmDelete = true }) {
+                                            Text("删除此版本", color = MaterialTheme.colorScheme.error)
+                                        }
                                     }
                                 }
                             }

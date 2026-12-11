@@ -5,6 +5,7 @@ import androidx.room.withTransaction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.blitz.downloader.data.db.AppDatabase
+import com.blitz.downloader.data.db.AiPreferenceRuleProfileEntity
 import com.blitz.downloader.data.db.DownloadedVideoEntity
 import com.blitz.downloader.data.db.TagEntity
 import com.blitz.downloader.data.db.TagThresholdExamples
@@ -25,6 +26,34 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AiPreferenceLearningIntegrationTest {
+    @Test
+    fun deletingTheOnlyArchivedVersionKeepsOldLegacySummaryInactive() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val repo = AiPreferenceRepository(context, db)
+            val legacy = AiPreferenceRuleProfileEntity(
+                status = "LEGACY", runId = null, rulesJson = "旧偏好摘要", manifestJson = "{}",
+                overridesJson = "{}", coverageJson = "{}", createdAtMillis = 1, activatedAtMillis = null,
+            )
+            val legacyVersion = repo.dao.saveProfile(legacy)
+            val archivedVersion = repo.dao.saveProfile(legacy.copy(
+                status = "ARCHIVED", runId = "fixture-archive", activatedAtMillis = 2,
+            ))
+            val draftVersion = repo.dao.saveProfile(legacy.copy(status = "DRAFT", runId = "fixture-draft"))
+            assertFalse(repo.deleteArchived(legacyVersion))
+            assertFalse(repo.deleteArchived(draftVersion))
+            assertNull(repo.compatibleLegacySummary())
+            assertTrue(repo.deleteArchived(archivedVersion))
+            assertFalse(repo.deleteArchived(archivedVersion))
+            assertFalse(repo.activate(archivedVersion))
+            assertNull(repo.review(archivedVersion))
+            assertNull(repo.dao.lastActivated())
+            assertNull(repo.compatibleLegacySummary())
+            assertNotNull(repo.review(draftVersion))
+        } finally { db.close() }
+    }
+
     private class FakeProvider(private val scope: String = "tag", private val tagIds: List<Long> = listOf(901)) : LlmProvider {
         override val providerId = "fake"
         override val modelId = "fixture"
