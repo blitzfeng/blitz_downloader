@@ -1,5 +1,6 @@
 package com.blitz.downloader.llm
 
+import com.blitz.downloader.model.ThresholdBasis
 import com.blitz.downloader.data.AuthorProfile
 import com.blitz.downloader.data.db.TagEntity
 import com.blitz.downloader.data.db.VideoTagFeedbackEntity
@@ -11,6 +12,11 @@ import com.blitz.downloader.model.ThresholdComparison
  * 方便单元测试（对齐项目里 `AwemeMapper` 那类"无 Context、纯函数、可单测"的既有风格）。
  */
 object TagSuggestionRequestBuilder {
+
+    internal fun focusIds(tags: List<TagEntity>, requested: List<Long> = emptyList()): List<Long> {
+        val eligible = tags.filter { it.id > 0 && it.enableAi && !it.categoryOnly }.map { it.id }.toSet()
+        return requested.distinct().filter { it in eligible }.take(5)
+    }
 
     /**
      * @param tags 完整标签词表（`VideoTagRepository.getAllEntities` 或等价来源），用于组装
@@ -122,6 +128,41 @@ object TagSuggestionRequestBuilder {
      * 包含核心主体显著原则（宁缺毋滥）、互斥单选组规则与父标签兜底项、普通分类与独立标签。
      */
     fun buildTagSuggestionPrompt(request: TagSuggestionRequest): String = buildString {
+        instructions()
+        thresholdText(request)
+        common(request)
+        existing(request)
+        vocabulary(request)
+        personal(request)
+        focus(request)
+    }
+
+    internal data class OpenAiText(val fixed: String, val references: String, val current: String)
+
+    internal fun openAiText(request: TagSuggestionRequest): OpenAiText {
+        val sorted = request.copy(
+            tagVocabulary = request.tagVocabulary.sortedBy { it.tagId },
+            categoryOnlyGroups = request.categoryOnlyGroups.sortedBy { it.tagId },
+        )
+        val fixed = buildString { instructions(); common(sorted); vocabulary(sorted) }
+        val references = buildString {
+            if (sorted.thresholds.isNotEmpty()) appendLine("先用标签定义和普通偏好判断属性，再按通用门槛条件和人工标定的两侧样例判断夯。普通偏好不能代替夯标准，辅助规则不得覆盖人工边界。静态画面无法证明动作持续时不要臆测。")
+            thresholdText(sorted)
+            if (sorted.thresholds.isNotEmpty()) appendLine("borderlineThresholds 默认空数组。仅当普通属性成立、画面接近刚达标且缺少可用视频核实的具体动态差异，填写普通 tagId、接近理由 reason、待核实的动作或持续性 missing、当前证据帧号 frames。已有夯、明确达标或略低、仅低置信度、仅主观审美难以解释、关键画面全缺时留空。")
+        }
+        val current = buildString {
+            existing(sorted)
+            personal(sorted)
+            if (sorted.focusIds.isNotEmpty()) {
+                appendLine(com.blitz.downloader.llm.providers.DiagnosticProtocol.task(
+                    sorted.focusIds.map { it.toString() }, buildTagSuggestionPrompt(sorted.copy(focusIds = emptyList()))
+                ))
+            }
+        }
+        return OpenAiText(fixed, references, current)
+    }
+
+    private fun StringBuilder.instructions() {
         appendLine("你是一个短视频内容标签助手。请仔细观察标明属于当前视频的封面和关键帧，结合视频文案，完成两件事：")
         appendLine("1. 输出结构化的视觉证据 visualFeatureProfile：按 face/expression/bodyAndStyling/clothing/action 五个维度，分别说明该维度在图片中是否可见（visibility: high/medium/low/none）、观察到的具体特征、以及依据的图片序号（图片序号从 0 开始，0 是封面，之后依次是关键帧）。某个维度在图片里完全看不出来时，visibility 填 \"none\"，不要编造证据。")
         appendLine("2. 从下面给出的标签词表中选择候选标签，必须返回词表中已有标签的 tagName 与对应的 tagId，不要创造新标签或返回词表之外的名字。")
@@ -132,17 +173,24 @@ object TagSuggestionRequestBuilder {
         appendLine("   父子标签可以在同一个视频上同时保留。给已有父标签补充子标签时填 add，replacesTagIds 留空。标签层级和互斥关系以本次词表为准。")
         appendLine("   注意：evidenceFrames 只需填写观察到相关特征的少数关键图片序号，不要无脑填入全部图片序号。")
         appendLine("普通建议的 thresholdTagId 填 0。")
+    }
+
+    private fun StringBuilder.thresholdText(request: TagSuggestionRequest) {
+        if (request.thresholds.isNotEmpty()) appendLine(ThresholdBasis.GUIDANCE)
         request.thresholds.forEach {
             val upper = ThresholdComparison.UPPER_LABEL
             val lower = ThresholdComparison.LOWER_LABEL
             appendLine()
             appendLine("【${it.ordinaryTagName} × 夯】")
-            appendLine("先判断「${it.ordinaryTagName}」是否成立，再与标有该属性的两张门槛参考图比较。")
-            appendLine("「$upper」代表最低可接受水准。用户理由：${it.upperReason}")
-            appendLine("「$lower」代表接近但仍低于门槛。用户理由：${it.lowerReason}")
+            appendLine("先判断「${it.ordinaryTagName}」是否成立，再与标有该属性的${if (it.sequence.isEmpty()) "两张" else "两侧多帧"}门槛参考图比较。")
+            appendLine("「$upper」代表最低可接受水准。${ThresholdBasis.prompt(it.upperReason)}")
+            appendLine("「$lower」代表接近但仍低于门槛。${ThresholdBasis.prompt(it.lowerReason)}")
             if (it.supplements.isNotEmpty()) {
                 appendLine("达标与略低的补充样例覆盖不同表现，按各自标注方向作为正例和反例。")
-                it.supplements.forEach { sample -> appendLine("「${sample.label}」的用户理由：${sample.reason}") }
+                if (it.supplements.any { ref -> ref.label.startsWith("优秀案例") }) {
+                    appendLine("优秀案例只提示特别出彩的表现，不提高刚达标的最低标准。")
+                }
+                it.supplements.forEach { sample -> appendLine("「${sample.label}」的${ThresholdBasis.prompt(sample.reason)}") }
             }
             it.preferenceRule?.let { rule -> appendLine("用户已启用的辅助偏好：$rule。以两条样例标定实际门槛。") }
             if (it.ordinaryTagName == "纯欲") {
@@ -153,6 +201,9 @@ object TagSuggestionRequestBuilder {
         request.thresholds.firstOrNull()?.let {
             appendLine("夯 [ID: ${it.modifierTagId}] 最多返回一次。若有多组达标，选择当前视频画面依据最充分的一组作为唯一归因。无达标组时省略夯。action 填 add，changeReason 写清与该组门槛的比较，evidenceFrames 只引用当前视频。")
         }
+    }
+
+    private fun StringBuilder.common(request: TagSuggestionRequest) {
         if (request.tagVocabulary.any { it.name == ThresholdComparison.MODIFIER }) {
             appendCommonThresholdRules(request.commonThresholdRules)
         }
@@ -162,6 +213,9 @@ object TagSuggestionRequestBuilder {
         appendLine("- 严禁过度打标：背景掠过、姿势模糊、画面占比极小、勉强沾边或缺乏清晰画面证据的一律严禁勾选。")
         appendLine("- 颜值类标签必须以清晰的人脸/正面特写为依据，若画面只有背影、远景或人脸模糊，绝不可给出颜值类建议。宁缺毋滥，宁可不选也不要误选。")
         appendLine()
+    }
+
+    private fun StringBuilder.existing(request: TagSuggestionRequest) {
         appendLine("【当前视频已有标签（包括下载时自动关联的收藏夹标签）】")
         if (request.existingTags.isEmpty()) {
             appendLine("暂无已有标签。")
@@ -178,6 +232,9 @@ object TagSuggestionRequestBuilder {
             appendLine("已有标签是本条视频的上下文，可能需要纠正。若更符合另一个互斥标签，请明确提出 replace；若有清晰反差兼具证据，请提出 coexist 并解释依据。")
         }
         appendLine()
+    }
+
+    private fun StringBuilder.vocabulary(request: TagSuggestionRequest) {
         appendLine("【可选标签词表与分类规则】")
         appendLine("只输出命中的可选标签。仅作分类的标题只提供判断规则，子标签均不符合时整组留空。")
         appendLine()
@@ -242,7 +299,9 @@ object TagSuggestionRequestBuilder {
             }
             appendLine()
         }
+    }
 
+    private fun StringBuilder.personal(request: TagSuggestionRequest) {
         request.authorProfile?.takeIf { it.topTags.isNotEmpty() }?.let { profile ->
             val tagsSummary = profile.topTags.joinToString("、") { tag ->
                 val ratioText = tag.ratio?.let { "占比 ${(it * 100).toInt()}%" } ?: "出现 ${tag.count} 次"
@@ -265,6 +324,12 @@ object TagSuggestionRequestBuilder {
         }
         if (request.desc.isNotBlank()) appendLine("待分析视频文案：${request.desc}")
         appendLine("请严格按照给定的 JSON Schema 返回结果。")
+    }
+
+    private fun StringBuilder.focus(request: TagSuggestionRequest) {
+        if (request.focusIds.isNotEmpty()) {
+            appendLine(com.blitz.downloader.llm.providers.DiagnosticProtocol.task(request.focusIds.map { it.toString() }, toString()))
+        }
     }
 
     /**

@@ -185,24 +185,6 @@
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintTop_toBottomOf="@id/tvStatus" />
 
-            <CheckBox
-                android:id="@+id/cbRecovery"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:saveEnabled="false"
-                android:text="@string/list_recovery_enable"
-                android:textSize="13sp"
-                app:layout_constraintEnd_toStartOf="@id/cbHideDownloaded"
-                app:layout_constraintBaseline_toBaselineOf="@id/cbHideDownloaded" />
-
-            <androidx.compose.ui.platform.ComposeView
-                android:id="@+id/recoveryPanel"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                app:layout_constraintTop_toBottomOf="@id/cbHideDownloaded"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintEnd_toEndOf="parent" />
-
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvVideos"
                 android:layout_width="0dp"
@@ -214,7 +196,7 @@
                 android:scrollbars="none"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@id/recoveryPanel"
+                app:layout_constraintTop_toBottomOf="@id/cbHideDownloaded"
                 tools:listitem="@layout/item_video_grid" />
 
         </androidx.constraintlayout.widget.ConstraintLayout>

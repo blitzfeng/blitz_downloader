@@ -191,7 +191,6 @@ class MediaRecoveryActivity : AppCompatActivity() {
                         Text("子批次 ${b.part} · ${label(b.state)} · 新增 ${b.inserted} · 跳过 ${b.skipped}") } }
                 } else {
                     item { Text("当前下载记录 $downloads 条 · 已恢复 ${past.sumOf { it.inserted }} 条",style = MaterialTheme.typography.titleMedium) }
-                    item { Text("恢复保护已开启，自动备份与过期清理已暂停。") }
                     item { Text("已扫描 ${session?.fileCount ?: 0} 个文件 · ${counts.first} 个作品 ID · ${counts.second} 个有效详情 · ${confirmed.size} 个已确认关联") }
                     unmatched?.let { remaining -> item {
                         Text("未匹配共 ${remaining.localFiles + remaining.remoteWorks} 项 · 本地文件 ${remaining.localFiles} 个 · 仅远端作品 ${remaining.remoteWorks} 个")

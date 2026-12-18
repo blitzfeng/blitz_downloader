@@ -29,8 +29,8 @@ class BackupMaintenance(
     private var failedAt: Long? = null
     private var restoring = false
 
-    suspend fun check(protectedMode: () -> Boolean = { false }): Result = mutex.withLock {
-        if (restoring || protectedMode()) return@withLock Result()
+    suspend fun check(): Result = mutex.withLock {
+        if (restoring) return@withLock Result()
         val now = wallTime()
         val mono = elapsedTime()
         if (failedAt?.let { mono - it < BackupPolicy.RETRY_DELAY } == true) return@withLock Result()

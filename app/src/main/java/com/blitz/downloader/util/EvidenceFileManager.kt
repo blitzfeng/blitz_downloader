@@ -2,19 +2,16 @@ package com.blitz.downloader.util
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.os.Environment
 import android.util.Log
 import com.blitz.downloader.llm.ImagePart
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
 
 /**
  * AI 推断证据帧（关联图）的文件管理器。
  *
  * 职责：
  * 1. 证据帧图片在 `<存储根目录>/Download/bDouyin/covers/evidence` 下的落盘管理；
- * 2. 尺寸减半（宽高各按 50% 降采样）与 80% 质量压缩，严格控制存储与后续 Token 消耗；
+ * 2. 直接保存请求帧，只有封面沿用原有缩略策略；
  * 3. 单个视频最多保存 [MAX_EVIDENCE_PER_VIDEO] 张代表性关联图；
  * 4. 提供给多模态 Few-Shot 读取已沉淀关联图的轻量加载能力。
  */
@@ -43,7 +40,7 @@ object EvidenceFileManager {
     }
 
     /**
-     * 将给定的图片字节数组尺寸减半（50% 降采样）并以 80% 质量保存为证据帧 JPEG。
+     * 保存实际发送的证据帧，避免二次压缩。
      *
      * @param awemeId 视频 ID
      * @param frameIndex 对应的请求帧序号（0 为封面，1+ 为抽取的关键帧）
@@ -58,23 +55,23 @@ object EvidenceFileManager {
     ): String? {
         if (rawJpegBytes.isEmpty()) return null
         return try {
-            val originalBitmap = BitmapFactory.decodeByteArray(rawJpegBytes, 0, rawJpegBytes.size) ?: return null
-            val targetWidth = (originalBitmap.width * 0.5f).toInt().coerceAtLeast(1)
-            val targetHeight = (originalBitmap.height * 0.5f).toInt().coerceAtLeast(1)
-            val scaledBitmap = Bitmap.createScaledBitmap(originalBitmap, targetWidth, targetHeight, true)
-
             val dir = getEvidenceDir(rootDir)
             val fileName = "${awemeId}_evidence_${frameIndex}.jpg"
             val targetFile = File(dir, fileName)
 
-            FileOutputStream(targetFile).use { fos ->
-                scaledBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, fos)
+            if (frameIndex == 0) {
+                val cover = BitmapFactory.decodeByteArray(rawJpegBytes, 0, rawJpegBytes.size) ?: return null
+                val small = Bitmap.createScaledBitmap(cover, (cover.width / 2).coerceAtLeast(1),
+                    (cover.height / 2).coerceAtLeast(1), true)
+                try {
+                    targetFile.outputStream().use { check(small.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it)) }
+                } finally {
+                    if (small !== cover) small.recycle()
+                    cover.recycle()
+                }
+            } else {
+                targetFile.writeBytes(rawJpegBytes)
             }
-
-            if (scaledBitmap !== originalBitmap) {
-                scaledBitmap.recycle()
-            }
-            originalBitmap.recycle()
 
             "$RELATIVE_EVIDENCE_SUBDIR/$fileName"
         } catch (e: Exception) {
@@ -98,7 +95,7 @@ object EvidenceFileManager {
         if (!file.isFile || file.length() == 0L) return null
         return try {
             val bytes = file.readBytes()
-            ImagePart(jpegBytes = bytes, hasFace = false)
+            ImagePart(jpegBytes = AiFrameImage.forRequest(bytes), hasFace = false)
         } catch (e: Exception) {
             Log.w(TAG, "Failed to read evidence image: $relativePath", e)
             null

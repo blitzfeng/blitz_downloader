@@ -61,6 +61,7 @@ class MainActivity : AppCompatActivity() {
         DouyinCookieStore.init(this)
         DouyinCookieStore.restoreIntoClient()
         setContentView(binding.root)
+        if (savedInstanceState == null) com.blitz.downloader.dialog.DiagnosticNotice.showIfNeeded(this)
 
         // 导航栏高度 → 底部导航的底部 padding（否则导航项被系统导航栏压住）；
         // 左右 inset 给根布局。状态栏由各页自己的 Toolbar 承接。

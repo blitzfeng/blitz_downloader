@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import com.blitz.downloader.data.AiPreferenceRepository
 import com.blitz.downloader.data.AiTagSuggestionRepository
 import com.blitz.downloader.data.DownloadedVideoRepository
@@ -53,15 +54,16 @@ open class BlitzApp : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val databaseBackupCoordinator by lazy { com.blitz.downloader.data.DatabaseBackupCoordinator(this, appScope) }
-    internal val preferenceRecovery by lazy { appScope.async { aiPreferenceRepository.recoverInterrupted() } }
+    internal val preferenceRecovery by lazy { appScope.async { database.thresholdVideoDao().interrupt(); aiPreferenceRepository.recoverInterrupted() } }
 
     override fun onCreate() {
         super.onCreate()
         instance = this
         preferenceRecovery
-        if (!com.blitz.downloader.data.RecoveryProtection.enabled(this)) {
-            registerActivityLifecycleCallbacks(databaseBackupCoordinator)
+        appScope.launch {
+            com.blitz.downloader.data.ThresholdVideoCleanup.watch(this@BlitzApp, database.tagThresholdDao())
         }
+        registerActivityLifecycleCallbacks(databaseBackupCoordinator)
     }
 
     companion object {

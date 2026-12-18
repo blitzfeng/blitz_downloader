@@ -14,6 +14,39 @@ internal data class TagThresholdInput(
         (supplements?.byCode()).orEmpty()
 }
 
+// 旧版原因保存前已经 trim，保留换行前缀可区分同名的用户原文，沿用旧版快照和哈希。
+internal enum class ThresholdBasis(val label: String) {
+    AUTO("AI 自主分析"), OVERALL("整体审美判断"), SPECIFIC("具体原因");
+
+    companion object {
+        const val OVERALL_VALUE = "\n整体审美判断"
+        private const val NOTE_PREFIX = "$OVERALL_VALUE\n"
+        fun overall(note: String) = if (note.isEmpty()) OVERALL_VALUE else NOTE_PREFIX + note
+        fun text(value: String) = when {
+            value == OVERALL_VALUE -> ""
+            value.startsWith(NOTE_PREFIX) -> value.removePrefix(NOTE_PREFIX)
+            else -> value
+        }
+        fun withinLimit(value: String) = text(value).length <= ThresholdComparison.MAX_REASON
+
+        // 原因原文继续参与旧图文指纹。选填备注与模型归纳的结论分开。
+        fun evidence(value: String) = if (mode(value) == SPECIFIC) value else describe(value)
+        fun prompt(value: String) = if (mode(value) == SPECIFIC) "用户理由：$value" else "判断方式：${describe(value)}"
+        const val GUIDANCE = "尊重样例角色、通用条件与用户明确的具体原因。AI 自主分析只据所给证据推测。整体审美判断按整体观感对照，允许差异无法解释。审美备注仅提示本条的主观感受，不作为一票否决或通用硬条件。笼统程度评价不是具体原因，禁止循环复述、硬性量化或把偶然差异及模型推测当作用户要求。优先跨样例反复出现的线索，保留反例和不确定性。"
+        fun normalize(value: String) = if (mode(value) == OVERALL) overall(text(value).trim()) else value.trim()
+        fun mode(value: String) = when {
+            value == OVERALL_VALUE || value.startsWith(NOTE_PREFIX) -> OVERALL
+            value.isBlank() -> AUTO
+            else -> SPECIFIC
+        }
+        fun describe(value: String) = when (val mode = mode(value)) {
+            SPECIFIC -> "具体原因 · ${value.trim()}"
+            OVERALL -> text(value).trim().let { if (it.isEmpty()) mode.label else "${mode.label} · 审美备注：$it" }
+            AUTO -> mode.label
+        }
+    }
+}
+
 internal data class ThresholdReference(val videoId: String, val reason: String)
 
 internal data class ThresholdSupplements(
@@ -21,6 +54,9 @@ internal data class ThresholdSupplements(
     val lower: List<ThresholdReference> = emptyList(),
 ) {
     val all get() = upper + lower
+    fun comparisonSubset() = ThresholdSupplements(upper.take(2), lower.take(2))
+    fun balanced() = byCode().entries.sortedBy { it.key.substringAfterLast('-').toInt() }
+
     fun byCode(): Map<String, ThresholdReference> = buildMap {
         upper.forEachIndexed { index, sample -> put("upper-extra-${index + 1}", sample) }
         lower.forEachIndexed { index, sample -> put("lower-extra-${index + 1}", sample) }
@@ -65,7 +101,6 @@ internal object ThresholdComparison {
     const val MODIFIER = "夯"
     const val MAX_CANDIDATES = 16
     const val MAX_REASON = 500
-    const val MAX_SUPPLEMENTS_PER_SIDE = 2
     const val MAX_COMPARISON_IMAGES = 8
     const val UPPER = "upper"
     const val LOWER = "lower"
@@ -77,15 +112,16 @@ internal object ThresholdComparison {
         RegexOption.IGNORE_CASE,
     )
 
-    fun imageLabel(code: String): String = when (code) {
-        UPPER -> UPPER_LABEL
-        LOWER -> LOWER_LABEL
-        "upper-extra-1", "upper-extra-2" -> "$UPPER_LABEL（补充 ${code.last()}）"
-        "lower-extra-1", "lower-extra-2" -> "$LOWER_LABEL（补充 ${code.last()}）"
-        else -> "候选 $code"
+    private val supplementCode = Regex("(upper|lower)-extra-([1-9][0-9]*)")
+    fun imageLabel(code: String): String {
+        if (code == UPPER) return UPPER_LABEL
+        if (code == LOWER) return LOWER_LABEL
+        val match = supplementCode.matchEntire(code) ?: return "候选 $code"
+        val label = if (match.groupValues[1] == UPPER) UPPER_LABEL else LOWER_LABEL
+        return "$label（补充 ${match.groupValues[2]}）"
     }
 
-    fun isSupplement(code: String) = code in setOf("upper-extra-1", "upper-extra-2", "lower-extra-1", "lower-extra-2")
+    fun isSupplement(code: String) = supplementCode.matches(code)
 
     fun describeReferences(reason: String): String = legacyReference.replace(reason) {
         if (it.groupValues[1].equals(UPPER, ignoreCase = true)) UPPER_LABEL else LOWER_LABEL

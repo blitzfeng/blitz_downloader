@@ -49,8 +49,25 @@ data class TagThresholdLearningExample(
     }
 }
 
+data class ThresholdMainSource(val awemeId: String, val filePath: String)
+
+private const val MAIN_SOURCES = """
+    SELECT awemeId, filePath FROM downloaded_videos
+    WHERE awemeId IN (SELECT upperVideoId FROM tag_threshold_examples
+                     UNION SELECT lowerVideoId FROM tag_threshold_examples
+                     UNION SELECT videoId FROM tag_threshold_learning_example
+                     WHERE kind IN ('EXCELLENT', 'UPPER_EXTRA', 'LOWER_EXTRA'))
+    ORDER BY awemeId
+"""
+
 @Dao
 interface TagThresholdDao {
+    @Query(MAIN_SOURCES)
+    fun observeMainSources(): Flow<List<ThresholdMainSource>>
+
+    @Query(MAIN_SOURCES)
+    suspend fun mainSources(): List<ThresholdMainSource>
+
     @Query("SELECT * FROM tag_threshold_examples WHERE tagId = :tagId")
     suspend fun examples(tagId: Long): TagThresholdExamples?
 

@@ -37,7 +37,7 @@ class TagThresholdDeviceTest {
         val context = instrumentation.targetContext
         val cache = kotlin.io.path.createTempDirectory(context.cacheDir.toPath(), "threshold-pairs-").toFile()
         val source = File(cache, "samples.mp4")
-        instrumentation.context.assets.open("video-tap.mp4").use { input ->
+        instrumentation.context.assets.open("recovery-pattern.mp4").use { input ->
             source.outputStream().use { input.copyTo(it) }
         }
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
@@ -48,7 +48,7 @@ class TagThresholdDeviceTest {
             val vocabulary = tags.getAvailableTagEntities()
             val ids = vocabulary.associate { it.tagName to it.id }
             val repository = TagThresholdRepository(context, db, tags)
-            val loader = TagThresholdSuggestionLoader(cache, db)
+            val loader = TagThresholdSuggestionLoader(context, db, cache)
             suspend fun saveSamples(name: String) {
                 for (suffix in listOf("上", "下", "补上", "补下")) {
                     val id = "$name$suffix"
@@ -64,7 +64,19 @@ class TagThresholdDeviceTest {
                     ))
             }
             saveSamples("甜妹")
-            assertEquals("甜妹", loader.load("待评", vocabulary, null).single().ordinaryTagName)
+            val original = loader.load("待评", vocabulary, null).single()
+            assertEquals("甜妹", original.ordinaryTagName)
+            val choice = ThresholdFrameChoice(context, ids.getValue("甜妹"), "甜妹上", source)
+            try {
+                choice.select(100)
+                val pinned = loader.load("待评", vocabulary, null).single()
+                assertEquals(100L, pinned.upperFrame.estimatedMs)
+                assertEquals(original.lowerFrame.estimatedMs, pinned.lowerFrame.estimatedMs)
+                assertEquals(100L, loader.load("待评", vocabulary, null).single().upperFrame.estimatedMs)
+            } finally {
+                choice.select(null)
+            }
+            assertEquals(original.upperFrame.estimatedMs, loader.load("待评", vocabulary, null).single().upperFrame.estimatedMs)
             saveSamples("纯欲")
             val thresholdDao = db.tagThresholdDao()
             val hashes = listOf("纯欲", "甜妹").associate { name ->
@@ -73,6 +85,9 @@ class TagThresholdDeviceTest {
             }
             val rules = listOf("纯欲", "甜妹").associate { name -> listOf(ids.getValue(name), ids.getValue("夯")).sorted() to "${name}组合规则" }
             val preference = PreferenceContext(1, "", emptyList(), emptyList(), emptyList(), rules, hashes)
+            val stale = loader.load("待评", vocabulary, preference.copy(thresholdReferenceHashes = emptyMap()))
+            assertTrue(stale.all { it.preferenceRule == null })
+            assertEquals(4, original.supplements.size + 2)
             val both = loader.load("待评", vocabulary, preference)
             assertEquals(listOf("纯欲上理由", "甜妹上理由"), both.map { it.upperReason })
             assertEquals(listOf("纯欲组合规则", "甜妹组合规则"), both.map { it.preferenceRule })

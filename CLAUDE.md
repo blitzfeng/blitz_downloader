@@ -112,6 +112,8 @@ config (AppConfig — 编译期常量, AppSettings — 运行时用户偏好,
 
 ### Compose 接入
 
+开发或调整界面时遵循 [Material Design 3 项目 UI 设计规范](docs/ui-design.md)，按组件类型查阅圆角、背景、遮罩和间距。
+
 新增 UI（页面 / 对话框 / BottomSheet）一律 **Compose + Material 3**；存量 XML 页面不动，除非顺手重写。
 基建：`kotlin-compose` 编译器插件 + `compose-bom`（版本在 `libs.versions.toml`）+ `buildFeatures.compose = true`。
 
@@ -534,11 +536,11 @@ Activity 与两个 Tab **不再直接互相引用**（旧实现靠 `findFragment
 
 **数据流**（`data/AiTagSuggestionRepository.requestSuggestion`）：
 
-1. `util/VideoFrameExtractor` 从本地 mp4 按时长均匀抽 12~20 张候选帧，`util/FaceFrameSelector`
-   用 **ML Kit Face Detection**（`play-services-mlkit-face-detection`，免费、设备端处理、无用量
-   计费）优选含清晰人脸的帧；候选帧全部检测不到人脸时自动降级为纯时间点采样，**不报错**。
-   最终连封面一起裁到 ≤11 张，统一缩放到最长边 ≤512px 并 JPEG 压缩。本地视频文件已丢失时
-   两者都返回空列表，只用封面继续发起请求。
+1. `util/VideoFrameExtractor` 和门槛自动选帧共用 `KeyFrameSelector`。按时长抽取 24、36、48 或 60 张小图，
+   最多补采 8 张邻帧。检查曝光、中心细节和方向拖影，合并近似画面后最多对 18 张使用设备端 ML Kit。
+   结合人脸局部清晰度、取景和时间覆盖排序，按当前图片比例重新截取并检查输出。普通上限 8 张，带门槛图上限 6 张。
+   无合格画面或视频不可读时使用封面。诊断页可[重新选帧和手动替换](docs/ai-diagnostics.md#重新选帧和手动替换)，
+   `FramePickStore` 只保留用户确认的时间点与必要标记。历史和独立复查不读取该设置。
 2. `llm/TagSuggestionRequestBuilder`（纯函数，不做 IO）组装标签词表（含 `tags.id`/`description`/
    父子关系）、`VideoTagRepository.getAuthorProfileForAi` 给的作者先验（**带占比 `ratio`**，
    顶层标签可控制整组是否参与，父标签可选择在有后代达标时优先使用子标签，筛选后去重并取最多 4 个）、`PreferenceProfileEntity` 最新摘要、
@@ -638,12 +640,11 @@ Activity 与两个 Tab **不再直接互相引用**（旧实现靠 `findFragment
   - **重要发现（真机验证）：每张图的 token 成本按 `mediaResolution` 档位固定分配，与图片实际像素
     尺寸无关**——MEDIUM 档实测约 580 token/图，`VideoFrameExtractor.MAX_DIMENSION` 从 512 降到 384
     后 `promptTokenCount` 没有变化（一次 10 张含人脸帧全走 MEDIUM 的请求，token 消耗稳定在
-    ~5800+，与两个尺寸下测的结果一致）。**结论：继续调小上传图片的尺寸/压缩质量不是有效的省 token
-    手段**，`MAX_DIMENSION` 保留在 384 只是因为缩图仍有省上传流量/耗时的价值，不是因为省 token。
-    真正影响 token 总量的是两个变量：**张数**（`VideoFrameExtractor.MAX_FINAL_FRAMES`，当前 10 张
-    关键帧 + 1 张封面）和**每张图的档位比例**（当前按 `hasFace` 二选一 MEDIUM/LOW，人脸密集的视频
-    大部分帧会落在 MEDIUM，降 token 空间有限）。这两个方向都还没有动，是后续如果要继续压 token
-    该看的地方。
+    ~5800+，与两个尺寸下测的结果一致）。该实验使用的是旧版固定缩图设置。
+  - **AI 图片保存与发送尺寸**：设置页按原始宽高选择原图（默认）、1/2 或 1/4。
+    封面和选帧预览仍使用独立的小图策略。非封面帧用 `AiFrameImage` 编码为质量 95 的 JPEG，
+    在 JPEG 注释段记录比例，复用时只向更小的目标尺寸缩放。门槛参考缓存按比例隔离，
+    已冻结的优选轮次继续使用原有快照，旧版历史小图不会自动恢复。模型的分辨率档位独立配置。
   - **Context Caching（用户提出、暂未实现）**：把标签词表这类每次请求都重复不变的大块文本单独缓存，
     按更低费率计费。没做是因为它是一整套新基建（显式 `CachedContent` 生命周期管理，或者依赖隐式缓存
     要求"稳定不变的内容在请求最前面组成公共前缀"——当前 prompt 里 `desc`（逐视频变化）夹在指令和
@@ -678,7 +679,7 @@ Activity 与两个 Tab **不再直接互相引用**（旧实现靠 `findFragment
 1. **批次与候选**：下载成功入库至少 1 条就记录 `download_batch`，单条视频也能进入批量标签整理页面；没有成功项时不记录批次。页面合并最近两个批次并按 awemeId 去重，只将 `mediaType == video && tagEditCount == 0` 的记录列为候选；图片、图集（含实况图集）及已人工编辑的视频自动排除。“恢复全部”只恢复手动排除，启动前会重新读取数据库核验。显示用的修改次数筛选不改变提交范围。
 2. **候选与本次结果分离**：`BatchTagReviewUiState.allVideos` 是候选，`sessionVideos` 是本次提交的视频。确认或人工打标增加计数后，视频退出下次候选，但仍保留在本次结果和复查区。最新下载批次未变化时，即使没有新候选也能复查该批次会话；会话 `sourceBatchIds` 首项必须匹配当前最新下载批次 ID。新批次写入会通过 Room Flow 切换页面到待分析状态，隐藏旧会话结果，并重置手动排除与显示筛选。
 3. **后台与持久化**：`AiBatchAnalysisService` 以会话 ID 串行执行；`batch_analysis_session` 保存来源批次、结束及审核状态，`batch_analysis_item` 保存成员顺序、媒体快照、成功/失败、错误摘要及原始建议。成功项同时写入既有 pending，失败独立保存，之后再发送事件。页面观察 Room 数据，离页/重建不依赖 `SharedFlow` 重放；无活动服务的未结束成员恢复为中断失败，不自动发请求。旧版只有 pending 的数据作为 legacy 会话恢复，不伪造过去失败记录的完整汇总。
-4. **显示顺序**：有未处理建议项时隐藏“全部”，按 **未处理 → 失败** 展示；全部分析结束且所有建议组处理后按 **全部 → 失败** 展示。失败或成功但无建议的项不阻止完成；空类型不占位，完成判定使用未经过显示筛选的数据。“全部”按本次提交成员去重，不受修改次数筛选影响，保留播放和人工编辑入口。全量与失败区域的封面下展示作者名，当前标签使用独立的六色多巴胺标签块自动换行，与作者及 AI 状态区分。已处理组的状态、渲染及撤销代码保留但不加入列表；编辑“全部”里的视频时不因保存中状态移除区域，保持稳定 key 与滚动位置。
+4. **显示顺序**：有未处理建议项时隐藏“全部”，按 **未处理 → 无建议的视频 → 失败** 展示，零建议作品可在审核结束前打开漏判诊断；全部分析结束且所有建议组处理后按 **全部 → 失败** 展示。失败或成功但无建议的项不阻止完成；空类型不占位，完成判定使用未经过显示筛选的数据。“全部”按本次提交成员去重，不受修改次数筛选影响，保留播放和人工编辑入口。全量与失败区域的封面下展示作者名，当前标签使用独立的六色多巴胺标签块自动换行，与作者及 AI 状态区分。已处理组的状态、渲染及撤销代码保留但不加入列表；编辑“全部”里的视频时不因保存中状态移除区域，保持稳定 key 与滚动位置。
 5. **分组操作**：保留原有标签分组、父子标签联动、自动识别已有标签与撤销逻辑（已处理组不展示，长按入口暂不调用）。三个按钮显示按压反馈、处理中状态、反选数量及操作结果。业务入口在协程启动前防重；事务统一提交标签、编辑次数、反馈和审核状态。数据库错误不标为已处理，可重试。后台迟到的同标签建议会重新打开对应组，避免把新视频误算为已处理。
 6. **人工编辑与反馈**：失败区及全量区共用 `saveSingleVideoTags`，仅实际标签变化时通过 `setTagsAsUserEdit` 累加一次。失败不生成虚假反馈，原始失败状态不会被人工修改覆盖；成功项即使清理 pending，仍可使用会话保留的 analysisId 更新反馈。同一次分析的反馈按 analysisId 替换，避免反复编辑累计重复样例。反馈统计和案例来源都留在事务内。学习任务由设置页主动启动。手工编辑会解除该视频旧分组的撤销归属，避免撤销覆盖后续人工修改。
 7. **结果保留与重启分析**：只有用户主动开启下一次分析才创建新会话；服务接受后清理旧会话专用数据，不清理 AI 学习资产。暂存建议清理不影响本次成员及审核恢复状态。日志入口维持原有行为。
@@ -695,7 +696,7 @@ Activity 与两个 Tab **不再直接互相引用**（旧实现靠 `findFragment
 - `hasLivePhoto`（v15）标记「实况图（动图）图集」（图集里至少一张带 mp4），下载时算出（`imageVideoUrls` 有非空项）写入，供下载页 / 管理页列表显示动图角标（左上角小播放图标，透明背景，与「已下载」/「已导出」徽标并排在同一水平容器里，谁 gone 谁不占位）。**下载页不读它**（内存里 `VideoItemUiModel.hasLivePhoto` 现算），只有管理页读。旧记录默认 false，不做历史回填。
 - `watched`（是否已看过）只由**管理页进入视频播放页**置位：`ManageVideoViewModel.openVideoPlayer` 把 `awemeIds` 随 `createListFileIntent` 传给播放页，播放页每加载一条就写库（含上下滑动切到的）。列表侧「未看过」标记的刷新分两条路：点开那条就地标掉，滑动看过的靠 `ManageVideoFragment.onResume` → `refreshWatchedFlags()` 回查——**别把其中一条删掉当冗余**，也别指望 ViewModel 的 `init` 或 StateFlow 自动收集能替代 `onResume` 那条（ViewModel 不随 `onResume` 重建）。
 - `mediaWidth` / `mediaHeight`（v14）存媒体的**呈现宽高**（已做旋转 / EXIF 修正），`0` = 未知。只服务于局域网导出的横屏/竖屏分包，方向由 `MediaOrientation.of` 现算、不落库。图集也会写（探首图），当前不用，为后续留数据。详见上方「导出管道」。
-- 备份/恢复入口在设置 tab 的 `SettingsFragment` / `SettingsViewModel`，统一经 `BlitzApp.databaseBackupCoordinator` 串行执行。恢复保护默认开启，启动注册和执行锁内都阻止自动检查与过期清理。以下策略仅在明确解除保护后适用：最近成功副本超过 5 天或没有副本就自动备份并 Toast；严格超过 30 天的有效副本（含手动）会清理，始终保留最近一份，新备份失败不清理。`DatabaseSnapshot` 在源 Room 事务内逐行复制结构及数据，生成独立单文件并校验，再由 `DatabaseBackupManager` 发布到公共 `Download/bDouyin/backup`；不关闭共享连接或顺序复制活动 WAL。**恢复保留两条路径**：直接 File 读取及重装/换签名后文件孤儿化时的 SAF 授权流。设置页的二次确认与恢复后重启保留；不得绕过协调器另起产品入口。详细规则和验证见 [数据库自动备份](docs/database-auto-backup.md)。
+- 备份/恢复入口在设置 tab 的 `SettingsFragment` / `SettingsViewModel`，统一经 `BlitzApp.databaseBackupCoordinator` 串行执行。首次进入前台或从后台返回时检查：最近成功副本超过 5 天或没有副本就自动备份并 Toast；严格超过 30 天的有效普通副本（含手动）会清理，始终保留最近一份，新备份失败不清理。失联恢复前的独立副本不参与清理。`DatabaseSnapshot` 在源 Room 事务内逐行复制结构及数据，生成独立单文件并校验，再由 `DatabaseBackupManager` 发布到公共 `Download/bDouyin/backup`；不关闭共享连接或顺序复制活动 WAL。**恢复保留两条路径**：直接 File 读取及重装/换签名后文件孤儿化时的 SAF 授权流。设置页的二次确认与恢复后重启保留；不得绕过协调器另起产品入口。详细规则和验证见 [数据库自动备份](docs/database-auto-backup.md)。
 - `userRelation` 是 `|` 分隔的多标签字符串（`"like"`、`"like|<夹名>"`、`"<夹名>"`）；写入时统一通过 `DownloadedVideoRepository.buildUserRelationFromLike(...)` / `buildUserRelationFromCollection(...)` 构造，**不要**手拼。
 - 打标签有**两组入口**，别混用：程序自动用 `VideoTagRepository.setTags` / `addTags` / `ensureCollectFolderTagLinked`（只写 `video_tags`）；**UI 上的用户编辑一律走 `setTagsAsUserEdit` / `addTagsAsUserEdit`**，它们额外给 `downloaded_videos.tagEditCount` 累加（一次编辑算一次，集合没变化不计）。新增标签编辑入口时用错会让「改过几次」的统计漏计或虚增。
 - 多选后「设置标签」弹窗还有个「仅次数 +1」（`bumpTagEditCountManually`）：只累加计数不动标签，用来补 v12 之前没记录的历史数据。它是无条件 `+1`、没有幂等标记，靠二次确认兜底。
@@ -774,6 +775,12 @@ AI 分析日志使用每次 HTTP 调用独立的 OkHttp EventListener 统计请�
 `AiPreferenceRepository` 管理学习案例、任务和版本。提炼与合并由 `PreferenceLearningService` 执行，与三协程批量分析共享 `AiWorkGate`。规则草稿经人工审核后可以启用，回滚同样核对标签和来源。有效规则版本优先用于单条及批量分析，可带最多两个文本案例，历史参考图片计数为零。没有有效规则时使用原有案例参考和仍兼容的旧摘要。操作与故障恢复见 [学习我的偏好](docs/ai-preference-learning-v1.md)。
 
 ### 夯门槛样例
+
+「检查门槛图」在本机核对普通分析和新优选的门槛图。仅在用户勾选并再次确认后，按标签、样例与文件版本排除所选画面并清理匹配缓存。保留原视频、样例配置、已固定优选帧、历史诊断和学习资料。
+
+历史参考管理的「检查参考图」复用同一检查界面。历史图可能同时作为学习证据，`HistoryImageAudit` 按作品、证据路径和内容摘要保存本机排除项。管理页和新分析加载历史图片都应用该排除项，保留原始证据与反馈行，不更改整案参考资格。详见[检查历史参考图](docs/ai-diagnostics.md#检查历史参考图)。
+
+漏判诊断在载入、预览和发送前按 `Snapshot.historySources` 核对 `ai_reference_exclusion`，仅对同作者历史案例、偏好文本案例生效。不要直接加入分析对象或使用包含门槛图的 `sources` 代替。旧档案区分不出混合来源时保留保护。详见[排除说明](docs/ai-diagnostics.md#为什么提示资料已排除)。
 
 设置页按普通标签保存刚达标和略低的视频及理由。管理页多选进入同类优选，固定门槛和帧做两轮比较，分歧项优先。比较与批量分析、偏好学习共享 `AiWorkGate`。只有用户明确确认才追加「夯」。详见 [夯门槛样例与同类优选](docs/tag-threshold-examples.md)。
 

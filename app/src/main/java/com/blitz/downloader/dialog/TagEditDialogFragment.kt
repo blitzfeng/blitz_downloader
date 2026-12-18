@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,6 +36,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
 import com.blitz.downloader.R
 import com.blitz.downloader.activity.VideoPlayerActivity
+import com.blitz.downloader.activity.openDiagnostic
 import com.blitz.downloader.config.AppSettings
 import com.blitz.downloader.ui.theme.BlitzTheme
 import com.blitz.downloader.viewmodel.TagEditDialogViewModel
@@ -197,6 +198,17 @@ class TagEditDialogFragment : ComposeDialogFragment() {
 }
 
 @Composable
+private fun TagAction(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.defaultMinSize(minWidth = 48.dp),
+        contentPadding = PaddingValues(horizontal = 4.dp),
+    ) { Text(text) }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 internal fun TagEditDialogContent(
     allTags: List<String>,
     currentTags: List<String>,
@@ -210,6 +222,7 @@ internal fun TagEditDialogContent(
     onCancel: () -> Unit,
     onShowLogs: () -> Unit = {},
 ) {
+    val reviewContext = androidx.compose.ui.platform.LocalContext.current
     val checked = rememberCheckedTags(currentTags)
     var usedAiAnalysisId by rememberSaveable { mutableStateOf<Long?>(null) }
     var suggested by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -238,30 +251,28 @@ internal fun TagEditDialogContent(
     }
 
     DialogHeadline(stringResource(R.string.manage_edit_tags_title))
-    Spacer(Modifier.height(16.dp))
-    if (aiSuggestionEnabled || hasVideoFile) {
-        Row(
-            modifier = Modifier.padding(horizontal = 24.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    val hasActions = aiSuggestionEnabled || hasVideoFile || success != null
+    Spacer(Modifier.height(if (hasActions) 6.dp else 16.dp))
+    if (hasActions) {
+        // 操作栏 20dp 加按钮内边距 4dp，与弹窗标题和正文的起点一致。
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (aiSuggestionEnabled) {
-                TextButton(
-                    onClick = { onRequestAiSuggestion(checked.toSet()) },
-                    enabled = aiState !is TagEditDialogViewModel.AiSuggestionState.Loading,
-                ) {
-                    Text(stringResource(R.string.tag_edit_ai_suggest_button))
-                }
-                TextButton(onClick = onShowLogs) {
-                    Text(stringResource(R.string.tag_edit_ai_logs))
-                }
+                TagAction(stringResource(R.string.tag_edit_ai_suggest_button),
+                    enabled = aiState !is TagEditDialogViewModel.AiSuggestionState.Loading
+                ) { onRequestAiSuggestion(checked.toSet()) }
+                TagAction(stringResource(R.string.tag_edit_ai_logs), onClick = onShowLogs)
                 if (aiState is TagEditDialogViewModel.AiSuggestionState.Loading) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterVertically).size(20.dp))
                 }
             }
             // 判断 AI 建议/手动打标是否准确经常需要回看画面，与 AI 建议开关无关，独立展示
             if (hasVideoFile) {
-                TextButton(onClick = onPreviewVideo) {
-                    Text(stringResource(R.string.tag_edit_preview_video_button))
+                TagAction(stringResource(R.string.tag_edit_preview_video_button), onClick = onPreviewVideo)
+            }
+            if (success != null) {
+                TagAction(stringResource(R.string.ai_diagnostic_title)) {
+                    openDiagnostic(reviewContext, success.analysisId)
                 }
             }
         }
@@ -273,9 +284,21 @@ internal fun TagEditDialogContent(
                 modifier = Modifier.padding(horizontal = 24.dp),
             )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
     }
     if (aiState is TagEditDialogViewModel.AiSuggestionState.Success) {
+        com.blitz.downloader.activity.ThresholdReviewPanel(aiState.analysisId) { row,positive ->
+            checked.add(row.name)
+            if (positive) {
+                checked.add(modifier)
+                thresholdPositiveTag=row.name
+                thresholdBelowTags=arrayListOf()
+            } else {
+                checked.remove(modifier)
+                thresholdPositiveTag=null
+                thresholdBelowTags=ArrayList((thresholdBelowTags+row.name).distinct())
+            }
+        }
         aiState.tagChanges.forEach { change ->
             Text(
                 change.description(),
@@ -322,6 +345,7 @@ internal fun TagEditDialogContent(
         allTags = allTags,
         checked = checked,
         onToggle = { tag ->
+            usedAiAnalysisId?.let { com.blitz.downloader.data.ThresholdReviewQueue.stop(reviewContext,it) }
             touched = ArrayList((touched + tag).distinct())
             if (tag in checked) {
                 checked.remove(tag) // 取消：只影响这一个标签，不联动
@@ -338,7 +362,7 @@ internal fun TagEditDialogContent(
     Spacer(Modifier.height(16.dp))
     DialogActions(
         trailing = {
-            TextButton(onClick = onCancel) { Text(stringResource(android.R.string.cancel)) }
+            TextButton(onClick = { usedAiAnalysisId?.let { com.blitz.downloader.data.ThresholdReviewQueue.stop(reviewContext,it) }; onCancel() }) { Text(stringResource(android.R.string.cancel)) }
             // 覆盖语义：一个都不勾也要能确认（= 清空该记录的标签），所以不做 enabled 判断
             TextButton(onClick = {
                 val accepted = allTags.filter { it in checked }

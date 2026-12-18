@@ -1,5 +1,8 @@
 package com.blitz.downloader.llm.providers
 
+import com.blitz.downloader.llm.WirePart
+import com.blitz.downloader.llm.DiagnosticReply
+import okio.ByteString.Companion.decodeBase64
 import okio.ByteString.Companion.toByteString
 import android.util.Log
 import com.blitz.downloader.config.AiConnectionConfig
@@ -130,7 +133,7 @@ class GeminiProvider(
             contents = listOf(GeminiContent(role = "user", parts = parts)),
             generationConfig = GeminiGenerationConfig(
                 responseMimeType = "application/json",
-                responseSchema = TAG_SUGGESTION_SCHEMA,
+                responseSchema = if (request.focusIds.isEmpty()) TAG_SUGGESTION_SCHEMA else DiagnosticProtocol.schema(TAG_SUGGESTION_SCHEMA),
                 thinkingConfig = GeminiThinkingConfig(thinkingLevel = THINKING_LEVEL),
             ),
         )
@@ -139,11 +142,26 @@ class GeminiProvider(
             val response = service.generateContent(config.generateContentUrl, config.apiKey, requestBody(body), trace)
             val parsed = GeminiResponseParser.parse(response)
             parsed.decode { text ->
+                request.capture?.invoke(parts.map {
+                    WirePart(it.text,it.inlineData?.data?.decodeBase64()?.toByteArray(),it.mediaResolution?.level.orEmpty())
+                },text)
                 val payload = gson.fromJson(text, GeminiTagSuggestionPayload::class.java)
                     ?: error("Gemini 结构化输出解析结果为空")
                 payload.toDomain().copy(diagnostics = parsed.diagnostics)
             }
         }
+    }
+
+    internal suspend fun diagnose(parts: List<WirePart>, review: Boolean): DiagnosticReply {
+        val body = GeminiGenerateContentRequest(
+            contents = listOf(GeminiContent(role = "user", parts = parts.map { p ->
+                p.text?.let { GeminiPart(text = it) } ?: toGeminiPart(ImagePart(requireNotNull(p.bytes),false),p.detail)
+            })),
+            generationConfig = if (review) GeminiGenerationConfig("application/json", DiagnosticProtocol.schema(),
+                GeminiThinkingConfig(thinkingLevel = THINKING_LEVEL)) else GeminiGenerationConfig(),
+        )
+        val parsed = GeminiResponseParser.parse(service.generateContent(config.generateContentUrl, config.apiKey, requestBody(body)))
+        return DiagnosticReply(parsed.text,parsed.diagnostics.tokenUsage)
     }
 
     override suspend fun learnPreference(request: PreferenceLearningRequest): Result<PreferenceLearningResponse> = requestResult {
@@ -322,7 +340,8 @@ class GeminiProvider(
                     .connectTimeout(connectSeconds, TimeUnit.SECONDS)
                     .readTimeout(ioSeconds, TimeUnit.SECONDS)
                     .writeTimeout(ioSeconds, TimeUnit.SECONDS)
-                    .addInterceptor(LoggingInterceptor())
+                    .retryOnConnectionFailure(false)
+                    .followRedirects(false)
                     .eventListenerFactory(LlmNetworkEvents)
                     .build())
                 .addConverterFactory(GsonConverterFactory.create())

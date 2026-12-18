@@ -66,14 +66,23 @@ class PreferenceLearningService : Service() {
         val app = application as BlitzApp
         worker = scope.launch(Dispatchers.IO) {
             app.preferenceRecovery.await()
-            PreferenceLearningRunner(app.aiPreferenceRepository).run(
-                runId, intent.getBooleanExtra(RETRY, false), { cancelled },
-            ) { done, total, cases ->
-                mainHandler.post {
-                    if (worker?.isActive == true) {
-                        refreshWakeLock()
-                        runCatching { manager.notify(NOTIFICATION_ID, notification(runId, done, total, cases)) }
+            val repository = app.aiPreferenceRepository
+            val queue = intent.getStringArrayListExtra(QUEUE)?.takeIf { it.firstOrNull() == runId } ?: listOf(runId)
+            try {
+                for ((index,id) in queue.withIndex()) {
+                    if (cancelled) break
+                    PreferenceLearningRunner(repository).run(id, intent.getBooleanExtra(RETRY,false), { cancelled }) { done,total,cases ->
+                        mainHandler.post {
+                            if (worker?.isActive == true) {
+                                refreshWakeLock()
+                                runCatching { manager.notify(NOTIFICATION_ID, notification(id,done,total,cases,index+1,queue.size)) }
+                            }
+                        }
                     }
+                }
+            } finally {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    queue.forEach { repository.dao.cancelQueued(it) }
                 }
             }
         }.also { job ->
@@ -133,14 +142,14 @@ class PreferenceLearningService : Service() {
         renewWakeLockAt = 0L
     }
 
-    private fun notification(runId: String, done: Int, total: Int, cases: Int): android.app.Notification {
+    private fun notification(runId: String, done: Int, total: Int, cases: Int, index: Int = 1, size: Int = 1): android.app.Notification {
         val open = PendingIntent.getActivity(this, 0, PreferenceLearningActivity.intent(this, runId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, PreferenceLearningService::class.java).setAction(CANCEL),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("正在学习标签偏好")
+            .setContentTitle("正在学习标签偏好 · $index/$size")
             .setContentText(if (total == 0) "正在核对学习资料" else "已完成 $done/$total 个节点，覆盖 $cases 个作品")
             .setProgress(total, done, total == 0)
             .setContentIntent(open)
@@ -156,6 +165,7 @@ class PreferenceLearningService : Service() {
         internal const val WAKE_LOCK_TAG = "PreferenceLearning"
         private const val WAKE_LOCK_TIMEOUT_MS = 10 * 60_000L
         private const val NOTIFICATION_ID = 2002
+        private const val QUEUE = "preferenceQueue"
         private const val RUN_ID = "preferenceRun"
         private const val RETRY = "retryUncertain"
         private const val CANCEL = "cancelPreferenceLearning"
@@ -164,11 +174,11 @@ class PreferenceLearningService : Service() {
 
         private fun owner(id: String) = "learning:$id"
 
-        fun start(context: Context, id: String, retryUncertain: Boolean): Boolean {
+        fun start(context: Context, id: String, retryUncertain: Boolean, queue: List<String> = listOf(id)): Boolean {
             if (!AiWorkGate.acquire(owner(id))) return false
             return try {
                 ContextCompat.startForegroundService(context, Intent(context, PreferenceLearningService::class.java)
-                    .putExtra(RUN_ID, id).putExtra(RETRY, retryUncertain))
+                    .putExtra(RUN_ID, id).putExtra(RETRY, retryUncertain).putStringArrayListExtra(QUEUE, ArrayList(queue)))
                 true
             } catch (error: Exception) {
                 Log.w(LOG_TAG, "系统拒绝启动学习服务 run=$id error=${error.javaClass.simpleName}")

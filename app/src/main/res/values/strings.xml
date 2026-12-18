@@ -453,6 +453,7 @@
     <string name="batch_tag_review_log_copied">已复制日志到剪贴板</string>
     <string name="batch_review_session_count">本次分析 %1$d 条，可发起新分析 %2$d 条</string>
     <string name="batch_review_all">本次分析全部视频（%1$d）</string>
+    <string name="batch_review_zero_suggestions">无建议的视频（%1$d）</string>
     <string name="batch_review_failed">分析失败（%1$d）</string>
     <string name="batch_review_status_failed">AI 分析失败</string>
     <string name="batch_review_status_succeeded">AI 分析成功</string>
@@ -490,11 +491,13 @@
     <string name="tag_edit_ai_logs_close">返回打标签</string>
     <string name="ai_reference_title">历史参考案例</string>
     <string name="ai_reference_manage">管理历史参考案例</string>
+    <string name="ai_diagnostic_title">漏判诊断</string>
+    <string name="ai_diagnostic_summary">查看分析历史与复查结果，设置重点标签和 Agent 连续对话</string>
     <string name="tag_threshold_examples">夯门槛样例</string>
     <string name="tag_threshold_examples_summary">设置通用规则和各标签的门槛样例，查看优选记录</string>
     <string name="tag_threshold_shortlist">同类优选</string>
     <string name="ai_reference_settings_summary">查看参考文案和图片，移除或恢复 AI 历史案例</string>
-    <string name="ai_reference_hint">按视频移除全部参考案例，视频和标签会保留。移除后对新分析生效，可在“已移除”中恢复。</string>
+    <string name="ai_reference_hint">移除后，新的分析和学习不再引用该视频的历史案例。视频、标签和单独设置的夯门槛样例会保留。可在“已移除”中恢复历史参考。</string>
     <string name="ai_reference_search">搜索文案、作者或视频 ID</string>
     <string name="ai_reference_current_author">当前作者</string>
     <string name="ai_reference_all_authors">全部作者</string>
@@ -548,5 +551,11 @@
     <string name="ai_preference_learning_pending">待更新 %1$d 个作品</string>
     <string name="media_recovery_title">恢复失联记录</string>
     <string name="media_recovery_permission">媒体暂时无法读取，请在设置的「恢复失联记录」中检查目录授权</string>
-    <string name="list_recovery_enable">开启恢复模式</string>
+    <string name="settings_ai_image_scale">AI 图片保存与发送尺寸</string>
+    <string-array name="ai_image_scales">
+        <item>原图</item>
+        <item>1/2</item>
+        <item>1/4</item>
+    </string-array>
+    <string name="settings_ai_image_scale_summary">%1$s · 按原始宽高缩放，适用于视频帧、门槛样例和历史案例，不含封面。原图更清晰，占用更多空间和流量。已有小图无法恢复细节。</string>
 </resources>

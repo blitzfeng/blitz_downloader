@@ -32,6 +32,7 @@ import com.blitz.downloader.config.AiService
 import com.blitz.downloader.util.EvidenceFileManager
 import com.blitz.downloader.util.VideoFrameExtraction
 import com.blitz.downloader.util.VideoFrameExtractor
+import com.blitz.downloader.util.FramePickStore
 import com.google.gson.Gson
 import android.net.Uri
 import java.util.UUID
@@ -51,7 +52,7 @@ import com.blitz.downloader.llm.LlmResponseException
  * 每次操作捕获所选服务配置，通过 [LlmProvider] 复用 Gemini / Vertex AI 协议实现。
  */
 class AiTagSuggestionRepository(context: Context, private val providerFor: (AiConnectionConfig) -> LlmProvider = {
-    if (it.service == AiService.OPENAI) OpenAiProvider(it) else GeminiProvider(it)
+    if (it.service == AiService.OPENAI) OpenAiProvider(it, files = OpenAiAssets.get(context)) else GeminiProvider(it)
 }) {
 
     private val appContext = context.applicationContext
@@ -69,7 +70,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         .map(providerFor)
     private val gson = Gson()
     private val frameExtraction = Semaphore(1)
-    private val thresholdLoader = TagThresholdSuggestionLoader(appContext.cacheDir, db)
+    private val thresholdLoader = TagThresholdSuggestionLoader(appContext, db)
 
     /** 设置页「测试连接」按钮用：只验证 Key/网络/模型可用，不组装标签词表、不落库。 */
     suspend fun testConnection(): Result<String> = configuredProviders().firstOrNull()?.testConnection()
@@ -92,7 +93,8 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         }
     }
 
-    fun observeReferenceRows() = aiReferenceDao.observeReferenceRows()
+    internal val historyImages by lazy { HistoryImageAudit(appContext, db) }
+    fun observeReferenceRows() = historyImages.visibleRows()
 
     suspend fun referenceAuthor(awemeId: String) = db.downloadedVideoDao().getByAwemeId(awemeId)
 
@@ -100,6 +102,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
     suspend fun setReferencesExcluded(awemeIds: Collection<String>, excluded: Boolean) {
         db.withTransaction {
             aiReferenceDao.setExcluded(awemeIds.toList(), excluded, System.currentTimeMillis())
+            if (excluded) AppSettings.resetThreads(appContext)
             if (excluded) PreferenceSourceInvalidation(db).casesChanged(awemeIds.toSet())
         }
     }
@@ -128,6 +131,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         videoUri: Uri?,
         authorName: String = "",
         existingTagNames: Set<String>? = null,
+        batchId: String = "",
     ): Result<SuggestionOutcome> {
         val logId = UUID.randomUUID().toString()
         val startTime = System.currentTimeMillis()
@@ -135,7 +139,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         AiAnalysisLogStore.addEntry(AiAnalysisLogEntry(logId, awemeId, authorName, desc.ifBlank { awemeId }, desc, startTime))
         return try {
             prepareSuggestion(awemeId, secUserId, desc, coverBytes, videoUri, authorName,
-                existingTagNames, logId, startTime, preparation)
+                existingTagNames, logId, startTime, preparation,batchId)
         } catch (error: Exception) {
             AiAnalysisLogStore.updateEntry(logId) {
                 it.withFailure(error, System.currentTimeMillis() - startTime)
@@ -149,8 +153,9 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
     private suspend fun prepareSuggestion(
         awemeId: String, secUserId: String, desc: String, coverBytes: ByteArray, videoUri: Uri?,
         authorName: String, existingTagNames: Set<String>?, logId: String, startTime: Long,
-        preparation: AiPreparationTracker,
+        preparation: AiPreparationTracker, batchId: String,
     ): Result<SuggestionOutcome> {
+        val mode = ThresholdReviewQueue.mode(appContext,batchId)
         val providers = configuredProviders()
         preparation.enter("本地标签及已有标签读取")
         val resolvedAuthorName = authorName.ifBlank {
@@ -185,25 +190,28 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
             authorProfile?.topTags.orEmpty().map { it.tagName }.toSet()) {
             preparation.enter("规则与文本案例选择")
         }
-        val preferenceProfileText = preference?.text ?: preferenceRepository.compatibleLegacySummary()
+        val preferenceProfileText = preference?.text?.takeIf { it.isNotEmpty() } ?: preferenceRepository.compatibleLegacySummary()
         preparation.enter("夯门槛样例读取")
+        val openAiFirst = providers.firstOrNull()?.providerId == "openai"
         val thresholdReferences = frameExtraction.withPermit {
-            thresholdLoader.load(awemeId, tags, preference)
+            thresholdLoader.load(awemeId, tags, preference,openAi=openAiFirst)
         }
 
         preparation.enter("抽帧名额等待")
         val extraction = frameExtraction.withPermit {
             preparation.enter(null)
             coroutineContext.ensureActive()
+            val active = coroutineContext
             videoUri?.let {
-                VideoFrameExtractor.extractForAnalysis(appContext, it, thresholdReferences.isNotEmpty(), preparation::enter)
+                VideoFrameExtractor.extractForAnalysis(appContext, it, thresholdReferences.isNotEmpty(), preparation::enter,
+                    FramePickStore(appContext, awemeId).load(it)) { active.ensureActive() }
             } ?: VideoFrameExtraction()
         }
         preparation.enter(null)
         coroutineContext.ensureActive()
         val keyFrames = VideoFrameExtractor.uniqueRequestFrames(coverImage, extraction.frames)
 
-        val multimodalEvidenceSamples = if (preference == null && secUserId.isNotBlank()) {
+        val multimodalEvidenceSamples = if (preference?.text.isNullOrEmpty() && secUserId.isNotBlank()) {
             getMultimodalEvidenceSamplesForAuthor(secUserId, tagById)
         } else {
             emptyList()
@@ -224,6 +232,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         ).copy(
             thresholds = thresholdReferences,
             commonThresholdRules = AppSettings.getCommonThresholdRules(appContext),
+            focusIds = TagSuggestionRequestBuilder.focusIds(tags, AppSettings.focus(appContext)),
         )
 
         val faceCount = keyFrames.count { it.hasFace }
@@ -349,13 +358,36 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
             )
         }
 
-        val measuredRequest = request.copy(onNetworkUpdate = { metrics ->
+        val attempts = mutableListOf<String>()
+        var wire = emptyList<com.blitz.downloader.llm.WirePart>()
+        var output = ""
+        val measuredRequest = request.copy(onOpenAiUsage = { usage ->
+            AiAnalysisLogStore.updateEntry(logId) { it.copy(openAiUsage = it.openAiUsage + usage) }
+        }, capture = { parts, text ->
+            wire = parts
+            output = text
+        }, onNetworkUpdate = { metrics ->
             AiAnalysisLogStore.updateEntry(logId) { entry ->
                 entry.copy(preparation = entry.preparation ?: preparation.finish(),
                     networkRequests = entry.networkRequests.filterNot { it.id == metrics.id } + metrics)
             }
         })
-        val (llmProvider, response) = providers.requestInPriorityOrder { it.generateTagSuggestion(measuredRequest) }.getOrElse { err ->
+        var sent = measuredRequest
+        var sources = emptyMap<Long,String>()
+        val (llmProvider, response) = providers.requestInPriorityOrder { provider ->
+            attempts += "${provider.providerId} · ${provider.modelId}"
+            sent = if (provider.providerId == "openai") frameExtraction.withPermit {
+                val groups = if (openAiFirst) thresholdReferences else thresholdLoader.load(awemeId,tags,preference,openAi=true)
+                val enhanced = OpenAiThresholdFrames.enhance(appContext,db,groups,preference)
+                if (mode.auto) sources = enhanced.associate { group ->
+                    group.ordinaryTagId to ThresholdReviewQueue.fingerprint(db,awemeId,group.ordinaryTagId)
+                }
+                measuredRequest.copy(thresholds = enhanced)
+            } else if (openAiFirst) frameExtraction.withPermit {
+                measuredRequest.copy(thresholds=thresholdLoader.load(awemeId,tags,preference))
+            } else measuredRequest
+            provider.generateTagSuggestion(sent)
+        }.getOrElse { err ->
             val durationMs = System.currentTimeMillis() - startTime
             AiAnalysisLogStore.updateEntry(logId) {
                 it.withFailure(err, durationMs).copy(preparation = it.preparation ?: preparation.finish(failed = true))
@@ -375,7 +407,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
             val existing = currentTagNames - categoryOnlyNames
             val existingIds = latestTags.filter { it.tagName in existing }.mapTo(mutableSetOf()) { it.id }
             val repaired = TagChangeSuggestions.repairInvalidReplacements(resolved, latestTags, existing)
-            val checked = TagChangeSuggestions.checkThreshold(repaired.candidates, request, existingIds)
+            val checked = TagChangeSuggestions.checkThreshold(repaired.candidates, sent, existingIds)
             TagChangeSuggestions.validate(checked, latestTags, existing) to repaired.notes
         }.getOrElse { error ->
             val failure = response.diagnostics?.let { LlmResponseException(error.message.orEmpty(), it) } ?: error
@@ -383,7 +415,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
             return Result.failure(failure)
         }
 
-        // 抽取并降采样持久化关键证据帧（宽高各缩放 50%，每视频最多 MAX_EVIDENCE_PER_VIDEO 张）
+        // 持久化请求中的关键证据帧（每视频最多 MAX_EVIDENCE_PER_VIDEO 张）
         val referencedFrameIndices = deduplicatedCandidates
             .flatMap { it.evidenceFrames }
             .distinct()
@@ -430,7 +462,8 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
             )
         }
 
-        val examinedTagIds = thresholdReferences.map { it.ordinaryTagId }
+        val examinedTagIds = sent.thresholds.map { it.ordinaryTagId }
+        val uuid = newUuid()
         val analysisId = videoAiAnalysisDao.insert(
             VideoAiAnalysisEntity(
                 awemeId = awemeId,
@@ -441,6 +474,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
                 succeeded = true,
                 createdAtMillis = now,
                 examinedThresholdTagIds = examinedTagIds.joinToString(","),
+                analysisUuid = uuid,
             ),
         )
         videoVisualFeatureDao.insert(
@@ -452,6 +486,24 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
             ),
         )
 
+        val archived = runCatching {
+            DiagnosticStorage.capture(appContext, uuid, awemeId, llmProvider.providerId, llmProvider.modelId,
+                sent, preference, wire, output, response, deduplicatedCandidates, candidateNotes, attempts)
+        }.isSuccess
+        AiAnalysisLogStore.updateEntry(logId) { it.copy(analysisId = analysisId,
+            fullPrompt = if (llmProvider.providerId == "openai") wire.mapNotNull { part -> part.text }.joinToString("\n") else it.fullPrompt,
+            candidateNotes = candidateNotes + sent.thresholds.flatMap { group -> group.sequence.map { "门槛参考 · ${it.first}" } } + if (archived) emptyList() else listOf("诊断资料未归档，请进入漏判诊断检查权限并重试")) }
+        if (llmProvider.providerId=="openai" && sent.thresholds.isNotEmpty()) {
+            try {
+                val near = com.blitz.downloader.llm.providers.BorderlineProtocol.choose(response.borderlineThresholds,
+                    examinedTagIds.toSet(),sent.thresholds.first().modifierTagId,
+                    latestTags.filter { it.tagName in currentTagNames }.map { it.id }.toSet(),deduplicatedCandidates,sent.keyFrames.size)
+                val first = near.firstOrNull()
+                if (first != null) ThresholdReviewQueue.enqueue(appContext,db,analysisId,awemeId,batchId,mode,logId,
+                    sent,near,preference?.version,sources[first.tagId] ?: "")
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { AiAnalysisLogStore.updateEntry(logId) { it.copy(candidateNotes=it.candidateNotes+"临界复核不可用，请人工判断") } }
+        }
         return Result.success(
             SuggestionOutcome(
                 analysisId = analysisId,
@@ -532,11 +584,12 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
 
         for (row in acceptedRows) {
             if (samples.count { it.acceptedTagNames.isNotEmpty() } >= 2) break
-            val imagePart = EvidenceFileManager.loadEvidenceImagePart(row.evidenceImagePath)
+            val imagePart = historyImages.loadForSuggestion(row.awemeId, row.evidenceImagePath)
             val tagName = tagById[row.tagId]?.tagName ?: continue
             samples.add(
                 MultimodalEvidenceSample(
                     desc = row.desc,
+                    sourceId = row.awemeId,
                     acceptedTagNames = listOf(tagName),
                     rejectedTagNames = emptyList(),
                     evidenceImage = imagePart,
@@ -546,12 +599,13 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
 
         for (row in rejectedRows) {
             if (samples.count { it.rejectedTagNames.isNotEmpty() } >= 2) break
-            val imagePart = EvidenceFileManager.loadEvidenceImagePart(row.evidenceImagePath)
+            val imagePart = historyImages.loadForSuggestion(row.awemeId, row.evidenceImagePath)
             val tagName = tagById[row.tagId]?.tagName ?: continue
             samples.add(
                 MultimodalEvidenceSample(
                     desc = row.desc,
                     acceptedTagNames = emptyList(),
+                    sourceId = row.awemeId,
                     rejectedTagNames = listOf(tagName),
                     evidenceImage = imagePart,
                 ),

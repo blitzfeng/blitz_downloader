@@ -137,8 +137,30 @@ class SettingsFragment : Fragment() {
             GeminiApiKeyDialogFragment.show(this, AppSettings.getGeminiApiKey(requireContext()))
         }
         refreshGeminiApiKeySummary()
+        val divisors = listOf(1, 2, 4)
+        val labels = resources.getStringArray(R.array.ai_image_scales)
+        fun refreshScale() {
+            val index = divisors.indexOf(AppSettings.aiImageDivisor(requireContext()))
+            binding.tvAiImageScaleSummary.text = getString(R.string.settings_ai_image_scale_summary, labels[index])
+        }
+        refreshScale()
+        binding.itemAiImageScale.setOnClickListener {
+            val context = requireContext()
+            AlertDialog.Builder(context)
+                .setTitle(R.string.settings_ai_image_scale)
+                .setSingleChoiceItems(labels, divisors.indexOf(AppSettings.aiImageDivisor(context))) { dialog, index ->
+                    AppSettings.setAiImageDivisor(context, divisors[index])
+                    refreshScale()
+                    dialog.dismiss()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
         binding.itemAiPreferenceLearning.setOnClickListener {
             startActivity(com.blitz.downloader.activity.PreferenceLearningActivity.intent(requireContext()))
+        }
+        binding.diagnosticSettings.setOnClickListener {
+            com.blitz.downloader.activity.openDiagnostic(requireContext(), 0L)
         }
         binding.itemTagThresholdExamples.setOnClickListener {
             startActivity(Intent(requireContext(), com.blitz.downloader.activity.TagThresholdActivity::class.java))
@@ -409,6 +431,8 @@ class SettingsFragment : Fragment() {
                         }
                         HorizontalDivider()
                     }
+                    com.blitz.downloader.dialog.OpenAiAssetsRow()
+                    HorizontalDivider()
                     AiSettingsRow(
                         getString(R.string.settings_ai_priority_title),
                         order.ifEmpty { getString(R.string.settings_ai_priority_need_keys) },

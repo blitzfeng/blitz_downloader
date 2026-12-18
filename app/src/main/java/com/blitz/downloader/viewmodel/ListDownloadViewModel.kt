@@ -124,21 +124,9 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setRecoveryEnabled(enabled: Boolean) {
-        if (enabled == recovery.enabled) return
-        if (enabled) indexedRecovery.stop()
-        backgroundPages = null
-        cancelMatching()
-        preparation?.cancel()
-        preparation = null
-        recoveryIndex = null
-        recovery = ListRecoveryPanel(enabled = enabled)
-        if (enabled) prepareRecovery() else publish()
-    }
-
     /** 用户明确提交已经显示的分页。后来的响应只留在普通浏览缓存，等待下一次提交。 */
     fun matchBrowsedPages() {
-        if (recovery.enabled || backgroundPages != null || nextLocalPage >= loadedPages.size) return
+        if (backgroundPages != null || nextLocalPage >= loadedPages.size) return
         backgroundPages = loadedPages.toList()
         if (recoveryIndex != null && recovery.ready) processLoadedPages() else prepareRecovery()
     }
@@ -167,8 +155,7 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
         loadedPages.clear()
         nextLocalPage = 0
         cancelMatching()
-        recovery = ListRecoveryPanel(enabled = recovery.enabled, ready = recovery.ready, preparing = recovery.preparing,
-            error = recovery.error.takeUnless { recovery.ready })
+        recovery = ListRecoveryPanel(ready = recovery.ready)
         publishRecoveryProgress()
     }
 
@@ -178,11 +165,10 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun prepareRecovery(tree: Uri? = null, rescan: Boolean = false) {
-        if ((!recovery.enabled && backgroundPages == null) || preparation?.isActive == true) return
+        if (backgroundPages == null || preparation?.isActive == true) return
         cancelMatching()
-        if (rescan && backgroundPages == null) nextLocalPage = 0
         recoveryIndex = null
-        recovery = ListRecoveryPanel(enabled = recovery.enabled, preparing = true)
+        recovery = ListRecoveryPanel(preparing = true)
         publish()
         preparation = viewModelScope.launch {
             try {
@@ -211,9 +197,9 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
         processLoadedPages()
     }
 
-    /** 普通浏览提交固定批次；离线入口使用当前缓存。两种本地任务共用一个顺序写回器。 */
+    /** 只处理用户本次提交的分页，浏览时新加载的页留待下次提交。 */
     private fun processLoadedPages() {
-        val pages = backgroundPages ?: loadedPages.toList().takeIf { recovery.enabled } ?: return
+        val pages = backgroundPages ?: return
         if (!recovery.ready || recovery.error != null || matching?.isActive == true) return
         val index = recoveryIndex ?: return
         if (nextLocalPage >= pages.size) return
@@ -347,8 +333,8 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
                 backgroundPages = null
                 recoveryIndex = null
                 nextLocalPage = 0
-                recovery = ListRecoveryPanel(enabled = recovery.enabled)
-                if (recovery.enabled) prepareRecovery() else publishRecoveryProgress()
+                recovery = ListRecoveryPanel()
+                publishRecoveryProgress()
             }
         }
         // 下载服务写库成功后就地刷新列表（打角标 + 取消勾选）。
@@ -558,7 +544,6 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
      * @param rawUrl 地址栏原始输入（收藏夹模式下不使用）。
      */
     fun parseAndLoad(rawUrl: String?, kind: ListKindChoice) {
-        if (recovery.enabled) return
         if (kind == ListKindChoice.CollectsFolder) {
             if (DouyinApiClient.globalCookie.isNullOrBlank()) {
                 emit(ListDownloadEvent.NeedLoginForCollection)
@@ -625,7 +610,6 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadNextListPage() {
-        if (recovery.enabled) return
         if (likedIndexOwnerSecUserId != null) {
             // 本地缓存耗尽但服务端 cursor 尚可续拉时，也必须进入 loadLikedIndexPage。
             if (!canLoadMore()) return
@@ -652,13 +636,11 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 滚动分页的前置判定：Fragment 的滚动监听里先问这个，避免每次滚动都进协程。 */
     fun canLoadMore(): Boolean =
-        if (recovery.enabled) false
-        else if (likedIndexOwnerSecUserId != null) !likedBrowseSwitching && likedBrowseRestore == null && !listLoadingMore && (likedIndexOffset < likedIndexTotal || likedIndexHasMore)
+        if (likedIndexOwnerSecUserId != null) !likedBrowseSwitching && likedBrowseRestore == null && !listLoadingMore && (likedIndexOffset < likedIndexTotal || likedIndexHasMore)
         else listApiMode != ListApiMode.None && !listLoadingMore && listHasMore
 
     /** 一个入口完成首次加载或恢复；只有显式重置才清除已有记录。 */
     fun continueLikedBrowse(rawUrl: String?, reset: Boolean = false) {
-        if (recovery.enabled) setRecoveryEnabled(false)
         if (reset) indexedRecovery.clear()
         val raw = rawUrl?.trim().orEmpty()
         if (raw.isBlank()) { emit(ListDownloadEvent.UrlInputEmpty); return }
@@ -740,16 +722,10 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
         com.blitz.downloader.data.LikedIndexMedia.restore(item)
 
     private suspend fun runCollectsFolderPickFlow() {
-        if (recovery.enabled) return
         status = ListStatus.CollectsLoading
         publish()
         val folders = DouyinListApi.fetchAllCollectsFolders(browseListService).getOrElse { e ->
             handleListLoadError(e) { runCollectsFolderPickFlow() }
-            return
-        }
-        if (recovery.enabled) {
-            status = ListStatus.Idle
-            publish()
             return
         }
         if (folders.isEmpty()) {
@@ -763,7 +739,6 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 用户在收藏夹选择弹窗里选定某个收藏夹。 */
     fun onCollectsFolderPicked(folder: DouyinCollectsFolderRow) {
-        if (recovery.enabled) return
         resetListBatchState(
             ListApiMode.CollectsVideo,
             secUserId = null,
@@ -816,14 +791,14 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 隐藏已下载后可见项不足一屏且还有下一页时，需要自动多拉几页。 */
     private fun needsAutoFillMorePages(): Boolean =
-        !recovery.enabled && hideDownloaded &&
+        hideDownloaded &&
             listApiMode != ListApiMode.None &&
             listHasMore &&
             visibleItems().size < AUTO_FILL_MIN_VISIBLE
 
     /** 拉取单页；返回 false 表示未加载（重入/参数缺失）或加载失败，调用方不应继续续拉。 */
     private suspend fun fetchListPageOnce(isFirstPage: Boolean): Boolean {
-        if (recovery.enabled || listLoadingMore) return false
+        if (listLoadingMore) return false
         listLoadingMore = true
         var ok = false
         try {
@@ -883,7 +858,6 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
                     if (eligible && snapshotRevision == sourceRevision) {
                         loadedPages += LoadedRecoveryPage.capture(page.items, source, scope, listSource)
                         publishRecoveryProgress()
-                        if (recovery.enabled) processLoadedPages()
                     }
                     ok = true
                 },
@@ -958,7 +932,7 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
             downloadedRepo.getDownloadedAwemeIdSet(ids.toList())
         }
         val likedDownloadedIds = items.filter { it.id in downloaded && it.userDigged == 1 }.map { it.id }
-        if (!readOnly && !recovery.enabled && likedDownloadedIds.isNotEmpty()) {
+        if (!readOnly && likedDownloadedIds.isNotEmpty()) {
             withContext(Dispatchers.IO) {
                 downloadedRepo.ensureLikeRelationForAwemeIds(likedDownloadedIds)
             }
@@ -1257,7 +1231,7 @@ class ListDownloadViewModel(app: Application) : AndroidViewModel(app) {
     private fun recoveryPanel() = recovery.copy(
         cachedPages = backgroundPages?.size ?: loadedPages.size,
         backgroundActive = backgroundPages != null,
-        availablePages = if (recovery.enabled || backgroundPages != null) 0 else loadedPages.size - nextLocalPage,
+        availablePages = if (backgroundPages != null) 0 else loadedPages.size - nextLocalPage,
         canRetry = recovery.ready && recovery.error != null && matching?.isActive != true,
     )
 
@@ -1336,7 +1310,6 @@ sealed interface ListStatus {
 data class LikedBrowseRestore(val token: Long, val awemeId: String?, val sourcePosition: Long?, val offsetPx: Int)
 
 data class ListRecoveryPanel(
-    val enabled: Boolean = false,
     val preparing: Boolean = false,
     val ready: Boolean = false,
     val page: Int = 0,
@@ -1350,7 +1323,7 @@ data class ListRecoveryPanel(
     val backgroundActive: Boolean = false,
     val availablePages: Int = 0,
 ) {
-    val visible get() = enabled || backgroundActive || availablePages > 0 || totals != null
+    val visible get() = backgroundActive || availablePages > 0 || totals != null
 }
 
 data class ListDownloadUiState(

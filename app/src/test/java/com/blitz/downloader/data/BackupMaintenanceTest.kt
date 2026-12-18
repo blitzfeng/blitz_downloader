@@ -111,12 +111,9 @@ class BackupMaintenanceTest {
         assertNull(maintenance.check().created)
     }
 
-    @Test fun protectionAndBackupThroughCommitShareTheRestoreLock() = runBlocking {
+    @Test fun recoveryBackupThroughCommitSharesTheRestoreLock() = runBlocking {
         val storage = Storage(100 * BackupPolicy.DAY)
         val maintenance = BackupMaintenance(storage, { storage.now }, { 0 }, { null }, { })
-        maintenance.check { true }
-        assertEquals(0, storage.cleanups)
-        assertEquals(0, storage.creations)
         val entered = CompletableDeferred<Unit>()
         val commit = CompletableDeferred<Unit>()
         val order = mutableListOf<String>()

@@ -4,8 +4,31 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
 
+@androidx.room.Entity(tableName = "diagnostic_correction", primaryKeys = ["analysisUuid", "tagId"])
+data class DiagnosticCorrection(
+    val analysisUuid: String, val tagId: Long, val correctionUuid: String,
+    val awemeId: String, val reason: String, val imagesJson: String,
+    val learn: Boolean, val revoked: Boolean,
+)
+
 @Dao
 interface VideoAiAnalysisDao {
+    @Query("SELECT * FROM video_ai_analysis WHERE id < :before ORDER BY id DESC LIMIT 50")
+    suspend fun history(before: Long): List<VideoAiAnalysisEntity>
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun saveCorrection(row: DiagnosticCorrection)
+
+    @Query("SELECT * FROM diagnostic_correction WHERE awemeId = :id")
+    suspend fun corrections(id: String): List<DiagnosticCorrection>
+
+    @Query("""SELECT c.* FROM diagnostic_correction c JOIN video_ai_analysis a
+        ON a.analysisUuid=c.analysisUuid AND a.awemeId=c.awemeId
+        JOIN video_tag_feedback f ON f.analysisId=a.id AND f.tagId=c.tagId AND f.awemeId=c.awemeId
+        WHERE c.awemeId=:id AND c.learn AND NOT c.revoked AND f.kind='MISSED'
+        ORDER BY a.id DESC""")
+    suspend fun reviewedCorrections(id: String): List<DiagnosticCorrection>
+
 
     /** 插入一次分析记录，返回自增 [VideoAiAnalysisEntity.id]。 */
     @Insert

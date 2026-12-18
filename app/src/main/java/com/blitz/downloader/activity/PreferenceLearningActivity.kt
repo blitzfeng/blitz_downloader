@@ -1,5 +1,9 @@
 package com.blitz.downloader.activity
 
+import com.blitz.downloader.data.mergeCalls
+import com.blitz.downloader.data.videoCalls
+import com.blitz.downloader.data.VideoBasis
+import com.blitz.downloader.model.ThresholdBasis
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -24,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.triStateToggleable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -49,6 +54,7 @@ import com.blitz.downloader.R
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.blitz.downloader.data.PreferenceReview
+import com.blitz.downloader.data.SynthesisPlan
 import com.blitz.downloader.data.PreferenceSourceReview
 import com.blitz.downloader.data.db.TagEntity
 import com.blitz.downloader.model.PreferenceJudgment
@@ -62,6 +68,10 @@ import com.blitz.downloader.model.PreferenceSource
 import com.blitz.downloader.model.TagHierarchy
 import com.blitz.downloader.ui.theme.BlitzTheme
 import com.blitz.downloader.viewmodel.PreferenceLearningViewModel
+import com.blitz.downloader.model.StudyKind
+import com.blitz.downloader.model.StudyUnit
+import com.blitz.downloader.model.PreferenceJson
+import com.blitz.downloader.model.PreferenceManifest
 
 class PreferenceLearningActivity : AppCompatActivity() {
     private val viewModel by viewModels<PreferenceLearningViewModel>()
@@ -98,10 +108,58 @@ class PreferenceLearningActivity : AppCompatActivity() {
         var version by rememberSaveable { mutableStateOf<Long?>(null) }
         var editingRuleKey by rememberSaveable(version) { mutableStateOf<String?>(null) }
         var confirmDelete by rememberSaveable(version) { mutableStateOf(false) }
-        var confirmRetry by rememberSaveable { mutableStateOf(false) }
+        var confirmRetry by rememberSaveable(runId) { mutableStateOf(false) }
+        val tag = intent.getLongExtra("videoTag",0)
+        var choice by rememberSaveable { mutableStateOf(arrayListOf(if (tag > 0) StudyKind.VIDEO.name else StudyKind.HISTORY.name)) }
+        val kinds = choice.map { StudyKind.valueOf(it) }.toSet()
+        val units = remember(runs) { runs.associate { it.runId to studyUnit(it.manifestJson) } }
+        val byRun = remember(profiles) { profiles.groupBy { it.runId } }
+        val summaryTags = profiles.filter { it.status == "ACTIVE" }.mapNotNull {
+            units[it.runId]?.takeIf { u -> u.synthesis }?.tag
+        }.toSet()
+        var focus by rememberSaveable { mutableLongStateOf(intent.getLongExtra("ruleTag",0L)) }
+        var history by rememberSaveable { mutableStateOf(false) }
+        val grouped = remember(profiles,units,focus) {
+            profiles.filter {
+                val unit = units[it.runId]
+                unit?.tag != null && unit.kind != StudyKind.HISTORY && (focus == 0L || focus == unit.tag)
+            }.groupBy { checkNotNull(units[it.runId]?.tag) }
+        }
+        val statusByRun = remember(runs,byRun,summaryTags) {
+            runs.associate { task ->
+                task.runId to studyStatus(task.status,units[task.runId],byRun[task.runId].orEmpty().map { it.displayStatus() },summaryTags)
+            }
+        }
+        val tasks = runs.filter { it.status != "PLANNED" && (focus == 0L || units[it.runId]?.tag == focus) }
+        val expired = tasks.filter { it.status == "STALE" }
+        val pending = tasks.filter { statusByRun[it.runId] in setOf("QUEUED","RUNNING","MERGING","FAILED","INTERRUPTED","CANCELLED") }
+        val finished = tasks - pending.toSet() - expired.toSet()
+        var autoPreview by rememberSaveable { mutableStateOf(tag > 0) }
+        LaunchedEffect(state.busy, autoPreview) {
+            if (autoPreview && !state.busy) {
+                autoPreview = false
+                viewModel.plan(kinds)
+            }
+        }
+        val preview = state.preview?.id
+        val options = state.preview?.videos.orEmpty()
+        var pictureIds by rememberSaveable(preview) { mutableStateOf(state.preview?.pictures.orEmpty()
+            .filter { tag == 0L || it.tag == tag }.map { it.tag }.toLongArray()) }
+        val pictures = pictureIds.toSet()
+        var picked by rememberSaveable(preview) { mutableStateOf<ArrayList<String>?>(null) }
+        val keys = picked?.toSet() ?: options.orEmpty().firstOrNull { it.plan?.pair?.tag == tag }
+            ?.samples.orEmpty().filter { it.main }.map { it.selectionKey(tag) }.toSet()
+        val mergeOnly = state.preview?.mergeOnly == true
+        var mergeIds by rememberSaveable(preview) { mutableStateOf(
+            state.preview?.existing?.keys.orEmpty().singleOrNull()?.let { longArrayOf(it) } ?: longArrayOf()) }
+        val selected = if (mergeOnly) emptyList() else options.flatMap { it.selected(keys) }
+        val summaryIds = if (mergeOnly) mergeIds.toSet() else selected.map { it.pair.tag }.toSet()
         val run = runs.firstOrNull { it.runId == runId }
         val review = state.review?.takeIf { it.profile.version == version }
-        val canPlan = !state.busy && runs.none { it.status in setOf("RUNNING", "MERGING") }
+        val canPlan = !state.busy && runs.none { it.status in setOf("QUEUED", "RUNNING", "MERGING") }
+        val diagnostics by produceState<List<String>>(emptyList(),run?.runId,run?.status) {
+            value = run?.let { viewModel.diagnostics(it.runId).flatMap(::learningDiagnostics) }.orEmpty()
+        }
         val back = {
             when {
                 state.filterTags != null -> viewModel.closeTagFilter()
@@ -128,7 +186,7 @@ class PreferenceLearningActivity : AppCompatActivity() {
             val target = review.profile.version
             AlertDialog(
                 onDismissRequest = { confirmDelete = false },
-                title = { Text("删除版本 $target？") },
+                title = { com.blitz.downloader.dialog.RoundedDialogTitle("删除版本 $target？") },
                 text = { Text("删除后，此版本将从规则列表移除，无法再回滚到此版本。") },
                 confirmButton = {
                     TextButton(enabled = !state.busy, onClick = {
@@ -147,7 +205,9 @@ class PreferenceLearningActivity : AppCompatActivity() {
                     Text(when {
                         version != null -> "规则审核"
                         runId != null -> "学习任务"
+                        state.preview?.update != null -> "更新规则"
                         state.preview != null -> "确认学习计划"
+                        focus != 0L -> "规则与融合"
                         else -> "学习我的偏好"
                     })
                 },
@@ -164,6 +224,7 @@ class PreferenceLearningActivity : AppCompatActivity() {
             ) {
                 LazyColumn(
                     Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+                    state = key(version,runId,preview,focus) { androidx.compose.foundation.lazy.rememberLazyListState() },
                     contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -173,7 +234,71 @@ class PreferenceLearningActivity : AppCompatActivity() {
                     when {
                         version != null -> if (review != null) {
                             item {
-                                Text("版本 ${review.profile.version} · ${statusText(review.profile.status)}")
+                                val shadow = units[review.profile.runId].isCovered(summaryTags)
+                                Text("版本 ${review.profile.version} · " + if (shadow)
+                                    "已由综合规则替代" else statusText(review.profile.displayStatus()))
+                                val reviewUnit = remember(review.profile.manifestJson) { studyUnit(review.profile.manifestJson) }
+                                reviewUnit?.let { unit ->
+                                    Text(unit.label,style=MaterialTheme.typography.titleMedium)
+                                    Text(when {
+                                        shadow -> "此标签已使用综合规则。恢复独立规则后才能单独应用。"
+                                        review.profile.displayStatus() == "DISABLED" -> "本版本规则已停用。如需启用，请复制为草稿，勾选启用规则后应用。"
+                                        unit.kind == StudyKind.FUSION && unit.updateKey != null && review.profile.status == "DRAFT" ->
+                                            "本批已按最新判断生成。请核对两份来源，应用将一起启用图文、视频综合和融合规则。"
+                                        unit.kind == StudyKind.FUSION -> "仅替代此标签的图文和视频辅助规则。普通偏好、通用条件和两侧人工标准保持独立。"
+                                        unit.synthesis -> "应用后替代独立视频规则。如有旧融合版，将恢复分开判断。"
+                                        else -> "应用或回滚仅更新这一项，其他学习规则保持不变。"
+                                    },style=MaterialTheme.typography.bodySmall)
+                                    if (unit.kind == StudyKind.FUSION) {
+                                        var show by rememberSaveable(review.profile.version) { mutableStateOf(false) }
+                                        TextButton(onClick={ show = !show }) {
+                                            Text(if (show) "收起融合来源" else "查看两份原始规则")
+                                        }
+                                        if (show) review.fusionSources.forEach { (id,body) ->
+                                            Text(body)
+                                            TextButton(onClick={ version=id; viewModel.clearMessage() }) { Text("查看版本 $id 与学习依据") }
+                                        }
+                                        if (review.profile.status == "ACTIVE") {
+                                            TextButton(enabled=canPlan,onClick={ viewModel.withdrawFusion(review.profile.version) }) {
+                                                Text("恢复图文与视频分别判断")
+                                            }
+                                        }
+                                    }
+                                    if (unit.tag != null && review.rules.any { it.insufficientEvidence } &&
+                                        (unit.kind == StudyKind.VIDEO || unit.kind == StudyKind.FUSION)) {
+                                        Text("证据不足，是否重新学习原片？可以先核查现有依据，或选择需要补看的视频。只有确认上传后才会读取并计费。")
+                                        TextButton(enabled=canPlan,onClick={
+                                            version=null
+                                            runId=null
+                                            viewModel.plan(setOf(StudyKind.VIDEO),unit.tag)
+                                        }) { Text("选择要重新学习的原片") }
+                                    }
+                                    if (unit.pictureSource != null) {
+                                        Text("静态依据 · 复用图文版本 ${unit.pictureSource}")
+                                        if (review.rules.any { it.insufficientEvidence }) {
+                                            TextButton(enabled=canPlan,onClick={
+                                                version=null
+                                                runId=null
+                                                viewModel.plan(setOf(StudyKind.PICTURES),unit.tag)
+                                            }) { Text("重新分析门槛图") }
+                                        }
+                                    }
+                                    if (unit.kind == StudyKind.VIDEO) {
+                                        TextButton(enabled=canPlan,onClick={
+                                            viewModel.synthesis(unit.tag) { version=null; runId=null }
+                                        }) { Text(if (unit.synthesis) "重新综合提炼" else "综合已有视频结果") }
+                                    }
+                                    if (unit.synthesis && review.profile.status == "ACTIVE") {
+                                        var restore by rememberSaveable(review.profile.version) { mutableStateOf(false) }
+                                        if (restore) {
+                                            Text("撤下当前综合规则后，只使用之前仍有效且已启用的独立规则。若没有，将不再附加视频规则。")
+                                            TextButton(onClick={ restore=false }) { Text("取消") }
+                                        }
+                                        TextButton(enabled=canPlan,onClick={
+                                            if (restore) viewModel.restoreIndividual(review.profile.version) else restore=true
+                                        }) { Text(if (restore) "确认撤下综合规则" else "恢复独立规则") }
+                                    }
+                                }
                                 if (review.excludedTagCount > 0) {
                                     Text("此版本排除了 ${review.excludedTagCount} 个标签的偏好学习。排除的标签仍按原有打标设置处理。")
                                 }
@@ -181,15 +306,21 @@ class PreferenceLearningActivity : AppCompatActivity() {
                                     Button(enabled = !state.busy, onClick = { viewModel.recoverThresholdOnlyVersion(review.profile.version) }) {
                                         Text("检查并恢复可用规则")
                                     }
-                                } else if (review.profile.status == "ACTIVE") {
+                                } else if (!shadow && review.profile.status == "ACTIVE") {
                                     Button(enabled = !state.busy, onClick = {
                                         val source = review.profile.version
                                         viewModel.copyAsDraft(source) { draft -> if (version == source) version = draft }
                                     }) { Text("复制为草稿") }
-                                } else if (review.profile.status in setOf("DRAFT", "ARCHIVED")) {
-                                    Button(enabled = !state.busy && editingRuleKey == null,
+                                } else if (!shadow && review.profile.status in setOf("DRAFT", "ARCHIVED")) {
+                                    Button(enabled = !state.busy && editingRuleKey == null &&
+                                        (units[review.profile.runId]?.kind !in setOf(StudyKind.FUSION,StudyKind.VIDEO) || review.staleThresholdKeys.isEmpty()),
                                         onClick = { viewModel.activate(review.profile.version) }) {
-                                        Text(if (review.profile.status == "ARCHIVED") "回滚到此版本" else "应用此草稿")
+                                        Text(when {
+                                            review.profile.status == "ARCHIVED" -> "回滚到此版本"
+                                            reviewUnit?.let { it.updateKey != null && it.kind == StudyKind.FUSION } == true ->
+                                                "应用本批三份规则"
+                                            else -> "应用此草稿"
+                                        })
                                     }
                                     if (review.profile.status == "ARCHIVED") {
                                         TextButton(enabled = !state.busy, onClick = { confirmDelete = true }) {
@@ -204,97 +335,307 @@ class PreferenceLearningActivity : AppCompatActivity() {
                         }
                         runId != null -> if (run != null) {
                             item {
-                                Text(statusText(run.status), style = MaterialTheme.typography.titleMedium)
-                                Text("已处理 ${run.processedCaseCount} 个作品，节点 ${run.completedNodeCount}/${run.plannedNodeCount}")
-                                run.lastError?.let { Text(it) }
-                                if (run.status in setOf("RUNNING", "MERGING")) {
+                                Text(statusText(statusByRun[run.runId] ?: run.status), style = MaterialTheme.typography.titleMedium)
+                                Text(units[run.runId]?.label ?: "原学习计划",style = MaterialTheme.typography.titleLarge)
+                                val unit = units[run.runId]
+                                if (unit?.kind == StudyKind.FUSION) Text("图文和视频综合规则 · 仅文字")
+                                else Text("已处理 ${run.processedCaseCount} 个作品，节点 ${run.completedNodeCount}/${run.plannedNodeCount}")
+                                Text(android.text.format.DateFormat.format("yyyy-MM-dd HH:mm",run.updatedAtMillis).toString(),
+                                    style=MaterialTheme.typography.bodySmall)
+                                run.lastError?.let { Text(it,color=MaterialTheme.colorScheme.error) }
+                                if (unit?.updateKey != null && unit.kind == StudyKind.FUSION &&
+                                    run.status == "FAILED" && run.lastError?.contains("依据未就绪") == true) {
+                                    Text("如需补充动态证据，可另行选择原片。返回不会读取视频。")
+                                    TextButton(enabled=canPlan,onClick={
+                                        runId=null
+                                        viewModel.plan(setOf(StudyKind.VIDEO),unit.tag)
+                                    }) { Text("选择要重新学习的原片") }
+                                }
+                                if (run.status == "STALE") {
+                                    ExpiredStudyInfo(unit?.kind,!canPlan,reopen={
+                                        runId=null
+                                        if (unit?.kind == StudyKind.FUSION) focus=unit.tag ?: 0L
+                                        else if (unit?.synthesis == true) viewModel.synthesis(unit.tag) {}
+                                        else viewModel.plan(unit?.kind?.let { setOf(it) } ?: kinds,unit?.tag)
+                                    },remove={ viewModel.dismissExpired(run.runId) { runId=null } })
+                                }
+                                if (run.status == "EVIDENCE_READY" || statusByRun[run.runId] == "SUPERSEDED") {
+                                    val finding by produceState("",run.runId) { value=viewModel.findings(run.runId) }
+                                    LearningCard("原始学习依据") {
+                                        Text(finding)
+                                        Text(if (unit.isCovered(summaryTags)) "本标签已使用视频综合规则，无需重复审核。"
+                                            else "原始依据保留在这里，规则在本标签的综合草稿中审核。",style=MaterialTheme.typography.bodySmall)
+                                        TextButton(onClick={
+                                            startActivity(Intent(this@PreferenceLearningActivity,TagThresholdActivity::class.java)
+                                                .putExtra("videoTag",units[run.runId]?.tag ?: 0L))
+                                        }) { Text("查看 AI 推荐与原片") }
+                                    }
+                                }
+                                if (units[run.runId]?.synthesis == true) Text("仅综合文字依据，重试不会重新学习视频。")
+                                if (diagnostics.isNotEmpty()) LearningCard("请求记录") {
+                                    var all by rememberSaveable(run.runId) { mutableStateOf(false) }
+                                    val records = if (all) diagnostics else diagnostics.takeLast(4)
+                                    records.forEach { Text(it, style=MaterialTheme.typography.bodySmall) }
+                                    if (diagnostics.size > 4) TextButton(onClick={ all = !all }) {
+                                        Text(if (all) "收起记录" else "查看全部 ${diagnostics.size} 条记录")
+                                    }
+                                }
+                                if (run.status in setOf("RUNNING", "MERGING", "QUEUED")) {
                                     Text("切到后台或息屏后，学习仍会尝试继续。可从系统通知查看进度。")
-                                    TextButton(onClick = viewModel::cancel) { Text("取消学习") }
+                                    TextButton(onClick = viewModel::cancel) { Text("停止本次队列") }
                                 }
                                 if (run.status in setOf("FAILED", "CANCELLED", "INTERRUPTED")) {
                                     if (confirmRetry) Text("未确认完成的请求可能已计费。重试可能产生额外费用。")
-                                    Button(enabled = !state.busy, onClick = {
+                                    Button(enabled = canPlan, onClick = {
                                         viewModel.start(
                                             run.runId, confirmRetry,
                                             onRetryConfirmationRequired = { confirmRetry = true },
                                         ) { confirmRetry = false }
-                                    }) { Text(if (confirmRetry) "确认重试并继续" else "继续未完成任务") }
+                                    }) { Text(if (confirmRetry) "确认重试并继续" else if (units[run.runId] != null) "仅重试此项" else "继续未完成任务") }
                                 }
                                 profiles.filter { it.runId == run.runId }.forEach { profile ->
                                     TextButton(onClick = { version = profile.version; viewModel.clearMessage() }) { Text("查看规则版本 ${profile.version}") }
                                 }
                             }
+                            val batch = units[run.runId]?.batch
+                            if (batch != null) {
+                                val siblings = runs.filter { it.status != "PLANNED" && units[it.runId]?.batch == batch }
+                                if (siblings.size > 1) {
+                                    item { Text("同次学习 · ${siblings.count { it.status in setOf("READY_FOR_REVIEW","EVIDENCE_READY") }}/${siblings.size} 已完成",
+                                        style = MaterialTheme.typography.titleMedium) }
+                                    items(siblings.filter { it.runId != run.runId },key = { it.runId }) { other ->
+                                        TaskRow(units[other.runId]?.label.orEmpty(),statusByRun[other.runId] ?: other.status) { runId = other.runId; viewModel.clearMessage() }
+                                    }
+                                }
+                            }
                         }
                         state.preview != null -> state.preview?.let { plan ->
-                            item {
+                            val update = plan.update
+                            if (update != null) item {
+                                RuleUpdatePreview(plan,canPlan,start={
+                                    val one = setOf(update.tag)
+                                    viewModel.confirm(one,emptyList(),one) { runId=it }
+                                },existing={ viewModel.closePlan(); runId=it },
+                                    videos={ viewModel.plan(setOf(StudyKind.VIDEO),update.tag) },
+                                    cancel=viewModel::closePlan)
+                            } else item {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    val videoOnly = plan.kinds == setOf(StudyKind.VIDEO)
                                     LearningCard("学习范围") {
-                                        Text("${plan.cases} 个作品，计划最多发送 ${plan.images} 张低分辨率证据图")
-                                        if (plan.excludedTagNames.isNotEmpty()) {
-                                            val previewNames = plan.excludedTagNames.take(4).joinToString("、")
-                                            val more = if (plan.excludedTagNames.size > 4) "等" else ""
-                                            Text("排除 ${plan.excludedTagNames.size} 个标签 · $previewNames$more")
-                                        }
-                                        Text("${plan.leaves} 次提炼，预计 0–${plan.mergeEstimate} 次合并。降级时单节点最多尝试 ${plan.providers.size} 个服务。")
+                                        Text(if (mergeOnly) "综合已有视频结果 · 仅发送文字" else if (videoOnly) "仅学习夯门槛视频，请至少勾选一条原片。" else
+                                            plan.kinds.joinToString(" · ") { it.title })
+                                        Text("视频按标签生成综合草稿。应用前，原有有效规则继续生效。",style=MaterialTheme.typography.bodySmall)
+                                        if (plan.excluded.isNotEmpty()) Text("已排除 ${plan.excluded.size} 个标签")
+                                        plan.warnings.forEach { Text(it,color=MaterialTheme.colorScheme.error) }
                                     }
-                                    LearningCard("服务顺序") {
-                                        plan.providers.forEachIndexed { index, provider ->
-                                            Text("${index + 1}. ${provider.providerId} · ${provider.modelId}")
+                                    plan.history?.let { history ->
+                                        LearningCard("普通偏好学习") {
+                                            Text("${history.cases} 个作品，计划最多发送 ${history.images} 张低分辨率证据图")
+                                            Text("${history.leaves} 次提炼，预计 0–${history.mergeEstimate} 次合并")
+                                            history.providers.forEachIndexed { index, provider ->
+                                                Text("${index + 1}. ${provider.providerId} · ${provider.modelId}")
+                                            }
+                                            Text("将发送计划内的文案、标签、逐标签判断、已有视觉特征与证据图。确认后才会调用服务。")
                                         }
                                     }
-                                    Text("将发送计划内的文案、标签、逐标签判断、已有视觉特征与证据图。确认后才会调用服务。")
-                                    Text("开始后可以切到后台或息屏。允许通知后，可以从通知查看进度。")
+                                    if (plan.pictures.isNotEmpty()) LearningCard("夯门槛图文学习 · 已选 ${pictures.size} 组") {
+                                        Text("OpenAI · ${plan.pictureModel?.modelId}。分批发送门槛图、标签、通用规则和判断依据，多批会再按标签合并。可复用已同步的图片，不上传原片。")
+                                        for (row in plan.pictures) StudyCheck("${row.name} × 夯 · ${row.count} 张",
+                                            "${row.roles} · ${row.batches} 次图文" + if (row.batches > 1) " + ${mergeCalls(row.batches)} 次文字" else "",
+                                            row.tag in pictures,!state.busy) { on ->
+                                            pictureIds = (if (on) pictures + row.tag else pictures - row.tag).toLongArray()
+                                        }
+                                    }
+                                    if (mergeOnly) {
+                                        plan.existing.forEach { (id, sources) ->
+                                            val pair = sources.first().plan.pair
+                                            val checked = id in summaryIds
+                                            androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth()) {
+                                                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                                    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(checked,enabled=!state.busy,role=Role.Checkbox) {
+                                                        mergeIds = (if (it) summaryIds + id else summaryIds - id).toLongArray()
+                                                    },verticalAlignment=Alignment.CenterVertically) {
+                                                        Checkbox(checked,onCheckedChange=null,modifier=Modifier.padding(end=12.dp))
+                                                        Text("${pair.name} × 夯",style=MaterialTheme.typography.titleMedium)
+                                                    }
+                                                    Text(SynthesisPlan(sources,plan.common).counts)
+                                                    Text("按当前判断综合 · 复用 ${sources.size} 份，其中历史结论 ${sources.count { it.historical }} 份")
+                                                    Text(if (id in summaryTags) "将生成新版综合草稿" else "保留已启用的独立规则，审核后切换",
+                                                        style=MaterialTheme.typography.bodySmall)
+                                                }
+                                            }
+                                        }
+                                    } else if (options.isNotEmpty()) {
+                                        Text("夯门槛视频学习", style=MaterialTheme.typography.titleMedium)
+                                        Text("两条主样例同时勾选时一起对照，其他每条独立学习。未勾选的原片不上传。",style=MaterialTheme.typography.bodyMedium)
+                                        options.orEmpty().forEach { item ->
+                                            androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth()) {
+                                                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                                    Text("${item.name} × 夯", style=MaterialTheme.typography.titleMedium)
+                                                    if (item.error.isNotBlank()) Text(item.error, color=MaterialTheme.colorScheme.error)
+                                                    val group = item.plan?.pair ?: return@Column
+                                                    val prior = plan.existing[group.tag].orEmpty()
+                                                    if (prior.isNotEmpty()) Text("可复用已有文字依据 · ${SynthesisPlan(prior,plan.common).counts}。勾选原片会重新学习该视频。",style=MaterialTheme.typography.bodySmall)
+                                                    item.samples.forEach { sample ->
+                                                        val id = sample.selectionKey(group.tag)
+                                                        val checked = id in keys
+                                                        val clip = sample.clip
+                                                        val status = if (clip.hash in item.reusable) "预计复用" else "新上传"
+                                                        androidx.compose.material3.Surface(
+                                                            shape=MaterialTheme.shapes.medium,
+                                                            color=if (checked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                                        ) {
+                                                            Row(Modifier.fillMaxWidth().toggleable(checked, role=Role.Checkbox) {
+                                                                if (!state.busy) picked = ArrayList(if (it) keys + id else keys - id)
+                                                            }.padding(vertical=12.dp,horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                                                                Checkbox(checked, onCheckedChange=null, modifier=Modifier.padding(end=10.dp))
+                                                                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                                                                    Text("${sample.title} · $status",style=MaterialTheme.typography.titleSmall)
+                                                                    Text(ThresholdBasis.describe(clip.reason),style=MaterialTheme.typography.bodyMedium)
+                                                                    Text("${clip.id} · ${android.text.format.Formatter.formatFileSize(this@PreferenceLearningActivity,clip.bytes)}",style=MaterialTheme.typography.bodySmall)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (selected.isNotEmpty()) {
+                                            LearningCard("已选 ${selected.sumOf { it.clips.size }} 条原片 · ${selected.size} 次视频请求") {
+                                                Text("gpt-6.3-astra 可能多次读取并计费。所选完整 MP4 可能含音轨，在 OpenAI 长期保存。仅主样例与另行授权的自动复核共享。移除最后一处样例引用后自动清理，也可在云端资料管理中移除。")
+                                            }
+                                        }
+                                    }
+                                    val calls = summaryIds.sumOf { id ->
+                                        val incoming = selected.filter { it.pair.tag == id }.map { VideoBasis("", it) }
+                                        videoCalls(SynthesisPlan.select(incoming + plan.existing[id].orEmpty()).size)
+                                    }
+                                    if (summaryIds.isNotEmpty()) LearningCard("按标签综合 · $calls 次文字请求") {
+                                        Text("OpenAI ${plan.pictureModel?.modelId.orEmpty()} · 按用量计费。综合只发送有效结论、判断方式、具体原因及修订、标签定义和通用规则。")
+                                    }
+                                    Text("本次共 ${(if (plan.history == null) 0 else 1) + pictures.size + selected.size + summaryIds.size} 项任务")
+                                    Text("各项依次执行。开始后可切到后台，允许通知后可查看进度。")
                                     Button(
                                         modifier = Modifier.fillMaxWidth(),
-                                        enabled = !state.busy,
-                                        onClick = { viewModel.start(plan.id, false) { runId = plan.id } },
-                                    ) { Text("确认开始") }
+                                        enabled = !state.busy && (summaryIds.isEmpty() || plan.pictureModel != null) &&
+                                            (plan.history != null || pictures.isNotEmpty() || summaryIds.isNotEmpty()),
+                                        onClick = { viewModel.confirm(pictures,selected,summaryIds) { runId = it } },
+                                    ) { Text(if (mergeOnly) "确认综合提炼" else if (selected.isEmpty()) "确认开始" else "确认上传并开始学习") }
                                     TextButton(onClick = viewModel::closePlan, modifier = Modifier.fillMaxWidth()) { Text("返回概览") }
                                 }
                             }
                         }
                         else -> {
-                            item {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    state.overview?.let { overview ->
-                                        LearningCard("学习资料") {
-                                            Text("可用案例 ${overview.cases} · 有证据图 ${overview.photos}")
-                                            Text("人工正例 ${overview.positive} · 人工负例 ${overview.negative}")
-                                            overview.sources.forEach { (source, count) -> Text("${sourceText(source)} $count") }
-                                            if (overview.cases == 0) Text("审核 AI 建议或手动增删标签可积累学习案例。")
-                                        }
-                                        LearningCard("规则版本") {
-                                            Text("启用版本 ${overview.activeVersion ?: "无"} · 待更新 ${overview.pending} 个作品")
-                                            if (overview.pending >= PreferenceLearningPolicy.UPDATE_THRESHOLD) {
-                                                Text("已有至少 20 个作品新增或更新了判断。")
+                            if (pending.isNotEmpty()) {
+                                item { Text("进行中与可重试 · ${pending.size}",style=MaterialTheme.typography.titleMedium) }
+                                items(pending,key={ it.runId }) { task ->
+                                    TaskRow(units[task.runId]?.label ?: "原学习计划",task.status) {
+                                        runId=task.runId; viewModel.clearMessage()
+                                    }
+                                }
+                            }
+                            if (focus != 0L) {
+                                item { TextButton(onClick={ focus=0L }) { Text("查看全部学习与规则") } }
+                            } else {
+                                item {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        LearningCard("选择学习内容") {
+                                            StudyKind.entries.filterNot { it == StudyKind.FUSION }.forEach { kind ->
+                                                val hint = when (kind) {
+                                                    StudyKind.HISTORY -> "从未移除的历史判断中学习普通标签"
+                                                    StudyKind.PICTURES -> "对照门槛图与理由，不上传视频"
+                                                    StudyKind.VIDEO -> "读取选中的原片，分析动态差异并推荐画面"
+                                                    StudyKind.FUSION -> return@forEach
+                                                }
+                                                StudyCheck(kind.title,hint,kind in kinds,canPlan) { on ->
+                                                    choice = ArrayList(if (on) choice + kind.name else choice - kind.name)
+                                                }
                                             }
                                         }
+                                        state.overview?.let { overview ->
+                                            if (StudyKind.HISTORY in kinds) LearningCard("普通偏好资料") {
+                                                Text("可用案例 ${overview.cases} · 有证据图 ${overview.photos}")
+                                                Text("人工正例 ${overview.positive} · 人工负例 ${overview.negative}")
+                                                var stats by rememberSaveable { mutableStateOf(false) }
+                                                if (stats) overview.sources.forEach { (source, count) -> Text("${sourceText(source)} $count") }
+                                                TextButton(onClick={ stats = !stats }) { Text(if (stats) "收起统计" else "查看案例来源") }
+                                                if (overview.cases == 0) Text(if (overview.hasVideoSamples)
+                                                    "暂无图文案例，仍可预览夯门槛视频学习计划。" else "审核 AI 建议或手动增删标签可积累学习案例。")
+                                            }
+                                            LearningCard("普通偏好进度") {
+                                                Text("普通偏好已启用 ${profiles.count { it.status == "ACTIVE" && units[it.runId]?.kind == StudyKind.HISTORY }} 个版本 · 普通偏好待更新 ${overview.pending} 个作品")
+                                                if (overview.pending >= PreferenceLearningPolicy.UPDATE_THRESHOLD) {
+                                                    Text("已有至少 20 个作品新增或更新了判断。")
+                                                }
+                                            }
+                                        }
+                                        if (!state.configured) Text("请在设置中启用 AI 建议并配置可用服务。")
+                                        TextButton(onClick = viewModel::openTagFilter, enabled = canPlan,
+                                            modifier = Modifier.fillMaxWidth()) {
+                                            Text(if (state.excludedTagIds.isEmpty()) "排除学习标签" else
+                                                "排除学习标签 · 已选 ${state.excludedTagIds.size} 个")
+                                        }
+                                        Button(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            enabled = canPlan && state.configured && kinds.isNotEmpty(),
+                                            onClick = { viewModel.plan(kinds) },
+                                        ) { Text(if (state.busy) "正在核对资料…" else if (state.excludedTagIds.isNotEmpty()) "预览筛选后的学习计划"
+                                            else if (kinds == setOf(StudyKind.HISTORY)) "预览普通偏好学习" else "预览学习计划") }
+
                                     }
-                                    if (!state.configured) Text("请在设置中启用 AI 建议并配置可用服务。")
-                                    TextButton(onClick = viewModel::openTagFilter, enabled = canPlan,
-                                        modifier = Modifier.fillMaxWidth()) {
-                                        Text(if (state.excludedTagIds.isEmpty()) "排除学习标签" else
-                                            "排除学习标签 · 已选 ${state.excludedTagIds.size} 个")
+                                }
+                                item {
+                                    androidx.compose.material3.FilledTonalButton(enabled=canPlan && state.configured,
+                                        modifier=Modifier.fillMaxWidth(),onClick={ viewModel.synthesis(null) {} }) {
+                                        Text("综合已有视频结果")
                                     }
-                                    Button(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        enabled = canPlan && state.configured && (state.overview?.cases ?: 0) > 0,
-                                        onClick = viewModel::plan,
-                                    ) { Text(if (state.excludedTagIds.isEmpty()) "预览全量学习计划" else "预览筛选后的学习计划") }
-                                    TextButton(onClick = viewModel::refresh, enabled = !state.busy,
-                                        modifier = Modifier.fillMaxWidth()) { Text("刷新概览") }
                                 }
                             }
-                            items(runs.filter { it.status != "PLANNED" }, key = { it.runId }) {
-                                TextButton(onClick = { runId = it.runId; viewModel.clearMessage() }) {
-                                    Text("任务 · ${statusText(it.status)} · ${it.processedCaseCount} 个作品")
+                            if (grouped.isNotEmpty() || focus != 0L) item {
+                                Text("按标签管理夯门槛",style=MaterialTheme.typography.titleMedium)
+                            }
+                            val tagIds = if (focus != 0L) listOf(focus) else grouped.keys.toList()
+                            items(tagIds,key={ "group-$it" }) { tagId ->
+                                val option = state.fusions[tagId]?.takeIf {
+                                    tagId !in state.excludedTagIds && it.input.modifier !in state.excludedTagIds
+                                }
+                                ThresholdRuleCard(state.tagNames[tagId] ?: "标签 #$tagId",grouped[tagId].orEmpty(),units,
+                                    option,canPlan,open={ version=it; viewModel.clearMessage() },
+                                    fuse={ target -> viewModel.fuse(target) { runId=it } },
+                                    update={ viewModel.previewUpdate(tagId) },
+                                    combine={ viewModel.synthesis(tagId) {} },
+                                    pictures={ viewModel.plan(setOf(StudyKind.PICTURES),tagId) },
+                                    videos={ viewModel.plan(setOf(StudyKind.VIDEO),tagId) })
+                            }
+                            if (focus == 0L) {
+                                val ordinary = profiles.filter { units[it.runId]?.tag == null }
+                                if (ordinary.isNotEmpty()) item { Text("普通偏好与旧版草稿",style=MaterialTheme.typography.titleMedium) }
+                                items(ordinary,key={ it.version }) { row ->
+                                    TextButton(onClick={ version=row.version; viewModel.clearMessage() }) {
+                                        Text("版本 ${row.version} · ${statusText(row.displayStatus())}" +
+                                            (units[row.runId]?.let { " · ${it.label}" } ?: ""))
+                                    }
                                 }
                             }
-                            items(profiles, key = { it.version }) {
-                                TextButton(onClick = { version = it.version; viewModel.clearMessage() }) {
-                                    Text("版本 ${it.version} · ${statusText(it.status)}")
+                            if (expired.isNotEmpty() && focus == 0L) item {
+                                StudyCard("已过期 · ${expired.size} 项") {
+                                    Text("删除仅清理过期任务，不影响规则、原始依据和推荐帧。",style=MaterialTheme.typography.bodySmall)
+                                    TextButton(enabled=!state.busy,onClick={ viewModel.dismissExpired(null) {} }) {
+                                        Text("清空过期任务",color=MaterialTheme.colorScheme.error)
+                                    }
                                 }
                             }
+                            if (finished.isNotEmpty() || expired.isNotEmpty()) item {
+                                TextButton(onClick={ history = !history }) {
+                                    Text(if (history) "收起学习记录" else "查看学习记录（${finished.size+expired.size}）")
+                                }
+                            }
+                            if (history) items(expired + finished,key={ it.runId }) { task ->
+                                TaskRow(units[task.runId]?.label ?: "原学习计划",statusByRun.getValue(task.runId)) {
+                                    runId=task.runId; viewModel.clearMessage()
+                                }
+                            }
+                            item { TextButton(onClick=viewModel::refresh,enabled=!state.busy) { Text("刷新概览") } }
                         }
                     }
                 }
@@ -325,7 +666,7 @@ class PreferenceLearningActivity : AppCompatActivity() {
             .sortedBy { paths.getValue(it.id).joinToString("\u0000") }
         AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text("排除学习标签") },
+            title = { com.blitz.downloader.dialog.RoundedDialogTitle("排除学习标签") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("选中的标签只从本次学习范围排除。选中分类会同时排除其子标签。")
@@ -360,14 +701,7 @@ class PreferenceLearningActivity : AppCompatActivity() {
     }
 
     @Composable
-    private fun LearningCard(title: String, content: @Composable () -> Unit) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                content()
-            }
-        }
-    }
+    private fun LearningCard(title: String, content: @Composable () -> Unit) = StudyCard(title,content)
 
     @Composable
     private fun RuleCard(
@@ -381,14 +715,19 @@ class PreferenceLearningActivity : AppCompatActivity() {
         val draft = review.profile.status == "DRAFT"
         val staleThreshold = rule.scopeKey in review.staleThresholdKeys
         var expanded by rememberSaveable { mutableStateOf(false) }
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Card(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.medium,
+            colors=androidx.compose.material3.CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val names = rule.tagIds.map { review.tagNames[it] ?: "#$it" }
                 val title = if (rule.scope == "threshold") names.sortedBy { it == "夯" }.joinToString(" × ")
                 else names.joinToString("、").ifBlank { "全局" }
                 Text(title,
                     style = MaterialTheme.typography.titleMedium)
-                if (staleThreshold) Text("门槛样例已更新 · 旧学习规则暂停使用")
+                if (staleThreshold) Text(when {
+                    review.fusionSources.isNotEmpty() -> "融合来源已变化，已回到仍有效的原规则。请按当前版本重新融合。"
+                    review.videoCounts != null -> "依据或通用规则已变化，请重新综合提炼"
+                    else -> "门槛样例已更新 · 旧学习规则暂停使用"
+                })
                 if (draft && editingRuleKey == rule.scopeKey) {
                     RuleEditor(content, rule.content, edited != null, busy, onCancel = { onEdit(null) }) { changed ->
                         viewModel.edit(review.profile.version, rule.scopeKey, edit.copy(text = null, content = changed)) {
@@ -396,6 +735,20 @@ class PreferenceLearningActivity : AppCompatActivity() {
                         }
                     }
                     return@Column
+                }
+                review.videoDetails[rule.scopeKey]?.let { detail ->
+                    val counts = review.videoCounts
+                    var showSources by rememberSaveable(review.profile.version) { mutableStateOf(false) }
+                    if (counts != null) {
+                        Text(counts,style=MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick={ showSources = !showSources }) { Text(if (showSources) "收起原始学习依据" else "查看原始学习依据") }
+                    }
+                    if (counts == null || showSources) Text(detail,style=MaterialTheme.typography.bodyMedium)
+                    if (edited != null) Text("已采用人工编辑的规则")
+                    TextButton(onClick = {
+                        startActivity(Intent(this@PreferenceLearningActivity,TagThresholdActivity::class.java)
+                            .putExtra("videoTag",rule.tagIds.firstOrNull { review.tagNames[it] != "夯" } ?: 0L))
+                    }) { Text("查看 AI 推荐与原片") }
                 }
                 Text(content.criteria)
                 val conditions = listOf("支持" to content.positiveSignals, "反例" to content.negativeSignals,
@@ -409,6 +762,10 @@ class PreferenceLearningActivity : AppCompatActivity() {
                     }
                 }
                 if (!staleThreshold && rule.insufficientEvidence) Text(if (edit.reviewed) "资料不足 · 已人工审核" else "资料不足 · 待核实")
+                val unit = remember(review.profile.version) { studyUnit(review.profile.manifestJson) }
+                if (unit?.kind == StudyKind.PICTURES) {
+                    Text("本组门槛图 · ${coverage?.evidenceIds?.size ?: 0} 条样例")
+                } else if (unit?.kind !in setOf(StudyKind.VIDEO,StudyKind.FUSION)) {
                 Text("正例 ${coverage?.positiveIds?.size ?: 0} · 反例 ${coverage?.negativeIds?.size ?: 0} · 未知 ${coverage?.unknownIds?.size ?: 0} · 图证 ${coverage?.evidenceIds?.size ?: 0}")
                 TextButton(enabled = !busy, onClick = {
                     expanded = !expanded
@@ -440,12 +797,13 @@ class PreferenceLearningActivity : AppCompatActivity() {
                             else -> if (decision.positive) "人工确认达标" else "人工确认略低"
                         }
                         Text(judgment)
-                        if (decision.reason.isNotBlank()) Text(decision.reason)
+                        Text(ThresholdBasis.describe(decision.reason))
                     }
                     source?.imagePath?.takeIf { id in coverage?.evidenceIds.orEmpty() }?.let { path ->
                         AsyncImage(model = File(path), contentDescription = "案例证据图",
                             modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp))
                     }
+                }
                 }
                 if (draft && !staleThreshold) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -517,17 +875,24 @@ class PreferenceLearningActivity : AppCompatActivity() {
     }
 }
 
-private fun statusText(status: String): String = when (status) {
+private fun studyUnit(json: String): StudyUnit? = PreferenceJson.decode<PreferenceManifest>(json)?.unit
+
+internal fun statusText(status: String): String = when (status) {
+    "QUEUED" -> "排队中"
     "PLANNED" -> "等待开始"
     "RUNNING" -> "正在提炼"
     "MERGING" -> "正在合并"
     "READY_FOR_REVIEW" -> "等待审核规则"
+    "EVIDENCE_READY" -> "视频依据已保存"
+    "SUPERSEDED" -> "已由综合规则替代"
+    "FINISHED" -> "已完成"
     "FAILED" -> "失败"
     "INTERRUPTED" -> "已中断"
     "CANCELLED" -> "已取消"
     "STALE" -> "计划已过期，请重新预览"
     "DRAFT" -> "草稿"
     "ACTIVE" -> "已启用"
+    "DISABLED" -> "已停用"
     "ARCHIVED" -> "已归档"
     "INVALID" -> "版本已失效"
     else -> status

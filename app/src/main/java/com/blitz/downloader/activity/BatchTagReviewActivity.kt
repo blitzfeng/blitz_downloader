@@ -236,6 +236,7 @@ fun BatchTagReviewScreen(
         val targetVideo = editingVideo!!
         SingleVideoTagEditSheet(
             video = targetVideo,
+            analysis = uiState.analysisItems.find { it.awemeId==targetVideo.awemeId }?.analysisId,
             allTags = uiState.allTags,
             currentTags = uiState.videoExistingTags[targetVideo.awemeId].orEmpty(),
             suggestedTags = uiState.videoSuggestedTags[targetVideo.awemeId].orEmpty(),
@@ -394,6 +395,10 @@ fun BatchTagReviewScreen(
                     onValidate = viewModel::validateTags,
                 )
 
+                BatchBorderlineList(uiState.analysisItems.mapNotNull { it.analysisId }.toSet(),
+                    uiState.analysisItems.firstOrNull()?.sessionId) { id ->
+                    editingVideo=(uiState.sessionVideos+uiState.allVideos).find { it.awemeId==id }
+                }
                 GroupsListSection(
                     uiState = uiState,
                     onSaveBelowNote = viewModel::saveThresholdBelowNote,
@@ -628,10 +633,15 @@ private fun GroupsListSection(
 
     val failedIds = uiState.analysisItems.filter { it.status == BatchAnalysisItemEntity.FAILED }.map { it.awemeId }.toSet()
     val failedVideos = uiState.sessionVideos.filter { it.awemeId in failedIds }
+    val zeroSuggestionIds = uiState.analysisItems.filter {
+        it.status == BatchAnalysisItemEntity.SUCCEEDED && it.analysisId != null && it.suggestedTags.isBlank()
+    }.map { it.awemeId }.toSet()
+    val zeroSuggestionVideos = uiState.sessionVideos.filter { it.awemeId in zeroSuggestionIds }
     val entries = buildList<Pair<String, TagReviewGroup?>> {
         // 保存标签时保持该 item 和 key，避免 LazyColumn 把滚动锚点切到失败区域。
         if (uiState.isReviewCompleted) add("all" to null)
         uiState.groups.filter { !it.isProcessed }.forEach { add("unprocessed_${it.tagName}" to it) }
+        if (!uiState.isReviewCompleted && zeroSuggestionVideos.isNotEmpty()) add("zero_suggestions" to null)
         if (failedVideos.isNotEmpty()) add("failed" to null)
         // 已处理组保留状态及渲染实现，但不加入列表；统一从“全部”中复查与编辑。
     }
@@ -668,10 +678,14 @@ private fun GroupsListSection(
                 key = { it.first },
             ) { (key, group) ->
                 if (group == null) {
-                    val videos = if (key == "all") uiState.sessionVideos else failedVideos
+                    val (videos, title) = when (key) {
+                        "all" -> uiState.sessionVideos to R.string.batch_review_all
+                        "zero_suggestions" -> zeroSuggestionVideos to R.string.batch_review_zero_suggestions
+                        else -> failedVideos to R.string.batch_review_failed
+                    }
                     ResultVideosCard(
                         sectionKey = key,
-                        title = stringResource(if (key == "all") R.string.batch_review_all else R.string.batch_review_failed, videos.size),
+                        title = stringResource(title, videos.size),
                         videos = videos,
                         uiState = uiState,
                         onPlayVideo = { video -> onPlayVideo(TagReviewGroup(key, videos, emptySet(), true), video) },
@@ -681,6 +695,7 @@ private fun GroupsListSection(
                     )
                 } else TagGroupCard(
                     group = group,
+                    analysisIds = uiState.analysisItems.associate { it.awemeId to it.analysisId },
                     busy = uiState.busyAction != null,
                     onToggleVideo = { awemeId -> onToggleVideo(group.tagName, awemeId) },
                     onInvertSelection = { onInvertSelection(group.tagName) },
@@ -703,6 +718,7 @@ private fun GroupsListSection(
 @Composable
 private fun TagGroupCard(
     group: TagReviewGroup,
+    analysisIds: Map<String,Long?>,
     busy: Boolean,
     onToggleVideo: (String) -> Unit,
     onInvertSelection: () -> Unit,
@@ -859,12 +875,15 @@ private fun TagGroupCard(
                                     onEdit = { if (!busy) onEditVideo(video) },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
+                                analysisIds[video.awemeId]?.let { ReviewDiagnosticAction(it) }
                                 group.tagChanges[video.awemeId]?.let { change ->
-                                    ReviewReasonButton { onShowReason(change) }
+                                    ReviewCardAction(stringResource(R.string.batch_review_view_reason)) { onShowReason(change) }
                                 }
                                 if (group.tagName == ThresholdComparison.MODIFIER && !group.isProcessed && !isChecked &&
                                     video.awemeId in belowEligibleIds) {
-                                    ThresholdBelowButton(belowReasons[video.awemeId], !busy) { onEditBelowReason(video.awemeId) }
+                                    ReviewCardAction(editBelowReasonLabel(belowReasons[video.awemeId]), enabled = !busy) {
+                                        onEditBelowReason(video.awemeId)
+                                    }
                                 }
                             }
                         }
@@ -889,25 +908,30 @@ private val ReviewTagPalette = intArrayOf(
 )
 
 @Composable
-private fun ReviewReasonButton(onClick: () -> Unit) {
-    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 4.dp)) {
-        Text(stringResource(R.string.batch_review_view_reason), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+private fun ReviewCardAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .heightIn(min = 28.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        )
     }
 }
 
 @Composable
-private fun ThresholdBelowButton(note: BatchThresholdBelowNote?, enabled: Boolean, readOnly: Boolean = false, onClick: () -> Unit) {
-    TextButton(onClick = onClick, enabled = enabled, contentPadding = PaddingValues(horizontal = 4.dp)) {
-        Text(
-            when {
-                readOnly -> "查看略低原因"
-                note == null -> "填写略低原因"
-                else -> "编辑略低原因"
-            },
-            style = MaterialTheme.typography.labelSmall,
-        )
-    }
+private fun ReviewDiagnosticAction(analysisId: Long) {
+    val context = LocalContext.current
+    ReviewCardAction("漏判诊断") { openDiagnostic(context, analysisId) }
 }
+
+private fun editBelowReasonLabel(note: BatchThresholdBelowNote?) =
+    if (note == null) "填写略低原因" else "编辑略低原因"
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -992,15 +1016,18 @@ private fun ResultVideosCard(
                                 onEdit = { if (uiState.busyAction == null) onEditVideo(video) },
                                 showCaption = false,
                             )
+                            result?.analysisId?.let { ReviewDiagnosticAction(it) }
                             val changes = uiState.videoTagChanges[video.awemeId].orEmpty()
-                            if (changes.isNotEmpty()) ReviewReasonButton { onShowReasons(changes) }
-                            uiState.thresholdBelowNotes[video.awemeId]?.let { note ->
-                                ThresholdBelowButton(note, true, readOnly = true) { onShowBelowReason(video.awemeId) }
+                            if (changes.isNotEmpty()) {
+                                ReviewCardAction(stringResource(R.string.batch_review_view_reason)) { onShowReasons(changes) }
+                            }
+                            if (video.awemeId in uiState.thresholdBelowNotes) {
+                                ReviewCardAction("查看略低原因") { onShowBelowReason(video.awemeId) }
                             }
                             Text(
                                 text = stringResource(R.string.batch_review_author,
                                     video.userName.trim().ifBlank { stringResource(R.string.batch_review_unknown_author) }),
-                                modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+                                modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -1503,6 +1530,7 @@ private fun SingleVideoTagEditSheet(
     thresholdTagIds: Map<String, Long>,
     initialAttribution: Long?,
     initialBelowNote: BatchThresholdBelowNote?,
+    analysis: Long? = null,
     isBusy: Boolean,
     canDelete: Boolean,
     onDelete: () -> Unit,
@@ -1535,6 +1563,7 @@ private fun SingleVideoTagEditSheet(
     var belowReason by rememberSaveable(video.awemeId) { mutableStateOf(initialBelowNote?.reason) }
     var belowTagId by rememberSaveable(video.awemeId) { mutableStateOf(initialBelowNote?.tagId) }
     var belowEdited by rememberSaveable(video.awemeId) { mutableStateOf(false) }
+    var pendingBelow by rememberSaveable(video.awemeId) { mutableStateOf<Long?>(null) }
     var editBelowReason by rememberSaveable(video.awemeId) { mutableStateOf(false) }
     val choices = thresholdTagIds.filterKeys { it in checked }
     val attribution = if (modifier in checked) {
@@ -1546,14 +1575,15 @@ private fun SingleVideoTagEditSheet(
     if (editBelowReason) {
         ThresholdBelowDialog(
             videoId = video.awemeId, choices = thresholdTagIds.filter { (name, id) -> name in checked || id == aiAttribution },
-            note = belowNote, suggestedTagId = aiAttribution,
+            note = belowNote, suggestedTagId = pendingBelow ?: aiAttribution,
             onSave = { edited ->
+                pendingBelow=null
                 belowReason = edited?.reason
                 belowTagId = edited?.tagId
                 belowEdited = true
                 editBelowReason = false
             },
-            onDismiss = { editBelowReason = false },
+            onDismiss = { editBelowReason = false; pendingBelow=null },
         )
     }
 
@@ -1611,6 +1641,24 @@ private fun SingleVideoTagEditSheet(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (analysis != null) item(key="borderline") {
+                    ThresholdReviewPanel(analysis) { row,positive ->
+                        checked.add(row.name)
+                        attributionEdited=true
+                        belowEdited=true
+                        belowReason=null
+                        belowTagId=null
+                        if (positive) {
+                            checked.add(modifier)
+                            chosenAttribution=row.tagId
+                        } else {
+                            checked.remove(modifier)
+                            chosenAttribution=null
+                            pendingBelow=row.tagId
+                            editBelowReason=true
+                        }
+                    }
+                }
                 if (tagChanges.isNotEmpty()) item(key = "reasons") {
                     Column {
                         TextButton(onClick = { showReasons = !showReasons }) {
@@ -1674,7 +1722,10 @@ private fun SingleVideoTagEditSheet(
                                     attributionEdited = true
                                 }
                             } else if (modifier !in checked && modifier in suggestedTags) {
-                                ThresholdBelowButton(belowNote, !isBusy) { editBelowReason = true }
+                                TextButton(onClick = { editBelowReason = true }, enabled = !isBusy,
+                                    contentPadding = PaddingValues(horizontal = 4.dp)) {
+                                    Text(editBelowReasonLabel(belowNote), style = MaterialTheme.typography.labelSmall)
+                                }
                             }
                         }
                     }

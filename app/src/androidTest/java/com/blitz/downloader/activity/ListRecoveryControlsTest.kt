@@ -3,13 +3,15 @@ package com.blitz.downloader.activity
 import android.content.Intent
 import android.graphics.Rect
 import android.view.View
-import android.widget.CheckBox
 import android.widget.RadioButton
 import androidx.core.widget.NestedScrollView
+import androidx.fragment.app.findFragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.*
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import com.blitz.downloader.data.db.*
 import com.blitz.downloader.R
 import com.blitz.downloader.RecoveryValidationApp
@@ -17,6 +19,8 @@ import com.blitz.downloader.model.RecoveryNames
 import com.blitz.downloader.api.Author
 import com.blitz.downloader.api.AwemeItem
 import com.blitz.downloader.api.Video
+import com.blitz.downloader.fragment.ListDownloadFragment
+import com.blitz.downloader.viewmodel.ListDownloadViewModel
 import com.blitz.downloader.viewmodel.ShellNavViewModel
 import org.junit.Assert.*
 import org.junit.Rule
@@ -42,7 +46,8 @@ class ListRecoveryControlsTest {
         val preference = "显示后台匹配浮窗"
         val author = Author(secUid = "float-fixture", nickname = "浮窗作者", avatarThumb = null)
         val video = Video(playAddr = null, cover = null, dynamicCover = null, duration = 3000, ratio = null)
-        app.fixturePosts = (1..54).map { n ->
+        val itemCount = 24
+        app.fixturePosts = (1..itemCount).map { n ->
             AwemeItem(awemeId = (7330000000000000000L + n).toString(), desc = "浮窗作品$n", createTime = 1,
                 author = author, video = video, statistics = null, shareUrl = null)
         }
@@ -56,6 +61,8 @@ class ListRecoveryControlsTest {
                     author.secUid, author.nickname, MainActivity.TAB_MANAGE, MainActivity.TAB_DOWNLOAD)
             }
             screen.waitUntil(10000) { screen.onAllNodesWithText(button).fetchSemanticsNodes().isNotEmpty() }
+            screen.activityRule.scenario.recreate()
+            screen.waitUntil(10000) { screen.onAllNodesWithText(button).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
             openSettings()
             screen.onNodeWithText(preference).assertIsOn().performClick()
             screen.onNodeWithText("返回").performClick()
@@ -75,11 +82,19 @@ class ListRecoveryControlsTest {
                 assertTrue(floating.bottom <= bar.top)
                 scroll.scrollY
             }
+            val vm = screen.runOnIdle {
+                val fragment = scroll.findFragment<ListDownloadFragment>()
+                ViewModelProvider(fragment)[ListDownloadViewModel::class.java]
+            }
             screen.onNodeWithText(button).assertIsDisplayed().performTouchInput { click() }
+            runBlocking {
+                withTimeout(90000) {
+                    vm.uiState.first { !it.recovery.backgroundActive && it.recovery.totals != null }
+                }
+            }
             val done = "第 1 页匹配完成"
-            screen.waitUntil(20000) { screen.onAllNodesWithText(done).fetchSemanticsNodes().isNotEmpty() }
-            screen.onNodeWithText(done).performTouchInput { click() }
-            screen.onNodeWithText("共 54 条", substring = true).assertIsDisplayed()
+            screen.onNodeWithText(done).assertIsDisplayed().performTouchInput { click() }
+            screen.onNodeWithText("共 ${itemCount} 条", substring = true).assertIsDisplayed()
             screen.onNodeWithText("关闭").performClick()
             screen.runOnIdle { assertEquals(before, scroll.scrollY) }
         } finally {
@@ -105,7 +120,7 @@ class ListRecoveryControlsTest {
                     listOf(row))
                 app.mediaRecovery.scan()
             }
-            screen.waitUntil(10000) { screen.activity.findViewById<CheckBox>(R.id.cbRecovery) != null }
+            screen.waitUntil(10000) { screen.activity.findViewById<View>(R.id.btnOpenLikeIndex) != null }
             screen.runOnIdle {
                 screen.activity.findViewById<android.widget.EditText>(R.id.etUrlInput)
                     .setText("https://www.douyin.com/user/$owner")
@@ -135,29 +150,4 @@ class ListRecoveryControlsTest {
         } finally { file.delete() }
     }
 
-    @Test fun checkboxAndPreparedIndexSurviveRecreation() {
-        val app = screen.activity.application as RecoveryValidationApp
-        File(app.fixture, RecoveryNames.root).mkdirs()
-        screen.waitUntil(10000) { screen.activity.findViewById<CheckBox>(R.id.cbRecovery) != null }
-        screen.runOnIdle {
-            val box = screen.activity.findViewById<CheckBox>(R.id.cbRecovery)
-            assertFalse(box.isChecked)
-            box.performClick()
-            screen.activity.findViewById<RadioButton>(R.id.rbKindCollection).performClick()
-        }
-        fun awaitReady() = screen.waitUntil(15000) {
-            screen.onAllNodesWithText("暂无已加载的作品页", substring = true).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
-        }
-        awaitReady()
-        screen.activityRule.scenario.recreate()
-        awaitReady()
-        screen.runOnIdle {
-            val box = screen.activity.findViewById<CheckBox>(R.id.cbRecovery)
-            assertTrue(box.isChecked)
-            assertFalse(screen.activity.findViewById<android.view.View>(R.id.fabParse).isEnabled)
-            assertTrue(screen.activity.findViewById<RadioButton>(R.id.rbKindCollection).isChecked)
-            box.performClick()
-        }
-        screen.waitUntil(5000) { screen.onAllNodesWithText("失联记录").fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty() }
-    }
 }

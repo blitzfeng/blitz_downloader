@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VideoTagEntity::class,
         TagEntity::class,
         AuthorTagFrequencyEntity::class,
-        VideoAiAnalysisEntity::class,
+        VideoAiAnalysisEntity::class, DiagnosticCorrection::class,
         VideoVisualFeatureEntity::class,
         VideoTagFeedbackEntity::class,
         AiReferenceExclusionEntity::class,
@@ -42,13 +42,15 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TagThresholdExamples::class,
         TagThresholdReview::class,
         TagThresholdLearningExample::class,
+        ThresholdVideoCheck::class,
     ],
-    version = 41,
+    version = 43,
     autoMigrations = [androidx.room.AutoMigration(from = 31, to = 32), androidx.room.AutoMigration(from = 33, to = 34),
         androidx.room.AutoMigration(from = 34, to = 35), androidx.room.AutoMigration(from = 35, to = 36),
         androidx.room.AutoMigration(from = 36, to = 37), androidx.room.AutoMigration(from = 37, to = 38),
         androidx.room.AutoMigration(from = 38, to = 39), androidx.room.AutoMigration(from = 39, to = 40),
-        androidx.room.AutoMigration(from = 40, to = 41)],
+        androidx.room.AutoMigration(from = 40, to = 41), androidx.room.AutoMigration(from = 41, to = 42),
+        androidx.room.AutoMigration(from = 42, to = 43)],
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -85,6 +87,7 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun likedListIndexDao(): LikedListIndexDao
 
+    abstract fun thresholdVideoDao(): ThresholdVideoDao
     abstract fun aiPreferenceDao(): AiPreferenceDao
 
     abstract fun tagThresholdDao(): TagThresholdDao

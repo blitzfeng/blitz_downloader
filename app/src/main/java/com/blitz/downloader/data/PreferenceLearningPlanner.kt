@@ -1,6 +1,7 @@
 package com.blitz.downloader.data
 
 import android.graphics.Bitmap
+import com.blitz.downloader.util.AiFrameImage
 import android.graphics.BitmapFactory
 import com.blitz.downloader.data.db.TagEntity
 import com.blitz.downloader.llm.ImagePart
@@ -65,12 +66,18 @@ internal object PreferenceLearningPlanner {
             val photos = parts.map { byCase.getValue(it.caseId) }.distinctBy { it.id }
                 .filter { it.id !in usedPhotos }
                 .sortedWith(compareByDescending<LearningCase> { case ->
+                    case.corrections.orEmpty().any { it.path != null && it.tagId in relevant }
+                }.thenByDescending { case ->
                     parts.any { it.caseId == case.id && !it.thresholdDecisions.isNullOrEmpty() }
                 }.thenByDescending { case ->
                     case.decisions.any { it.judgment == PreferenceJudgment.NEGATIVE || it.source.name in
                         setOf("HUMAN_ADD", "HUMAN_REPLACE", "HUMAN_COEXIST") }
                 }.thenBy { it.id })
                 .mapNotNull { case ->
+                    val manual = case.corrections.orEmpty().firstOrNull { item ->
+                        item.path != null && parts.any { part -> part.caseId == case.id && part.decisions.any { it.tagId == item.tagId } }
+                    }
+                    if (manual != null) return@mapNotNull LearningPhoto(case.id,checkNotNull(manual.path),checkNotNull(manual.hash))
                     val path = case.evidence ?: return@mapNotNull null
                     LearningPhoto(case.id, path, checkNotNull(case.evidenceHash))
                 }.take(Policy.MAX_IMAGES)
@@ -102,7 +109,9 @@ internal object PreferenceLearningPlanner {
                 var part = LearningCasePart(case.id, partIndex,
                     case.desc.take(2300), case.currentTags.filter { it in ids },
                     case.decisions.filter { it.tagId in ids }, suggestions.filterKeys { it in ids },
-                    case.visual.take(1700))
+                    (case.corrections.orEmpty().filter { it.tagId in ids }.joinToString("") {
+                        "人工纠正 #${it.tagId} · ${it.reason}\n"
+                    } + case.visual).take(1700))
                 if (!fits(leaf(listOf(part)))) {
                     if (ids.size > 1) {
                         val half = ids.size / 2
@@ -132,7 +141,13 @@ internal object PreferenceLearningPlanner {
     }
 
     fun loadPhoto(photo: LearningPhoto): ImagePart? = runCatching {
-        val path = AiPreferenceCases.resolve(photo.path).path
+        val file = AiPreferenceCases.resolve(photo.path)
+        if (file.length() in 1L..Policy.MAX_IMAGE_BYTES.toLong()) {
+            val bytes = file.readBytes()
+            if (AiFrameImage.isFrame(bytes)) return ImagePart(AiFrameImage.forRequest(bytes), false)
+        }
+        // 旧版证据和封面沿用原有的解码、格式转换和尺寸限制。
+        val path = file.path
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, bounds)
         val side = maxOf(bounds.outWidth, bounds.outHeight)

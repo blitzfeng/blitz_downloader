@@ -44,12 +44,16 @@ interface AiPreferenceDao {
     @Query("SELECT status FROM ai_preference_learning_run WHERE runId = :id")
     suspend fun runStatus(id: String): String?
 
-    @Query("SELECT * FROM ai_preference_learning_run ORDER BY createdAtMillis DESC")
+    // 仅移除失效的任务入口，保留视频证据节点和版本依赖。
+    @Query("UPDATE ai_preference_learning_run SET status = 'DISMISSED' WHERE status = 'STALE' AND (:id IS NULL OR runId = :id)")
+    suspend fun dismissExpired(id: String?): Int
+
+    @Query("SELECT * FROM ai_preference_learning_run WHERE status != 'DISMISSED' ORDER BY createdAtMillis DESC")
     fun observeRuns(): Flow<List<AiPreferenceRunEntity>>
 
     @Query("""
         UPDATE ai_preference_learning_run SET status = 'RUNNING', lastError = NULL, updatedAtMillis = :now
-        WHERE runId = :id AND status IN ('PLANNED', 'FAILED', 'CANCELLED', 'INTERRUPTED')
+        WHERE runId = :id AND status IN ('PLANNED', 'QUEUED', 'FAILED', 'CANCELLED', 'INTERRUPTED')
     """)
     suspend fun beginRun(id: String, now: Long): Int
 
@@ -58,6 +62,12 @@ interface AiPreferenceDao {
         WHERE status IN ('RUNNING', 'MERGING')
     """)
     suspend fun interruptRuns()
+
+    @Query("UPDATE ai_preference_learning_run SET status = 'INTERRUPTED', lastError = '队列已停止，此项尚未发送' WHERE status = 'QUEUED'")
+    suspend fun stopQueue()
+
+    @Query("UPDATE ai_preference_learning_run SET status = 'CANCELLED', lastError = '本次未发送' WHERE runId = :id AND status = 'QUEUED'")
+    suspend fun cancelQueued(id: String)
 
     @Query("UPDATE ai_preference_learning_node SET status = 'UNCERTAIN' WHERE status = 'RUNNING'")
     suspend fun interruptNodes()
@@ -86,6 +96,9 @@ interface AiPreferenceDao {
     @Query("SELECT EXISTS(SELECT 1 FROM ai_preference_learning_node WHERE runId = :id AND status = 'UNCERTAIN')")
     suspend fun hasUncertainNode(id: String): Boolean
 
+    @Query("SELECT diagnosticsJson FROM ai_preference_learning_node WHERE runId = :id AND diagnosticsJson IS NOT NULL ORDER BY nodeId")
+    suspend fun diagnostics(id: String): List<String>
+
     @Query("SELECT COUNT(*) FROM ai_preference_learning_node WHERE runId = :id")
     suspend fun nodeCount(id: String): Int
 
@@ -95,7 +108,10 @@ interface AiPreferenceDao {
     @Query("SELECT * FROM ai_preference_rule_profile WHERE version = :version AND status != 'DELETED'")
     suspend fun profile(version: Long): AiPreferenceRuleProfileEntity?
 
-    @Query("SELECT * FROM ai_preference_rule_profile WHERE status = 'ACTIVE' ORDER BY version DESC LIMIT 1")
+    @Query("SELECT * FROM ai_preference_rule_profile WHERE status = 'ACTIVE' ORDER BY activatedAtMillis DESC, version DESC")
+    suspend fun activeProfiles(): List<AiPreferenceRuleProfileEntity>
+
+    @Query("SELECT * FROM ai_preference_rule_profile WHERE status = 'ACTIVE' ORDER BY activatedAtMillis DESC, version DESC LIMIT 1")
     suspend fun active(): AiPreferenceRuleProfileEntity?
 
     @Query("SELECT * FROM ai_preference_rule_profile WHERE activatedAtMillis IS NOT NULL AND status != 'DELETED' ORDER BY activatedAtMillis DESC, version DESC LIMIT 1")
@@ -107,7 +123,7 @@ interface AiPreferenceDao {
     @Query("SELECT * FROM ai_preference_rule_profile WHERE status IN ('DRAFT', 'ACTIVE', 'ARCHIVED')")
     suspend fun usableProfiles(): List<AiPreferenceRuleProfileEntity>
 
-    @Query("SELECT * FROM ai_preference_learning_run WHERE status IN ('PLANNED', 'RUNNING', 'MERGING', 'FAILED', 'INTERRUPTED', 'CANCELLED')")
+    @Query("SELECT * FROM ai_preference_learning_run WHERE status IN ('PLANNED', 'QUEUED', 'RUNNING', 'MERGING', 'FAILED', 'INTERRUPTED', 'CANCELLED')")
     suspend fun resumableRuns(): List<AiPreferenceRunEntity>
 
     @Query("UPDATE ai_preference_rule_profile SET status = 'ARCHIVED' WHERE status = 'ACTIVE'")

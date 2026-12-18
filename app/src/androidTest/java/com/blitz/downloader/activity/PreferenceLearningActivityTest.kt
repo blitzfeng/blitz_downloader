@@ -273,8 +273,9 @@ class PreferenceLearningActivityTest {
         try {
             assertToolbarClearsStatusBar("学习我的偏好")
             app.fixturePreferenceProvider = null
-            compose.onNodeWithText("刷新概览").performClick()
-            compose.onNodeWithText("预览全量学习计划").assertIsNotEnabled()
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("刷新概览"))
+            compose.onNodeWithText("刷新概览").performScrollTo().performClick()
+            compose.onNodeWithText("预览普通偏好学习").assertIsNotEnabled()
             compose.onNodeWithText("请在设置中启用 AI 建议并配置可用服务。").assertExists()
 
             app.fixturePreferenceProvider = object : LlmProvider {
@@ -291,12 +292,13 @@ class PreferenceLearningActivityTest {
                 db.tagDao().insert(TagEntity(tag, id = 901_123))
                 VideoTagRepository(app, db).addTagsAsUserEdit(listOf(videoId), listOf(tag))
             }
-            compose.onNodeWithText("刷新概览").performClick()
+            compose.onNodeWithText("刷新概览").performScrollTo().performClick()
             compose.waitUntil(5_000) {
                 compose.onAllNodesWithText("可用案例 1 · 有证据图 0").fetchSemanticsNodes().isNotEmpty()
             }
+            compose.onNodeWithText("可用案例 1 · 有证据图 0").performScrollTo()
             assertTextDrawnOnScreen("可用案例 1 · 有证据图 0")
-            compose.onNodeWithText("预览全量学习计划").assertIsEnabled().performClick()
+            compose.onNodeWithText("预览普通偏好学习").performScrollTo().assertIsEnabled().performClick()
             compose.waitUntil(5_000) {
                 compose.onAllNodesWithText("确认开始").fetchSemanticsNodes().isNotEmpty()
             }

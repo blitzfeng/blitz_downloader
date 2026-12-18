@@ -52,7 +52,7 @@ internal object PreferenceContextSelector {
             val accepted = judgments.filter { it.judgment == PreferenceJudgment.POSITIVE }.mapNotNull { candidates[it.tagId]?.tagName }
             val rejected = judgments.filter { it.judgment == PreferenceJudgment.NEGATIVE }.mapNotNull { candidates[it.tagId]?.tagName }
             if (accepted.isEmpty() && rejected.isEmpty()) continue
-            val candidate = MultimodalEvidenceSample(case.desc, accepted, rejected)
+            val candidate = MultimodalEvidenceSample(case.desc, accepted, rejected, sourceId = case.id)
             val bytes = PreferenceJson.encode(candidate).preferenceBytes()
             if (exampleBytes + bytes > PreferenceLearningPolicy.EXAMPLE_BYTES) continue
             examples += candidate
@@ -61,6 +61,15 @@ internal object PreferenceContextSelector {
         }
         val chosen = selected.map { it.scopeKey }
         return PreferenceContext(version, "本地偏好规则版本 $version。以下规则仅供参考，以词表与当前画面为准。\n" +
-            lines.joinToString(""), chosen, allRules.map { it.scopeKey } - chosen.toSet(), examples)
+            lines.joinToString(""), chosen, allRules.map { it.scopeKey } - chosen.toSet(), examples,
+            omissions = allRules.filter { it.scopeKey !in chosen }.associate { rule ->
+                val edit = overrides[rule.scopeKey]
+                val why = when {
+                    edit?.enabled == false -> "停用"
+                    rule.tagIds.any { it !in candidates } -> "不适用"
+                    else -> "预算超限"
+                }
+                rule.scopeKey to "$why · ${edit?.body ?: rule.body}"
+            })
     }
 }

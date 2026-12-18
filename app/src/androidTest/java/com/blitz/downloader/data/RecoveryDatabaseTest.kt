@@ -55,7 +55,15 @@ class RecoveryDatabaseTest {
         }
         AppDatabase.open(context, name).use { room ->
             val db = room.openHelper.writableDatabase
-            assertEquals(36, db.version)
+            assertEquals(43, db.version)
+            db.query("SELECT COUNT(*) FROM video_ai_analysis WHERE analysisUuid IS NOT NULL").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(0, it.getInt(0))
+            }
+            db.query("SELECT COUNT(*) FROM diagnostic_correction").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(0, it.getInt(0))
+            }
             for ((name, fields) in original) {
                 db.query("SELECT * FROM `$name`").use { c ->
                     assertTrue(name, c.moveToFirst())
@@ -76,6 +84,10 @@ class RecoveryDatabaseTest {
     @Test fun migrateV33() = migrate(33)
     @Test fun migrateV34() = migrate(34)
     @Test fun migrateV35() = migrate(35)
+    @Test fun migrateV41() {
+        check(context.packageName == "com.blitz.downloader.recoveryvalidation")
+        migrate(41)
+    }
 
     @Test fun recoverOnUpgradedDatabaseAndReopen() = runBlocking {
         migrate(31)
@@ -230,27 +242,4 @@ class RecoveryDatabaseTest {
         }
     }
 
-    @Test fun protectedLifecycleDoesNotScheduleMaintenance(): Unit = runBlocking {
-        val app = context.applicationContext as android.app.Application
-        assertTrue(RecoveryProtection.enabled(app))
-        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
-        val checks = java.util.concurrent.atomic.AtomicInteger()
-        val storage = object : BackupMaintenance.Storage {
-            override fun scan(): BackupFileStore.Scan {
-                checks.incrementAndGet()
-                error("保护模式不应扫描备份")
-            }
-            override suspend fun create(kind: String): BackupFileStore.Entry = error("不应备份")
-            override fun cleanup(now: Long, entries: List<BackupFileStore.Entry>, protectedId: String?): BackupFileStore.Cleanup = error("不应清理")
-        }
-        val coordinator = DatabaseBackupCoordinator(app, scope, BackupMaintenance(storage, { 0 }, { 0 }, { null }, {}))
-        instrumentation.runOnMainSync {
-            val activity = android.app.Activity()
-            coordinator.onActivityStarted(activity)
-            coordinator.onActivityResumed(activity)
-        }
-        kotlinx.coroutines.delay(150)
-        assertEquals(0, checks.get())
-        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
-    }
 }

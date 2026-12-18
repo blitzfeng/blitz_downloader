@@ -43,7 +43,7 @@ class DatabaseBackupLifecycleTest {
             override fun cleanup(now: Long, entries: List<BackupFileStore.Entry>, protectedId: String?) = BackupFileStore.Cleanup()
         }
         val maintenance = BackupMaintenance(storage, { now }, { 0 }, { null }, { })
-        val coordinator = DatabaseBackupCoordinator(app, scope, maintenance, { notifications += it }, { false }, { false })
+        val coordinator = DatabaseBackupCoordinator(app, scope, maintenance, { notifications += it }, { false })
         lateinit var activity: Activity
         onMain { activity = Activity() }
         try {
@@ -65,7 +65,7 @@ class DatabaseBackupLifecycleTest {
         } finally { scope.cancel() }
     }
 
-    @Test fun backgroundResultIsConsumedOnceAndPermissionChangeAllowsRetry() = runBlocking {
+    @Test fun legacyRecoveryFlagDoesNotBlockForegroundBackupOrPermissionRetry() = runBlocking {
         val app = instrumentation.targetContext.applicationContext as Application
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val notifications = Collections.synchronizedList(mutableListOf<String>())
@@ -85,7 +85,11 @@ class DatabaseBackupLifecycleTest {
             override fun cleanup(now: Long, entries: List<BackupFileStore.Entry>, protectedId: String?) = BackupFileStore.Cleanup(failed = 1)
         }
         val maintenance = BackupMaintenance(storage, { now }, { 0 }, { null }, { })
-        val coordinator = DatabaseBackupCoordinator(app, scope, maintenance, { notifications += it }, { permission }, { false })
+        // 模拟从失联恢复版本升级；只读写独立测试包的旧偏好，备份存储使用上方的替身。
+        val legacyPrefs = app.getSharedPreferences("media_recovery", 0)
+        val previous = legacyPrefs.all["protection_enabled"] as? Boolean
+        legacyPrefs.edit().putBoolean("protection_enabled", true).apply()
+        val coordinator = DatabaseBackupCoordinator(app, scope, maintenance, { notifications += it }, { permission })
         lateinit var activity: Activity
         onMain { activity = Activity() }
         try {
@@ -105,6 +109,11 @@ class DatabaseBackupLifecycleTest {
             assertTrue(notifications[1].contains("数据库已自动备份"))
             assertTrue(notifications[1].contains("部分过期备份未能删除"))
             assertEquals(2, calls.get())
-        } finally { scope.cancel() }
+        } finally {
+            scope.cancel()
+            legacyPrefs.edit().apply {
+                if (previous == null) remove("protection_enabled") else putBoolean("protection_enabled", previous)
+            }.apply()
+        }
     }
 }

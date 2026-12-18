@@ -33,6 +33,7 @@ data class VideoAiAnalysisEntity(
     val createdAtMillis: Long,
     @ColumnInfo(defaultValue = "NULL") val examinedThresholdTagId: Long? = null,
     @ColumnInfo(defaultValue = "''") val examinedThresholdTagIds: String = "",
+    val analysisUuid: String? = null,
 )
 
 internal fun VideoAiAnalysisEntity.thresholdScopeIds(): Set<Long> =

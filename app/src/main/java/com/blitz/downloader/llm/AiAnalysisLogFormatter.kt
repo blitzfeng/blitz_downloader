@@ -48,9 +48,12 @@ object AiAnalysisLogFormatter {
     }
 
     /** 响应可能包含服务端回显的图片或凭证，展示和复制使用同一份脱敏文本。 */
+    private val secrets = Regex("""(?i)\b(?:file-|sk-)[a-z0-9_-]+|data:(?:image|video)/[^"\s]+|(?:/storage/|/data/user/|/sdcard/|/data/data/)[^"\r\n]+""")
+    fun redactSecrets(raw: String) = secrets.replace(raw, "[已脱敏]")
+
     fun sanitizeResponse(raw: String): String {
-        val sensitive = Regex("""(?i)("(?:data|api[_-]?key|x-goog-api-key|authorization|cookie|msToken)"\s*:\s*)"(?:\\.|[^"\\])*"""")
-        val redacted = sensitive.replace(raw) { match ->
+        val sensitive = Regex("""(?i)("(?:id|previous_response_id|response_id|file_id|image_url|data|api[_-]?key|x-goog-api-key|authorization|cookie|msToken)"\s*:\s*)"(?:\\.|[^"\\])*"""")
+        val redacted = sensitive.replace(redactSecrets(raw)) { match ->
             "${match.groupValues[1]}\"[已脱敏]\""
         }
         return if (redacted.trimStart().startsWith("{") || redacted.trimStart().startsWith("[")) {
@@ -137,6 +140,8 @@ object AiAnalysisLogFormatter {
      * 生成单条日志的完整纯文本导出报告，供一键复制或分享。
      */
     fun formatNetworkMetrics(entry: AiAnalysisLogEntry): String = buildString {
+        entry.reviewUsage?.let { appendLine("视频复核增量 · ${it.describe()}") }
+        entry.openAiUsage.forEachIndexed { index, item -> appendLine("OpenAI 第 ${index+1} 次 · ${item.describe()}") }
         entry.preparation?.let { preparation ->
             appendLine("请求前准备耗时  ${preparation.totalMs} ms")
             preparation.stageMs.forEach { (stage, millis) -> appendLine("$stage  $millis ms") }
@@ -185,7 +190,7 @@ object AiAnalysisLogFormatter {
         append("大小按 HTTP 报文体统计，含图片 Base64，不含请求头及 TLS 开销；响应压缩时按传输大小统计。")
     }
 
-    fun formatEntryToPlainText(entry: AiAnalysisLogEntry): String = buildString {
+    fun formatEntryToPlainText(entry: AiAnalysisLogEntry): String = redactSecrets(buildString {
         val timeStr = synchronized(dateFormat) {
             dateFormat.format(Date(entry.timestamp))
         }
@@ -249,7 +254,7 @@ object AiAnalysisLogFormatter {
             appendLine(entry.rawResponseBody)
         }
         appendLine("==================================================")
-    }
+    })
 
     /**
      * 生成全部日志的合集导出文本。
@@ -261,6 +266,7 @@ object AiAnalysisLogFormatter {
         }
         appendLine("共 ${entries.size} 条 AI 分析交互记录")
         appendLine()
+        OpenAiUsage.summary(entries.flatMap { it.openAiUsage + listOfNotNull(it.reviewUsage) }).takeIf { it.isNotBlank() }?.let { appendLine(it) }
         entries.forEach { entry ->
             appendLine(formatEntryToPlainText(entry))
             appendLine()

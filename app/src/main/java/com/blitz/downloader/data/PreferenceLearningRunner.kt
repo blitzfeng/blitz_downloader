@@ -4,6 +4,10 @@ import android.util.Log
 import androidx.room.withTransaction
 import com.blitz.downloader.data.db.AiPreferenceNodeEntity
 import com.blitz.downloader.data.db.AiPreferenceRuleProfileEntity
+import com.blitz.downloader.llm.AiAnalysisLogEntry
+import com.blitz.downloader.llm.AiAnalysisLogStatus
+import com.blitz.downloader.llm.AiAnalysisLogStore
+import com.blitz.downloader.llm.OpenAiUsage
 import com.blitz.downloader.llm.LlmProvider
 import com.blitz.downloader.llm.LlmResponseException
 import com.blitz.downloader.llm.PreferenceLearningRequest
@@ -19,6 +23,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal class PreferenceLearningRunner(
     private val repository: AiPreferenceRepository,
     private val requestTimeoutMillis: Long = PreferenceLearningPolicy.TIMEOUT_MILLIS,
+    private val videoReader: (suspend (VideoPlan) -> com.blitz.downloader.llm.providers.VideoFinding)? = null,
     private val providerResolver: () -> List<LlmProvider> = repository::providers,
 ) {
     private val dao = repository.dao
@@ -61,6 +66,17 @@ internal class PreferenceLearningRunner(
             if (dao.runStatus(id) == "STALE" || sources == null || plan.isNullOrEmpty() ||
                 saved.strategyVersion != PreferenceLearningPolicy.VERSION ||
                 !repository.cases.compatible(sources, db.tagDao().getAllEntities())) throw Stale()
+            if (sources.unit?.synthesis == true || sources.unit?.kind == StudyKind.FUSION) {
+                if (plan.singleOrNull()?.providerId != "openai" ||
+                    sources.unit.owner != VideoSettings.permission(repository.appContext)) throw Stale()
+            } else if (sources.unit?.kind == StudyKind.VIDEO) return sources
+            if (sources.unit?.kind == StudyKind.PICTURES && sources.unit.owner != VideoSettings.permission(repository.appContext)) throw Stale()
+            if (sources.unit?.kind == StudyKind.PICTURES) {
+                val tag = sources.unit.tag ?: throw Stale()
+                val dao = db.tagThresholdDao()
+                if (thresholdReferenceHash(dao.examples(tag),dao.references(tag)) != sources.thresholdReferenceHashes?.get(tag))
+                    throw Stale()
+            }
             val configured = providerResolver()
             if (configured.isEmpty() || plan.any { target -> configured.none { it.providerId == target.providerId && it.modelId == target.modelId } }) {
                 throw Stale()
@@ -85,8 +101,13 @@ internal class PreferenceLearningRunner(
             if (dao.runStatus(id) == "STALE") throw Stale()
             val input = request()
             val active = node.copy(status = "RUNNING")
-            val attempts = mutableListOf<Map<String, Any?>>()
-            val phase = if (stage == "MERGING") "合并" else "提炼"
+            val attempts = PreferenceJson.decode<List<Map<String,Any?>>>(node.diagnosticsJson ?: "[]")
+                .orEmpty().takeLast(15).toMutableList()
+            val phase = when {
+                input.thresholdFusion -> "门槛融合"
+                stage == "MERGING" -> "合并"
+                else -> "提炼"
+            }
             var remainingMillis = requestTimeoutMillis
             var result: Checkpoint? = null
             var lastFailure: String? = null
@@ -115,18 +136,40 @@ internal class PreferenceLearningRunner(
                 if (error is CancellationException) throw error
                 val errorType = error?.javaClass?.simpleName
                 val providerError = error as? LlmResponseException
-                val failureDetail = providerError?.failureDetail
+                val failureDetail = providerError?.failureDetail?.let {
+                    com.blitz.downloader.llm.AiAnalysisLogFormatter.redactSecrets(it).take(280)
+                } ?: when (error) {
+                    is RequestTimedOut -> "等待 AI 响应超时"
+                    is IOException -> "网络连接失败或中断"
+                    else -> null
+                }
                 Log.i(LOG_TAG, "请求结束 run=$id stage=$stage provider=${target.providerId} networkMs=$elapsedMillis result=${errorType ?: "OK"}")
                 attempts += mapOf("provider" to target.providerId, "model" to target.modelId,
+                    "phase" to phase, "node" to node.nodeId.removePrefix("$id-").take(20),
                     "elapsedMs" to elapsedMillis,
                     "usage" to (response?.getOrNull()?.diagnostics ?: providerError?.diagnostics)?.tokenUsage,
                     "errorType" to errorType, "failureDetail" to failureDetail)
                 if (error == null && response != null) {
-                    result = derive(response.getOrThrow().rules)
+                    try {
+                        result = derive(response.getOrThrow().rules)
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        val reason = (e as? Failed)?.messageForUser ?: "本地校验异常（${e.javaClass.simpleName}）"
+                        attempts[attempts.lastIndex] = attempts.last() + mapOf(
+                            "errorType" to "Validation", "failureDetail" to reason)
+                        dao.saveNode(active.copy(status = if (sources?.unit != null) "UNCERTAIN" else "FAILED",
+                            diagnosticsJson = PreferenceJson.encode(attempts)))
+                        throw if (sources?.unit == null && e is Failed) e
+                            else Failed("$phase · ${target.modelId} · $reason")
+                    }
                     break
                 }
                 dao.saveNode(active.copy(diagnosticsJson = PreferenceJson.encode(attempts)))
                 if (error is RequestTimedOut) throw error
+                if (sources?.unit != null && ((error is IOException && target == plan?.lastOrNull()) || providerError?.diagnostics?.tokenUsage != null)) {
+                    dao.saveNode(active.copy(status="UNCERTAIN",diagnosticsJson=PreferenceJson.encode(attempts)))
+                    throw Failed("$phase · ${target.modelId} · ${failureDetail ?: "请求结果未确认"}。可能已计费，请核对后重试。")
+                }
                 lastFailure = failureDetail?.let { "${phase}规则失败（${target.modelId}）。$it" }
                 if (error !is IOException && providerError?.retryable != true) {
                     throw Failed(lastFailure ?: "${phase}规则失败（${target.modelId}）。服务拒绝请求、配置无效或响应格式无效")
@@ -144,8 +187,161 @@ internal class PreferenceLearningRunner(
             return completed
         }
 
+        // 任务根节点仍保存完整快照。每批有独立检查点，重试时跳过已付费成功的部分。
+        suspend fun child(suffix: String, hash: String): AiPreferenceNodeEntity {
+            val key = "$id-$suffix"
+            return dao.node(key)?.also { if (it.inputJson != hash) throw Stale() }
+                ?: AiPreferenceNodeEntity(key,id,"THRESHOLD_BATCH",PreferenceJson.hash(hash),hash,"[]","PENDING",null,null)
+        }
+
+        suspend fun combine(root: AiPreferenceNodeEntity, leaves: List<Derived>, common: String): Derived {
+            var level = leaves
+            var depth = 0
+            while (level.size > 1) {
+                val groups = level.chunked(PreferenceLearningPolicy.MAX_CHILDREN)
+                level = groups.mapIndexed { index, rows ->
+                    if (rows.size == 1) return@mapIndexed rows.single()
+                    val scope = rows.first().rule.tagIds
+                    val summaries = rows.mapIndexed { i,d -> "S${i+1}" to d.rule.body }.toMap()
+                    val text = PreferenceJson.encode(mapOf("tagIds" to scope, "commonRules" to common,
+                        "type" to if (root.stage == "PICTURES") "图文" else "视频动态", "sources" to summaries))
+                    val target = if (groups.size == 1) root else child("aggregate-$depth-$index",PreferenceJson.hash(text))
+                    checkpoint(target,"MERGING",{ PreferenceLearningRequest(text,merging=true,thresholdRollup=true) }) { rules ->
+                        val rule = rules.singleOrNull()
+                        if (rule == null || rule.scope != "threshold" || rule.tagIds != scope ||
+                            rule.sourceNodeIds.toSet() != summaries.keys || rule.representativeCaseIds.isNotEmpty())
+                            throw Failed("汇总规则必须对应当前标签并引用本轮全部批次")
+                        val ids = rows.flatMap { it.caseIds }.distinct()
+                        val result = rule.copy(sourceNodeIds=rows.flatMap { it.rule.sourceNodeIds }.distinct(),
+                            representativeCaseIds=rows.flatMap { it.rule.representativeCaseIds }.distinct().take(8),
+                            insufficientEvidence=rule.insufficientEvidence || rows.any { it.rule.insufficientEvidence })
+                        Checkpoint(ids,listOf(Derived(result,ids,ids)))
+                    }.derived.single()
+                }
+                depth++
+            }
+            return level.single()
+        }
+
         try {
             val manifest = validate()
+            val unit = manifest.unit
+            if (unit?.kind == StudyKind.FUSION) {
+                val fusion = ThresholdFusion(repository)
+                val updates = RuleUpdates(repository)
+                val pending = dao.node("$id-fusion") ?: throw Stale()
+                if (unit.updateKey != null && pending.stage == "WAIT_FOR_SOURCES") {
+                    val next = updates.sources(unit) ?: throw Failed(
+                        "本批图文或视频依据未就绪。请先查看同次任务，重试失败项，或核实证据不足的草稿，再仅重试融合。")
+                    dao.saveNode(pending.copy(stage="THRESHOLD_FUSION",inputHash=next.hash,inputJson=PreferenceJson.encode(next)))
+                }
+                val input = fusion.load(id) ?: throw Stale()
+                val node = dao.node("$id-fusion") ?: throw Stale()
+                suspend fun matching() = if (unit.updateKey == null) fusion.valid(input) else updates.sources(unit) == input
+                if (unit.tag != input.tag || !matching()) throw Stale()
+                val result = checkpoint(node,"MERGING",input::request) { rules ->
+                    val rule = input.checked(rules) ?: throw Failed("融合规则必须对应当前组合并引用图文和视频两项来源")
+                    Checkpoint(emptyList(),listOf(Derived(rule,emptyList(),emptyList())))
+                }
+                db.withTransaction {
+                    validate()
+                    if (!matching()) throw Stale()
+                    dao.saveProfile(AiPreferenceRuleProfileEntity(runId=id,status="DRAFT",
+                        rulesJson=PreferenceJson.encode(listOf(result.derived.single().rule)),manifestJson=PreferenceJson.encode(manifest),
+                        overridesJson="{}",coverageJson="{}",createdAtMillis=System.currentTimeMillis(),activatedAtMillis=null))
+                    status("READY_FOR_REVIEW")
+                }
+                return
+            }
+            if (unit?.synthesis == true) {
+                val synthesis = VideoSynthesis(repository)
+                val input = synthesis.load(id) ?: throw Stale()
+                val node = dao.node("$id-synthesis") ?: throw Stale()
+                if (!synthesis.valid(input,unit.tag,true)) throw Stale()
+                val findings = synthesis.results(input)
+                    ?: throw Failed("本组有视频依据尚未完成。请先重试失败的视频，再仅重试综合提炼。也可以另选已有结果综合。")
+                val parts = input.sources.indices.chunked(VIDEO_BATCH)
+                val partial = parts.size > 1
+                val leaves = parts.mapIndexed { i, indices ->
+                    val part = input.copy(sources=indices.map(input.sources::get))
+                    val target = if (partial) child("video-text-$i",PreferenceJson.hash(PreferenceJson.encode(part))) else node
+                    val request = part.request(indices.map(findings::get)).copy(partialVideo=partial)
+                    checkpoint(target,"MERGING",{ request }) { rules ->
+                        val result = part.checked(rules,partial) ?: throw Failed("需要一条本标签的综合规则，并完整引用本组来源编号")
+                        Checkpoint(part.ids,listOf(Derived(result,part.ids,part.ids)))
+                    }.derived.single()
+                }
+                val merged = combine(node,leaves,input.common).rule
+                val rule = merged.copy(representativeCaseIds=input.ids,
+                    insufficientEvidence=merged.insufficientEvidence || !input.roles.containsAll(listOf("upper","lower")))
+                if (!synthesis.valid(input,unit.tag,true)) throw Stale()
+                db.withTransaction {
+                    validate()
+                    dao.saveProfile(AiPreferenceRuleProfileEntity(runId=id,status="DRAFT",
+                        rulesJson=PreferenceJson.encode(listOf(rule)),manifestJson=PreferenceJson.encode(manifest),
+                        overridesJson="{}",coverageJson="{}",createdAtMillis=System.currentTimeMillis(),activatedAtMillis=null))
+                    status("READY_FOR_REVIEW")
+                }
+                return
+            }
+            if (unit?.kind == StudyKind.PICTURES) {
+                val node = dao.node("$id-pictures") ?: throw Stale()
+                val planner = StudyPlanner(repository)
+                val tag = unit.tag ?: throw Stale()
+                val study = try { planner.pictureStudy(tag) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { throw Failed("门槛图无法读取，请检查两侧原片和选图") }
+                if (study.option.hash != unit.pictureHash || node.inputJson != unit.pictureHash) throw Stale()
+                val scope = listOf(tag,study.option.modifier).sorted()
+                val previous = unit.pictureSource?.let { version ->
+                    val source = dao.profile(version) ?: throw Stale()
+                    val original = repository.manifest(source.manifestJson)?.unit ?: throw Stale()
+                    if (original.kind != StudyKind.PICTURES || original.pictureSource != null ||
+                        original.tag != tag || original.visualHash != study.option.visualHash ||
+                        original.owner != unit.owner) throw Stale()
+                    source.runId ?: throw Stale()
+                }
+                val leaves = study.batches.mapIndexed { index, batch ->
+                    val lesson = study.single ?: planner.lesson(tag,batch.ids)
+                    if (lesson.option.hash != batch.hash) throw Stale()
+                    val target = if (study.batches.size == 1) node else child("picture-part-$index",batch.hash)
+                    val ids = lesson.reasons.keys.toList()
+                    val prior = previous?.let {
+                        val suffix = if (study.batches.size == 1) "pictures" else "picture-part-$index"
+                        val old = dao.node("$it-$suffix")?.takeIf { row -> row.status == "SUCCEEDED" } ?: throw Stale()
+                        val stored = PreferenceJson.decode<Checkpoint>(old.outputJson.orEmpty()) ?: throw Stale()
+                        val priorRule = stored.derived.singleOrNull()?.rule ?: throw Stale()
+                        if (stored.cases != ids || priorRule.tagIds != scope) throw Stale()
+                        priorRule.body
+                    }
+                    checkpoint(target,"RUNNING",{ lesson.request(target.nodeId,prior) }) { rules ->
+                        val rule = rules.singleOrNull()
+                        if (rule == null || rule.scope != "threshold" || rule.tagIds != scope)
+                            throw Failed("需要一条对应当前标签与夯的门槛规则")
+                        if (rule.sourceNodeIds.any { it != target.nodeId } || rule.representativeCaseIds.any { it !in ids })
+                            throw Failed("门槛图文规则引用了本组之外的来源")
+                        Checkpoint(ids,listOf(Derived(rule.copy(sourceNodeIds=listOf(target.nodeId),
+                            representativeCaseIds=rule.representativeCaseIds.ifEmpty { ids.take(8) }),ids,ids)))
+                    }.derived.single()
+                }
+                val result = combine(node,leaves,VideoSynthesis(repository).common())
+                val ids = result.caseIds
+                val rule = result.rule
+                val examples = db.tagThresholdDao().examples(tag) ?: throw Stale()
+                val below = (listOf(examples.lowerVideoId) + db.tagThresholdDao().references(examples.tagId)
+                    .filterNot { it.positive }.map { it.videoId }).intersect(ids.toSet()).toList()
+                val coverage = PreferenceRuleCoverage(ids,ids - below.toSet(),below,emptyList(),ids)
+                db.withTransaction {
+                    validate()
+                    dao.saveProfile(AiPreferenceRuleProfileEntity(runId=id,status="DRAFT",
+                        rulesJson=PreferenceJson.encode(listOf(rule)),manifestJson=PreferenceJson.encode(manifest),
+                        overridesJson=PreferenceJson.encode(manifest.overrides),
+                        coverageJson=PreferenceJson.encode(mapOf(rule.scopeKey to coverage)),
+                        createdAtMillis=System.currentTimeMillis(),activatedAtMillis=null))
+                    status("READY_FOR_REVIEW")
+                }
+                return
+            }
             val groups = mutableMapOf<String, MutableList<Pair<String, Derived>>>()
             // 只批量读取 ID，再逐条读取检查点，避免大任务把整批输入和输出塞进 CursorWindow。
             for (nodeId in dao.leafNodeIds(id)) {
@@ -159,26 +355,27 @@ internal class PreferenceLearningRunner(
                     }
                     evidenceIds = images.map { it.first }
                     val text = leaf.copy(photos = leaf.photos.filter { it.caseId in evidenceIds }).input(node.nodeId)
-                    check(text.preferenceBytes() <= PreferenceLearningPolicy.MAX_TEXT_BYTES)
-                    PreferenceLearningRequest(text, images)
+                    if (text.preferenceBytes() > PreferenceLearningPolicy.MAX_TEXT_BYTES) throw Failed("本批案例超过输入预算，请缩小学习范围")
+                    PreferenceLearningRequest(text, images, historyOnly = unit?.kind == StudyKind.HISTORY)
                 }) { rules ->
                     val tagIds = leaf.tags.map { it.id }.toSet()
                     val derived = rules.map { rule ->
-                        require(rule.tagIds.all { it in tagIds } &&
-                            rule.sourceNodeIds.all { it == node.nodeId } &&
-                            rule.representativeCaseIds.all { it in leaf.caseIds }) { "模型引用了批次外的来源" }
+                        if (unit?.kind == StudyKind.HISTORY && rule.scope == "threshold") throw Failed("普通偏好返回了门槛规则")
+                        if (rule.tagIds.any { it !in tagIds }) throw Failed("模型引用了本批次以外的标签")
+                        if (rule.sourceNodeIds.any { it != node.nodeId }) throw Failed("模型引用了错误的来源节点")
+                        if (rule.representativeCaseIds.any { it !in leaf.caseIds }) throw Failed("模型引用了本批次以外的案例")
                         val related = leaf.parts.filter { part ->
                             if (rule.scope == "threshold") part.thresholdDecisions.orEmpty().any(rule::covers)
                             else part.decisions.isNotEmpty() && (rule.scope == "global" ||
                                 part.caseId in rule.representativeCaseIds ||
                                 part.decisions.any { it.tagId in rule.tagIds } || part.currentTagIds.any { it in rule.tagIds })
                         }.map { it.caseId }.distinct()
-                        require(related.isNotEmpty()) { "规则没有关联案例" }
-                        require(rule.scope != "threshold" || rule.representativeCaseIds.all { it in related }) {
-                            "夯规则引用了其他属性的案例"
-                        }
+                        if (related.isEmpty()) throw Failed("模型返回的规则没有关联案例")
+                        if (rule.scope == "threshold" && rule.representativeCaseIds.any { it !in related })
+                            throw Failed("夯规则引用了其他属性的案例")
                         Derived(rule.copy(sourceNodeIds = listOf(node.nodeId)), related, evidenceIds.intersect(related.toSet()).sorted())
                     }
+                    if (derived.isEmpty()) throw Failed("模型未返回任何规则")
                     Checkpoint(leaf.caseIds, derived)
                 }
                 result.derived.forEach { groups.getOrPut(it.rule.scopeKey, ::mutableListOf).add(node.nodeId to it) }
@@ -189,7 +386,10 @@ internal class PreferenceLearningRunner(
             val sourceCases = manifest.cases.associate {
                 it.id to (repository.cases.get(it.id, tags) ?: throw Stale())
             }
-            val allCases = sourceCases.mapValues { (_, case) -> case.inLearningScope(excludedTagIds) ?: throw Stale() }
+            val allCases = sourceCases.mapValues { (_, case) ->
+                val sample = if (unit?.kind == StudyKind.HISTORY) case.ordinary() else case
+                sample?.inLearningScope(excludedTagIds) ?: throw Stale()
+            }
             val tagsByName = tags.associateBy { it.tagName }
             val tagParents = tags.associate { it.id to tagsByName[it.parentTagName]?.id }
             fun matchesTag(rule: PreferenceRule, tagId: Long): Boolean =
@@ -232,7 +432,7 @@ internal class PreferenceLearningRunner(
                         val relevantIds = relevant.toSet()
                         val evidence = children.flatMap { it.second.evidenceIds }.distinct().sorted()
                         val shownCaseIds = children.flatMap { it.second.rule.representativeCaseIds }.toSet()
-                        val result = checkpoint(node, "MERGING", { PreferenceLearningRequest(text, merging = true) }) { rules ->
+                        val result = checkpoint(node, "MERGING", { PreferenceLearningRequest(text, merging = true, historyOnly = unit?.kind == StudyKind.HISTORY) }) { rules ->
                             val rule = rules.singleOrNull()
                             if (rule?.scopeKey != scope || rule.sourceNodeIds.any { it !in childIds } ||
                                 rule.representativeCaseIds.any { it !in shownCaseIds }) {
@@ -265,7 +465,10 @@ internal class PreferenceLearningRunner(
             }
 
             check(processed == allCases.keys) { "案例覆盖未完成" }
-            check(finished.isNotEmpty()) { "学习返回空规则，无法生成草稿" }
+            val videoNodes = db.thresholdVideoDao().nodes(id)
+            check(finished.isNotEmpty() || (manifest.videoOnly == true && allCases.isEmpty() && videoNodes.isNotEmpty())) {
+                "学习返回空规则，无法生成草稿"
+            }
             val coverage = finished.associate { derived ->
                 val relevant = derived.caseIds.mapNotNull(allCases::get)
                 val rule = derived.rule
@@ -297,13 +500,73 @@ internal class PreferenceLearningRunner(
                 PreferenceRule(scope, ids, text, emptyList(), emptyList(), emptyList(), emptyList(),
                     emptyList(), emptyList(), insufficientEvidence = false)
             }
-            val rules = generatedRules + retained
+            val rules = (generatedRules + retained).toMutableList()
+            val videos = ThresholdVideos(repository.appContext,db)
+            for (node in videoNodes) {
+                val input = PreferenceJson.decode<VideoPlan>(node.inputJson) ?: throw Stale()
+                if (node.inputHash != PreferenceJson.hash(node.inputJson) || !videos.valid(input)) throw Stale()
+                val pair = input.pair
+                if (node.status != "SUCCEEDED") {
+                    if (node.status == "UNCERTAIN" && !retryUncertain) throw Uncertain()
+                    dao.saveNode(node.copy(status = "RUNNING"))
+                    var usage = ""
+                    val uploads = mutableListOf<String>()
+                    var tokens: OpenAiUsage? = null
+                    var completed = false
+                    val started = android.os.SystemClock.elapsedRealtime()
+                    try {
+                        val finding = videoReader?.invoke(input) ?: videos.request(input,null,"",{ tokens=it; usage = it.describe() },uploads::add) {
+                            dao.runStatus(id) != "STALE" && !cancelledByUser()
+                        }
+                        val elapsed = android.os.SystemClock.elapsedRealtime() - started
+                        if (usage.isBlank()) usage = finding.usage.describe()
+                        val metrics = uploads.joinToString(" / ") + "\n视频学习 · $elapsed ms · $usage · 推荐 ${finding.frames.size} · 无效 ${finding.rejected}"
+                        dao.saveNode(node.copy(status="SUCCEEDED",outputJson=PreferenceJson.encode(finding),diagnosticsJson=listOfNotNull(node.diagnosticsJson,metrics).joinToString("\n").takeLast(4000)))
+                        completed = true
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        val elapsed = android.os.SystemClock.elapsedRealtime()-started
+                        val reason = (e as? com.blitz.downloader.llm.providers.VideoFailure)?.detail ?: when (e) {
+                            is java.io.InterruptedIOException -> "网络请求超时"
+                            is IOException -> "网络连接失败"
+                            else -> "返回或文件校验失败（${e.javaClass.simpleName}）"
+                        }
+                        val phase = if (uploads.size < input.clips.size) "文件准备" else "视频读取与校验"
+                        val info = "$phase · ${com.blitz.downloader.llm.providers.ThresholdVideoProtocol.MODEL} · $elapsed ms · $reason · $usage"
+                        dao.saveNode(node.copy(status="UNCERTAIN",diagnosticsJson=listOfNotNull(node.diagnosticsJson,info).joinToString("\n").takeLast(4000)))
+                        throw Failed("${pair.name} 视频学习$reason。可能已计费，请核对后继续。")
+                    } finally {
+                        AiAnalysisLogStore.addEntry(AiAnalysisLogEntry(java.util.UUID.randomUUID().toString(),input.clips.values.first().id,
+                            videoTitle="视频学习 · ${pair.name} × 夯 · ${input.label}",durationMs=android.os.SystemClock.elapsedRealtime()-started,
+                            status=if (completed) AiAnalysisLogStatus.SUCCESS else AiAnalysisLogStatus.FAILED,
+                            requestFramesSummary=uploads.joinToString(" / "),openAiUsage=listOfNotNull(tokens),
+                            errorMessage=if (completed) null else "未确认完成，可能已计费"))
+                    }
+                }
+                successes += node.nodeId
+                processed += input.clips.values.map { it.id }
+                if (unit?.evidenceOnly == true) {
+                    validate()
+                    status("EVIDENCE_READY")
+                    return
+                }
+                status("MERGING")
+                if (rules.none { it.scopeKey == pair.key }) {
+                    val finding = dao.node(node.nodeId)?.outputJson?.let {
+                        PreferenceJson.decode<com.blitz.downloader.llm.providers.VideoFinding>(it)
+                    } ?: throw Stale()
+                    val criteria = if (unit?.kind == StudyKind.VIDEO) finding.rule else "以两侧样例的人工标定为准"
+                    rules += PreferenceRule("threshold",pair.scope,criteria,emptyList(),emptyList(),
+                        emptyList(),emptyList(),emptyList(),emptyList(),insufficientEvidence=true)
+                }
+            }
             val ordinaryHashes = sourceCases.values.filter { !it.thresholdDecisions.isNullOrEmpty() }
                 .associate { it.id to it.stamp(includeThreshold = false).contentHash }
             db.withTransaction {
                 validate()
                 val versionSources = manifest.copy(ordinaryCaseHashes = ordinaryHashes,
-                    thresholdReferenceHashes = manifest.thresholdReferenceHashes ?: repository.versionSources.thresholdReferences())
+                    thresholdReferenceHashes = if (unit != null) manifest.thresholdReferenceHashes
+                        else manifest.thresholdReferenceHashes ?: repository.versionSources.thresholdReferences())
                 dao.saveProfile(AiPreferenceRuleProfileEntity(runId = id, status = "DRAFT", rulesJson = PreferenceJson.encode(rules),
                     manifestJson = PreferenceJson.encode(versionSources), overridesJson = PreferenceJson.encode(overrides),
                     coverageJson = PreferenceJson.encode(coverage), createdAtMillis = System.currentTimeMillis(), activatedAtMillis = null))
@@ -327,7 +590,7 @@ internal class PreferenceLearningRunner(
                     is Uncertain -> status("INTERRUPTED", error.message)
                     is RequestTimedOut -> status("FAILED", error.message)
                     is Failed -> status("FAILED", error.messageForUser)
-                    else -> status("FAILED", "学习资料或模型输出不符合要求")
+                    else -> status("FAILED", "学习处理异常 · ${current?.stage ?: "本地资料"} · ${error.javaClass.simpleName}")
                 }
             }
         }

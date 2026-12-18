@@ -32,7 +32,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 
 class OpenAiProviderTest {
-    private class Fixture(code: Int, responseBody: String) {
+    private class Fixture(code: Int, responseBody: String, files: OpenAiReferences? = null) {
         val requests = mutableListOf<Request>()
         val bodies = mutableListOf<String>()
         private val api = Retrofit.Builder().baseUrl("https://api.openai.com/")
@@ -44,7 +44,7 @@ class OpenAiProviderTest {
                     .message("test").body(responseBody.toResponseBody()).build()
             }.build()).addConverterFactory(GsonConverterFactory.create()).build()
             .create(OpenAiResponsesApi::class.java)
-        val provider = OpenAiProvider(AiConnectionConfig(AiService.OPENAI, KEY), api, api)
+        val provider = OpenAiProvider(AiConnectionConfig(AiService.OPENAI, KEY), api, api, files)
     }
 
     @Test fun analysisSendsImagesAndStrictSchemaAndReadsMessageAfterReasoning() = runBlocking {
@@ -122,18 +122,18 @@ class OpenAiProviderTest {
         assertEquals(1, fixture.requests.size)
         val body = JsonParser.parseString(fixture.bodies.single()).asJsonObject
         val content = body["input"].asJsonArray[0].asJsonObject["content"].asJsonArray.map { it.asJsonObject }
-        val prompt = content.first()["text"].asString
+        val prompt = content[1]["text"].asString
         val pure = prompt.substringAfter("【纯欲 × 夯】").substringBefore("【甜妹 × 夯】")
         val sweet = prompt.substringAfter("【甜妹 × 夯】").substringBefore("【优雅 × 夯】")
         val elegant = prompt.substringAfter("【优雅 × 夯】")
         assertTrue(pure.contains("纯欲启用规则") && pure.contains("出现太短") && pure.contains("清纯神态"))
         assertTrue(sweet.contains("甜妹启用规则"))
         assertFalse(sweet.contains("清纯神态"))
-        assertTrue(elegant.contains("优雅启用规则") && elegant.contains("需要清晰的证据"))
+        assertTrue(elegant.contains("优雅启用规则") && content.first()["text"].asString.contains("需要清晰的证据"))
         assertFalse(elegant.contains("甜妹启用规则"))
         assertEquals(listOf("纯欲 × 夯 · 刚达标样例", "纯欲 × 夯 · 略低样例", "纯欲 × 夯 · 略低样例（补充 1）",
             "甜妹 × 夯 · 刚达标样例", "甜妹 × 夯 · 略低样例", "优雅 × 夯 · 刚达标样例", "优雅 × 夯 · 略低样例"),
-            listOf(1, 3, 5, 7, 9, 11, 13).map { content[it]["text"].asString })
+            listOf(2, 4, 6, 8, 10, 12, 14).map { content[it]["text"].asString })
         assertEquals(listOf("AQ==", "Ag==", "Aw==", "BA==", "BQ==", "Bg==", "Bw==", "CA==").map { "data:image/jpeg;base64,$it" },
             content.mapNotNull { it["image_url"]?.asString })
         val candidates = TagChangeSuggestions.checkThreshold(result.candidates, request, emptySet())
@@ -160,6 +160,25 @@ class OpenAiProviderTest {
         assertEquals("preference_learning", body.getAsJsonObject("text").getAsJsonObject("format")["name"].asString)
         assertTrue(fixture.bodies.single().contains("\"detail\":\"low\""))
         assertEquals("Bearer $KEY", fixture.requests.single().header("Authorization"))
+    }
+
+    @Test fun onlyPictureLessonCanUseExistingThresholdFiles() = runBlocking {
+        var leases = 0
+        val files = object : OpenAiReferences {
+            override suspend fun acquire(config: AiConnectionConfig, images: Map<Int, ImagePart>): ReferenceLease {
+                assertEquals(setOf(0),images.keys)
+                leases++
+                return ReferenceLease(mapOf(0 to "file-frame"),release={ leases-- })
+            }
+        }
+        val f = Fixture(200,completed(Gson().toJson("""{"rules":[]}""")),files)
+        val request = PreferenceLearningRequest("门槛",listOf("样例" to ImagePart(byteArrayOf(1),false)),thresholdImages=true)
+        f.provider.learnPreference(request).getOrThrow()
+        assertTrue(f.bodies.single().contains("file-frame"))
+        assertFalse(f.bodies.single().contains("data:image"))
+        assertEquals(0,leases)
+        f.provider.learnPreference(request.copy(thresholdImages=false,historyOnly=true)).getOrThrow()
+        assertFalse(f.bodies.last().contains("file-frame"))
     }
 
     @Test fun rateLimitSelectsNextProvider() = runBlocking {

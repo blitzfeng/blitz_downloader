@@ -16,6 +16,8 @@ import com.blitz.downloader.model.ThresholdPreferenceDecision
 import com.blitz.downloader.util.DownloadedMediaFileManager
 import java.io.File
 
+internal data class HumanEvidence(val tagId: Long, val reason: String, val path: String?, val hash: String?)
+
 internal data class LearningCase(
     val id: String,
     val revision: Long,
@@ -29,7 +31,10 @@ internal data class LearningCase(
     val evidence: String? = null,
     val evidenceHash: String? = null,
     val thresholdDecisions: List<ThresholdPreferenceDecision>? = null,
+    val corrections: List<HumanEvidence>? = null,
 ) {
+    fun ordinary(): LearningCase? = takeIf { decisions.isNotEmpty() }?.copy(thresholdDecisions = null)
+
     fun inLearningScope(excludedTagIds: Set<Long>): LearningCase? {
         if (excludedTagIds.isEmpty()) return this
         val judgments = decisions.filterNot { it.tagId in excludedTagIds }
@@ -38,6 +43,7 @@ internal data class LearningCase(
         return copy(
             currentTags = currentTags.filterNot { it in excludedTagIds },
             decisions = judgments,
+            corrections = corrections?.filterNot { it.tagId in excludedTagIds }?.takeIf { it.isNotEmpty() },
             thresholdDecisions = thresholds?.takeIf { it.isNotEmpty() },
         )
     }
@@ -133,11 +139,28 @@ internal class AiPreferenceCases(private val db: AppDatabase) {
         val candidates = paths.filter { it.isNotBlank() }.distinct()
         val evidence = candidates.firstNotNullOfOrNull { path -> imageStamp(path)?.let { path to it } }
         val thresholdDecisions = thresholdDecisions(id, tags, current)
+        // 纠正不会写回案例基线。仅投影仍与同次人工审核、当前标签一致的漏判。
+        val corrections = db.videoAiAnalysisDao().reviewedCorrections(id).mapNotNull { row ->
+            val decision = decisions.singleOrNull { it.tagId == row.tagId } ?: return@mapNotNull null
+            if (!decision.source.isHuman || decision.judgment != PreferenceJudgment.POSITIVE ||
+                row.tagId !in current || decision.analysisId == null ||
+                db.videoAiAnalysisDao().getById(decision.analysisId)?.analysisUuid != row.analysisUuid) return@mapNotNull null
+            val app = com.blitz.downloader.BlitzApp.instance
+            val archive = DiagnosticStorage.archive(app)
+            val saved = runCatching { archive.open(row.analysisUuid,id) }.getOrNull() ?: return@mapNotNull null
+            if (!saved.usable) return@mapNotNull null
+            val event = saved.events.lastOrNull { it.kind == "corrections" && it.targets == listOf(row.tagId.toString()) }
+            if (event?.id != row.correctionUuid || !event.learn || event.state != "确认") return@mapNotNull null
+            val pic = event.pictures.firstOrNull()
+            val path = pic?.let { File(DiagnosticStorage.root(app),"${row.analysisUuid}/${it.path}").path }
+            HumanEvidence(row.tagId,row.reason,path,pic?.path?.substringAfter('/')?.removeSuffix(".jpg"))
+        }
         return LearningCase(
             id, row?.revision ?: 0, analysisId, video.desc, current, decisions,
             row?.suggestedJson ?: analysisId?.let { db.videoAiAnalysisDao().getById(it)?.suggestedTagIds }.orEmpty(),
             row?.visualJson ?: analysisId?.let { dao.visual(it)?.profileJson }.orEmpty(),
             candidates, evidence?.first, evidence?.second, thresholdDecisions.takeIf { it.isNotEmpty() },
+            corrections.takeIf { it.isNotEmpty() },
         )
     }
 

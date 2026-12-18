@@ -1,6 +1,8 @@
 # BlitzDownloader 数据库设计文档
 
-> **当前版本：v40**
+> **当前版本：v42**
+>
+> v42 通过 Room 41→42 自动迁移给 video_ai_analysis 新增可空 TEXT analysisUuid，旧记录为 NULL。新增 diagnostic_correction，主键为 analysisUuid 和 tagId，保存 correctionUuid、awemeId、reason、imagesJson（图片相对引用）、learn 和 revoked。通过原分析与 video_tag_feedback 关联，不存图片、问答或云端标识。
 > 实现文件：`app/src/main/java/com/blitz/downloader/data/db/`
 
 ---

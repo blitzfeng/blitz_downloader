@@ -660,6 +660,7 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
         val group = _uiState.value.groups.find { it.tagName == tagName && !it.isProcessed } ?: return
         var writtenCount = 0
         edit("confirm", { writtenCount }) {
+            group.videos.forEach { video -> sessionPendingRows[video.awemeId]?.let { db.thresholdVideoDao().stop(it.analysisId) } }
             val reviewingModifier = tagName == ThresholdComparison.MODIFIER
             val selectedIds = group.selectedAwemeIds
             val unselectedIds = group.videos.map { it.awemeId }.toSet() - selectedIds
@@ -775,7 +776,10 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
                 if (tagName in autoProcessedGroupNames && groupVideoIds.isNotEmpty()) {
                     groupVideoIds.chunked(500).forEach { videoTagDao.deleteTagFromVideos(it, tagName) }
                 }
-                groupVideoIds.forEach { recordGroupSource(it, tagName, PreferenceSource.SKIPPED) }
+                groupVideoIds.forEach { id ->
+                    sessionPendingRows[id]?.let { db.thresholdVideoDao().stop(it.analysisId) }
+                    recordGroupSource(id, tagName, PreferenceSource.SKIPPED)
+                }
                 appliedCascadedTagsByGroup[tagName] = emptyMap()
                 removedTagsByGroup[tagName] = emptyMap()
                 processedGroupNames.add(tagName)
@@ -793,6 +797,7 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
             val cascadedAdded = appliedCascadedTagsByGroup.remove(tagName) ?: emptyMap()
             val removed = removedTagsByGroup.remove(tagName).orEmpty()
             val groupVideoIds = group.videos.map { it.awemeId }.toSet()
+            groupVideoIds.forEach { id -> sessionPendingRows[id]?.let { db.thresholdVideoDao().stop(it.analysisId) } }
 
             withContext(Dispatchers.IO) {
                 val categoryOnly = tagRepo.getCategoryOnlyTags()
@@ -971,6 +976,16 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
                 check(videoRepo.getByAwemeIds(listOf(awemeId)).isNotEmpty()) { "视频记录不存在" }
                 val changed = tagRepo.setTagsAsUserEdit(awemeId, normalizedTags, includeModifierFeedback = false)
                 updateManualThresholdJudgment(awemeId, normalizedTags, thresholdTagId, belowNote, belowEdited)
+                sessionPendingRows[awemeId]?.analysisId?.let { id ->
+                    db.thresholdVideoDao().get(id)?.let { row ->
+                        val decision = when {
+                            thresholdTagId==row.tagId && "夯" in normalizedTags && row.name in normalizedTags -> "达标"
+                            belowNote?.tagId==row.tagId && "夯" !in normalizedTags -> "略低"
+                            else -> "跳过"
+                        }
+                        db.thresholdVideoDao().decide(id,decision)
+                    }
+                }
                 val modifier = ThresholdComparison.MODIFIER
                 if (modifier !in normalizedTags && belowNote != null) {
                     _uiState.value.groups.firstOrNull { it.tagName == modifier && !it.isProcessed }?.let { group ->

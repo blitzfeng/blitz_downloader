@@ -47,7 +47,7 @@ internal fun RecoveryFloatingActionSetting() {
 @Composable
 internal fun RecoveryFloatingAction(panel: ListRecoveryPanel, matchLoaded: () -> Unit,
                                     details: @Composable (ListRecoveryPanel) -> Unit) {
-    if (panel.enabled || !panel.visible) return
+    if (!panel.visible) return
     val visible by floatingPreferences().floatingActionVisible()
     if (!visible && !panel.backgroundActive) return
 

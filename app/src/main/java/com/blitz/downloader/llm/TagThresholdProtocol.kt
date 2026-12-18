@@ -1,5 +1,6 @@
 package com.blitz.downloader.llm
 
+import com.blitz.downloader.model.ThresholdBasis
 import com.blitz.downloader.model.ThresholdComparison
 import com.blitz.downloader.model.ThresholdFinding
 import com.blitz.downloader.model.ThresholdVerdict
@@ -27,19 +28,20 @@ internal data class TagThresholdRequest(
     }
 
     fun prompt(): String = buildString {
+        appendLine(ThresholdBasis.GUIDANCE)
         val upper = ThresholdComparison.UPPER_LABEL
         val lower = ThresholdComparison.LOWER_LABEL
         appendLine("对照用户的门槛样例，独立判断每条候选的「$tagName」表现是否达到「夯」门槛。")
         if (description.isNotBlank()) appendLine("标签描述：$description")
-        appendLine("「$upper」代表最低可接受水准。用户理由：${ThresholdComparison.describeReferences(upperReason)}")
-        appendLine("「$lower」代表接近门槛但仍未达标的水准。用户理由：${ThresholdComparison.describeReferences(lowerReason)}")
+        appendLine("「$upper」代表最低可接受水准。${ThresholdBasis.prompt(ThresholdComparison.describeReferences(upperReason))}")
+        appendLine("「$lower」代表接近门槛但仍未达标的水准。${ThresholdBasis.prompt(ThresholdComparison.describeReferences(lowerReason))}")
         if (supplementReasons.isNotEmpty()) {
             appendLine("补充样例用于理解不同表现下的同一条门槛。刚达标补充为正例，略低补充为反例。")
             supplementReasons.forEach { (code, reason) ->
-                appendLine("「${ThresholdComparison.imageLabel(code)}」的用户理由：${ThresholdComparison.describeReferences(reason)}")
+                appendLine("「${ThresholdComparison.imageLabel(code)}」的${ThresholdBasis.prompt(ThresholdComparison.describeReferences(reason))}")
             }
         }
-        appendLine("先根据两条理由确定用户优先看的表现，再找出候选和样例的具体差异。用户列为首要条件的表现低于「$upper」时，其他加分只记录在理由中。")
+        appendLine("先对照两侧的整体表现和用户明确的要求，再找出候选和样例的具体差异。用户列为首要条件的表现低于「$upper」时，其他加分只记录在理由中。")
         if (tagName == "纯欲") {
             appendLine("比较纯欲时，先看面容、眼神和清纯神态，再看穿搭、身材和姿态带出的反差。露肤程度只作为辅助加分。")
         }

@@ -375,6 +375,18 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
             backfillTagIds()
             preferenceCases.update(awemeId, applicableDecisions, analysisId)
         }
+        if (analysisId != null && includeModifierFeedback) {
+            val dao = db.thresholdVideoDao()
+            dao.get(analysisId)?.let { review ->
+                val decision = when {
+                    review.name !in normalized -> "跳过"
+                    modifier in normalized && thresholdPositiveTag==review.name -> "达标"
+                    modifier !in normalized && review.name in thresholdBelowTags -> "略低"
+                    else -> "跳过"
+                }
+                dao.decide(analysisId,decision)
+            }
+        }
         for (scope in scopes.filter { it.tagName in normalized }) {
             val attributed = modifier in normalized && thresholdPositiveTag == scope.tagName
             if (attributed || (scope.tagName in thresholdBelowTags && modifier !in normalized)) {

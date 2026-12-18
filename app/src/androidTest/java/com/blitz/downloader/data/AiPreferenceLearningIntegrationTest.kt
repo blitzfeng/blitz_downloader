@@ -9,7 +9,12 @@ import com.blitz.downloader.data.db.AiPreferenceRuleProfileEntity
 import com.blitz.downloader.data.db.DownloadedVideoEntity
 import com.blitz.downloader.data.db.TagEntity
 import com.blitz.downloader.data.db.TagThresholdExamples
+import com.blitz.downloader.data.db.TagThresholdLearningExample
 import com.blitz.downloader.llm.*
+import com.blitz.downloader.llm.providers.VideoFinding
+import com.blitz.downloader.llm.providers.VideoMoment
+import com.blitz.downloader.config.AppSettings
+import kotlinx.coroutines.flow.first
 import com.blitz.downloader.model.*
 import com.google.gson.JsonParser
 import java.io.File
@@ -54,7 +59,7 @@ class AiPreferenceLearningIntegrationTest {
         } finally { db.close() }
     }
 
-    private class FakeProvider(private val scope: String = "tag", private val tagIds: List<Long> = listOf(901)) : LlmProvider {
+    internal class FakeProvider(private val scope: String = "tag", private val tagIds: List<Long> = listOf(901)) : LlmProvider {
         override val providerId = "fake"
         override val modelId = "fixture"
         var calls = 0
@@ -94,6 +99,174 @@ class AiPreferenceLearningIntegrationTest {
                     listOf("替换"), listOf("共存"), source, representatives, insufficientEvidence = true)),
                 LlmResponseDiagnostics("", """{"input_tokens":10}"""),
             ))
+        }
+    }
+
+    @Test
+    fun videoPlanCheckpointAdoptionAndVersion() = checkVideoLearning(removeHistory = false)
+
+    @Test
+    fun removedHistoryStillAllowsVideoOnlyLearningAndApproval() = checkVideoLearning(removeHistory = true)
+
+    private fun checkVideoLearning(removeHistory: Boolean) = runBlocking {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val c = instrument.targetContext
+        check(c.packageName.endsWith(".recoveryvalidation"))
+        val db = Room.inMemoryDatabaseBuilder(c,AppDatabase::class.java).build()
+        val files = listOf("video-tap.mp4","recovery-pattern.mp4").map { name ->
+            File.createTempFile("samples",".mp4",c.cacheDir).also { file ->
+                instrument.context.assets.open(name).use { input -> file.outputStream().use { input.copyTo(it) } }
+            }
+        }
+        try {
+            AppSettings.setAiSuggestionEnabled(c,true)
+            AppSettings.setOpenAiConfig(c,"fixture","gpt-6.1-terra")
+            val repo=AiPreferenceRepository(c,db)
+            val tags=VideoTagRepository(c,db)
+            db.tagDao().insert(TagEntity("属性",id=901))
+            db.tagDao().insert(TagEntity("夯",id=902))
+            for ((i,id) in listOf("upper","lower").withIndex()) {
+                db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId=id,downloadType="post",userName="测试",filePath=files[i].path))
+                tags.addTag(id,"属性")
+            }
+            val samples = TagThresholdExamples(901,"upper","持续","lower","短暂")
+            db.tagThresholdDao().saveExamples(samples)
+            val references = listOf(
+                TagThresholdLearningExample(901,"extra","UPPER_EXTRA",true,"另一种动作"),
+                TagThresholdLearningExample(901,"best","EXCELLENT",true,"落地停稳")
+            )
+            references.forEachIndexed { index, row ->
+                db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId=row.videoId,downloadType="post",userName="测试",filePath=files[index].path))
+                tags.addTag(row.videoId,"属性")
+                ThresholdFrameChoice(c,901,row.videoId,files[index]).select(500)
+            }
+            db.tagThresholdDao().saveLearningExamples(references)
+            val fake=FakeProvider("threshold",listOf(901,902)).apply { failAt=-1 }
+            val providers = listOf(PreferenceProvider(fake.providerId,fake.modelId))
+            val sources = listOf("upper","lower","extra","best")
+            if (removeHistory) {
+                db.aiReferenceDao().setExcluded(sources,true,1)
+                assertTrue(repo.overview().hasVideoSamples)
+                assertEquals(0,repo.overview().cases)
+                assertTrue(runCatching { repo.createPlan(providers,setOf(902L)) }.isFailure)
+                // 仅有无关的普通判断时，预览也能看到门槛组合。
+                db.tagDao().insert(TagEntity("其他",id=903))
+                db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId="other",downloadType="post",userName="测试",filePath=files.first().path))
+                tags.addTag("other","其他")
+                repo.cases.update("other",mapOf("其他" to (PreferenceJudgment.POSITIVE to PreferenceSource.HUMAN_ADD)))
+                val mixed = repo.createPlan(providers)
+                assertEquals(1,mixed.cases)
+                val mixedPlan = checkNotNull(repo.videos.options(mixed.id).single().plan)
+                val filtered = repo.createPlan(providers,setOf(901L))
+                assertNull(repo.videos.options(filtered.id).single().plan)
+                assertTrue(runCatching { repo.videos.plan(filtered.id,listOf(mixedPlan)) }.isFailure)
+                repo.videos.plan(mixed.id,listOf(mixedPlan))
+                val confirmed = checkNotNull(repo.manifest(checkNotNull(repo.dao.run(mixed.id)).manifestJson))
+                assertEquals(setOf(901L,902L,903L),confirmed.tags.keys)
+                assertEquals(listOf("other"),confirmed.cases.map { it.id })
+                db.aiReferenceDao().setExcluded(listOf("other"),true,2)
+            }
+            val plan=repo.createPlan(providers)
+            if (removeHistory) {
+                assertEquals(0,plan.leaves)
+                assertTrue(runCatching { repo.videos.plan(plan.id,emptyList()) }.isFailure)
+            }
+            val option=repo.videos.options(plan.id).single()
+            val input=checkNotNull(option.plan) { option.error }
+            assertEquals(FileUse.THRESHOLD,ThresholdVideos.videoGrant("fixture","upper",input.pair.upper).use)
+            assertEquals(0,db.thresholdVideoDao().nodes(plan.id).size)
+            assertEquals(2,option.additional.size)
+            val best = option.additional.single { it.clip.id == "best" }
+            val solo = option.selected(setOf(best.selectionKey(901))).single()
+            assertTrue(repo.videos.valid(solo))
+            assertEquals(listOf("best"),solo.clips.values.map { it.id })
+            repo.videos.plan(plan.id,listOf(input,solo))
+            var calls=0
+            val runner=PreferenceLearningRunner(repo, videoReader={
+                if (++calls==1) throw IOException("模拟中断")
+                if (it.single != null) VideoFinding("亮点测试","学习",mapOf("EXCELLENT" to listOf(0L,500L)),
+                    listOf(VideoMoment("EXCELLENT",500,"收尾稳定")),0,OpenAiUsage("fixture"))
+                else VideoFinding("持续动作","学习",mapOf("upper" to listOf(0L,500L),"lower" to listOf(0L,500L)),
+                    listOf(VideoMoment("upper",500,"代表动作")),0,OpenAiUsage("fixture"))
+            }) { listOf(fake) }
+            suspend fun run(retry: Boolean) = runner.run(plan.id,retry,{false}) { _,_,_ -> }
+            run(false)
+            assertTrue(repo.hasUncertainNode(plan.id))
+            val initial=fake.calls
+            run(false)
+            assertEquals(1,calls)
+            run(true)
+            assertEquals(initial,fake.calls)
+            assertEquals(3,calls)
+            if (removeHistory) {
+                assertEquals(0,fake.calls)
+                assertTrue(db.aiReferenceDao().excludedVideoIds().containsAll(sources))
+                assertTrue(repo.dao.casePage(null,64).isEmpty())
+            }
+            val draft=repo.dao.usableProfiles().single()
+            assertNull(repo.dao.active())
+            assertTrue(repo.review(draft.version)!!.videoDetails.values.single().contains("持续动作"))
+            val pair=input.pair
+            val choice=ThresholdFrameChoice(c,901,"upper",files.first())
+            val approved=ApprovedFrames(c,pair,"upper")
+            approved.picks=emptyList()
+            val rows=OpenAiThresholdFrames.candidates(c,pair,"upper",files.first(),choice.selection,
+                db.thresholdVideoDao().learned().first())
+            val frame=rows.single()
+            assertTrue(frame.pick.time in 400..600)
+            assertTrue(approved.picks.isEmpty())
+            approved.picks=listOf(frame.pick)
+            assertNull(repo.dao.active())
+            repo.editRule(draft.version,pair.key,PreferenceRuleOverride(reviewed=true))
+            assertTrue(repo.activate(draft.version))
+            val vocab=db.tagDao().getAllEntities()
+            val context=repo.context("new",vocab,emptySet(),emptySet())!!
+            assertTrue(context.videoRules[pair.scope]!!.contains("持续动作"))
+            assertTrue(context.videoRules[pair.scope]!!.contains("优秀案例：亮点测试"))
+            assertFalse(repo.context("best",vocab,emptySet(),emptySet())!!.videoRules[pair.scope].orEmpty().contains("亮点测试"))
+            val loader=TagThresholdSuggestionLoader(c,db)
+            assertFalse(loader.load("new",vocab,context).any { it.preferenceRule.orEmpty().contains("持续动作") })
+            val base=loader.load("new",vocab,context,openAi=true)
+            val enhanced=OpenAiThresholdFrames.enhance(c,db,base,context)
+            assertTrue(enhanced.single().preferenceRule.orEmpty().contains("持续动作"))
+            assertTrue(enhanced.single().sequence.first().first.contains("AI 已采纳"))
+            val labels = enhanced.single().labelledFrames()
+            assertTrue(labels.any { it.first.contains("优秀案例") })
+            assertTrue(labels.any { it.second.source == "extra" })
+            assertTrue(labels.size <= 10)
+            assertFalse(loader.load("best",vocab,context,openAi=true).single().supplements.any { it.frame.source=="best" })
+            // 非 OpenAI 服务不使用已采纳的 AI 画面。给合成片指定可用的本地主图，再核实样例范围。
+            choice.select(100)
+            val otherProvider = loader.load("new",vocab,context).single()
+            assertTrue(otherProvider.supplements.any { it.frame.source == "extra" })
+            assertFalse(otherProvider.supplements.any { it.frame.source=="best" })
+            val bestChoice=ThresholdFrameChoice(c,901,"best",files.last())
+            bestChoice.select(null)
+            val bestFrames=OpenAiThresholdFrames.candidates(c,pair,"EXCELLENT",files.last(),bestChoice.selection,
+                db.thresholdVideoDao().learned().first(),best)
+            assertEquals("收尾稳定",bestFrames.single().pick.reason)
+            val bestPicks = ApprovedFrames(c,pair,"EXCELLENT",best)
+            bestPicks.picks = bestFrames.map { it.pick }
+            val all = loader.load("new",vocab,context,openAi=true)
+            val learned = OpenAiThresholdFrames.enhance(c,db,all,context).single().labelledFrames()
+            assertTrue(learned.any { it.second.source == "best" && "AI 已采纳" in it.first })
+            bestPicks.picks = emptyList()
+            db.tagThresholdDao().deleteExcellent(901)
+            assertFalse(repo.videos.valid(solo))
+            assertTrue(TagThresholdSuggestionLoader(c,db).load("upper",vocab,context).isEmpty())
+            choice.select(100)
+            assertTrue(repo.videos.matches(pair,true))
+            db.tagThresholdDao().saveExamples(samples.copy(upperReason="更新"))
+            assertFalse(repo.videos.matches(pair,true))
+            assertTrue(ApprovedFrames(c,repo.videos.pair(901),"upper").picks.isEmpty())
+            assertEquals(100L,choice.time)
+            approved.picks=emptyList()
+            choice.select(null)
+        } finally {
+            AppSettings.setOpenAiConfig(c,"","gpt-6.1-terra")
+            AppSettings.setAiSuggestionEnabled(c,false)
+            db.close()
+            files.forEach { it.delete() }
         }
     }
 

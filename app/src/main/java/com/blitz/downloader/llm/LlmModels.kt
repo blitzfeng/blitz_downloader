@@ -6,7 +6,7 @@ package com.blitz.downloader.llm
  */
 
 /** 一张待上传的图片：JPEG 字节 + 是否含清晰人脸（供 prompt 提示模型"这张证据是否包含人脸"）。 */
-class ImagePart(val jpegBytes: ByteArray, val hasFace: Boolean)
+class ImagePart(val jpegBytes: ByteArray, val hasFace: Boolean, val estimatedMs: Long? = null, val source: String? = null)
 
 /** 标签词表中的一项，`parentTagId` 非空时表示存在上级（依赖 `tag-hierarchy`，可选）。 */
 data class TagWordEntry(
@@ -33,6 +33,7 @@ data class MultimodalEvidenceSample(
     val acceptedTagNames: List<String>,
     val rejectedTagNames: List<String> = emptyList(),
     val evidenceImage: ImagePart? = null,
+    @Transient val sourceId: String? = null,
 )
 
 data class TagThresholdSuggestion(
@@ -45,7 +46,16 @@ data class TagThresholdSuggestion(
     val lowerFrame: ImagePart,
     val preferenceRule: String? = null,
     val supplements: List<TagThresholdReferenceFrame> = emptyList(),
+    val sequence: List<Pair<String,ImagePart>> = emptyList(),
 ) {
+    fun labelledFrames() = buildList {
+        if (sequence.isNotEmpty()) addAll(sequence) else {
+            add(referenceLabel(com.blitz.downloader.model.ThresholdComparison.UPPER_LABEL) to upperFrame)
+            add(referenceLabel(com.blitz.downloader.model.ThresholdComparison.LOWER_LABEL) to lowerFrame)
+            supplements.forEach { add(referenceLabel(it.label) to it.frame) }
+        }
+    }
+
     fun referenceLabel(label: String): String = "$ordinaryTagName × 夯 · $label"
 }
 
@@ -67,6 +77,9 @@ data class TagSuggestionRequest(
     val categoryOnlyGroups: List<TagWordEntry> = emptyList(),
     val thresholds: List<TagThresholdSuggestion> = emptyList(),
     val commonThresholdRules: String? = null,
+    val focusIds: List<Long> = emptyList(),
+    @Transient val onOpenAiUsage: ((OpenAiUsage) -> Unit)? = null,
+    @Transient val capture: ((List<WirePart>, String) -> Unit)? = null,
 )
 
 /** 单个视觉维度的可见证据；`visibility` 取值 "high"/"medium"/"low"/"none"。 */
@@ -106,7 +119,10 @@ data class TagSuggestionResponse(
     val visualFeatureProfile: VisualFeatureProfile,
     val candidates: List<TagCandidate>,
     val diagnostics: LlmResponseDiagnostics? = null,
+    val borderlineThresholds: List<Borderline> = emptyList(),
 )
+
+data class Borderline(val tagId: Long, val reason: String, val missing: String, val frames: List<Int>)
 
 /** 生成个人偏好摘要的输入：最近一批已确认的反馈样例（纯文本，不带图片）。 */
 data class PreferenceSummaryRequest(val recentSamples: List<FewShotExample>)

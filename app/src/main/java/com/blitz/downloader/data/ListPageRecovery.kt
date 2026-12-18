@@ -68,8 +68,8 @@ internal class ListPageRecovery private constructor(
             job.ensureActive()
             guard()
             check(repo.access.authorizationRevision == grantRevision) { "目录授权已变化，请重新扫描" }
-            check(page.scope.isNotEmpty() && page.scope == repo.scope()) { "登录状态已变化，请关闭恢复模式后重新加载列表" }
-            check(repo.withinRecoveryWindow(page.loadedAt)) { "分页数据已过期，请关闭恢复模式后重新加载列表" }
+            check(page.scope.isNotEmpty() && page.scope == repo.scope()) { "登录状态已变化，请重新加载列表后再匹配" }
+            check(repo.withinRecoveryWindow(page.loadedAt)) { "分页数据已过期，请重新加载列表后再匹配" }
         }
         verify()
         val seen = hashSetOf<String>()

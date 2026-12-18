@@ -304,7 +304,6 @@ class ListDownloadFragment : Fragment() {
             selectLikedBrowse()
             binding.likeDrawerLayout.openDrawer(GravityCompat.END)
         }
-        binding.cbRecovery.setOnCheckedChangeListener { _, checked -> viewModel.setRecoveryEnabled(checked) }
         binding.bindListRecoveryControls(viewModel, { recoveryFolder.launch(null) },
             { startActivity(Intent(requireContext(), MediaRecoveryActivity::class.java)) })
         binding.cbHideDownloaded.setOnCheckedChangeListener { _, checked ->
@@ -359,8 +358,6 @@ class ListDownloadFragment : Fragment() {
     // -----------------------------------------------------------------------
 
     private fun render(state: ListDownloadUiState) {
-        binding.cbRecovery.isChecked = state.recovery.enabled
-        binding.fabParse.isEnabled = !state.recovery.enabled
         videoAdapter.setUserPostMode(state.isUserPostMode)
         videoAdapter.submitList(state.visibleItems)
         restoreBrowsePosition(state)
@@ -690,7 +687,6 @@ class ListDownloadFragment : Fragment() {
                     onAuthors = recovery::loadAuthors,
                     onAuthor = { author ->
                         binding.likeDrawerLayout.closeDrawer(GravityCompat.END)
-                        viewModel.setRecoveryEnabled(false)
                         viewModel.markAuthorPostsMode(author.authorNickname)
                         enterAuthorPostsMode(ListDownloadViewModel.authorPostsUrl(author.authorSecUserId))
                     },

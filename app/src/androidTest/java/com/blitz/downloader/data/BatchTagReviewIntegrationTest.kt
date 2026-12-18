@@ -1,10 +1,12 @@
 package com.blitz.downloader.data
 
 import androidx.room.withTransaction
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -50,7 +52,7 @@ class BatchTagReviewIntegrationTest {
 
     @After fun cleanup() { scenario?.close(); db.clearAllTables() }
 
-    private fun seed(allFailed: Boolean = false, reason: String? = null) = runBlocking {
+    private fun seed(allFailed: Boolean = false, reason: String? = null, analysisUuid: String? = null) = runBlocking {
         val videos = listOf(video("success"), video("failure"), video("empty"), video("edited", 1), video("image", media = "image"))
         videos.forEach { db.downloadedVideoDao().insert(it) }
         val batchId = db.downloadBatchDao().insert(DownloadBatchEntity(createdAtMillis = 1, awemeIds = videos.joinToString("|") { it.awemeId }))
@@ -68,7 +70,7 @@ class BatchTagReviewIntegrationTest {
                 TagCandidate(902, .8f),
             ))
             db.videoAiAnalysisDao().insert(VideoAiAnalysisEntity(id = 100, awemeId = "success", provider = "test", model = "test",
-                profileVersion = 1, suggestedTagIds = suggestion, succeeded = true, createdAtMillis = 1))
+                profileVersion = 1, suggestedTagIds = suggestion, succeeded = true, createdAtMillis = 1, analysisUuid = analysisUuid))
             db.aiTagSuggestionPendingDao().upsert(AiTagSuggestionPendingEntity("success", 100, "review-a|review-b", 1))
         }
     }
@@ -169,6 +171,15 @@ class BatchTagReviewIntegrationTest {
         assertNotNull(saved)
         assertFalse(saved!!.positive)
         assertEquals(reason, saved.reason)
+        val belowAction = hasText("查看略低原因") and hasAnyAncestor(hasTestTag("review_all_success"))
+        compose.onNodeWithTag("review_list").performScrollToNode(belowAction)
+        val card = compose.onNodeWithTag("review_all")
+        File(BlitzApp.instance.filesDir, "batch-review-compact-actions.png").outputStream().use { output ->
+            card.captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)
+        }
+        compose.onNode(belowAction).performClick()
+        compose.onNodeWithText(reason).assertIsDisplayed()
+        compose.onNodeWithText("关闭").performClick()
         act { it.undoGroup("夯") }
         assertNull(runBlocking { db.tagThresholdDao().judgment(901, "success") })
     }
@@ -525,6 +536,65 @@ class BatchTagReviewIntegrationTest {
         compose.onNodeWithTag("review_group_review-a").assertDoesNotExist()
         compose.onNodeWithTag("review_group_review-b").assertDoesNotExist()
         assertEquals(before, scrollPosition(), 0.01f)
+    }
+
+    @Test fun diagnosticEntryKeepsGroupSelectionAndOpensZeroSuggestions() {
+        check(BlitzApp.instance.packageName == "com.blitz.downloader.recoveryvalidation")
+        val app = BlitzApp.instance
+        val archive = DiagnosticStorage.archive(app)
+        val bytes = byteArrayOf(1, 2, 3)
+        val image = Attachment("图0", "images/${bytes.digest()}.jpg", "high", 1, 1)
+        fun publish(video: String, tag: String): String {
+            val id = newUuid()
+            archive.publish(Snapshot(
+                id, video, "test", "test", listOf(InputPart(image = image)), mapOf("901" to tag),
+                emptyMap(), emptyMap(), null, emptyList(), emptyMap(), emptyMap(), emptyList(),
+                emptyMap(), null, emptyList(), "{}", emptyList()
+            ), pictures = mapOf(image.path to bytes))
+            return id
+        }
+        seed(analysisUuid = publish("success", "组间共用档案"))
+        runBlocking {
+            val analyses = db.videoAiAnalysisDao()
+            val first = requireNotNull(analyses.getById(100))
+            val emptyId = analyses.insert(first.copy(
+                id = 0, awemeId = "empty", suggestedTagIds = "", analysisUuid = publish("empty", "零建议档案")
+            ))
+            db.batchAnalysisDao().saveItems(listOf(BatchAnalysisItemEntity(
+                "session", "empty", 2, gson.toJson(video("empty")), "succeeded", analysisId = emptyId
+            )))
+        }
+        open()
+        val list = compose.onNodeWithTag("review_list")
+        fun scrollPosition() = list.fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange].value()
+        fun entry(container: String) = hasText("漏判诊断") and hasAnyAncestor(hasTestTag(container))
+        fun openEntry(container: String, title: String) {
+            list.performScrollToNode(entry(container))
+            val button = compose.onNode(entry(container))
+            button.performScrollTo()
+            val before = scrollPosition()
+            val reviewBefore = vm.uiState.value.groups
+            button.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(15000) {
+                compose.onAllNodesWithText(title).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+            }
+            compose.onNodeWithText("返回").performClick()
+            compose.waitUntil(15000) { scenario?.state == Lifecycle.State.RESUMED }
+            list.assertExists()
+            assertEquals(before, scrollPosition(), 0.01f)
+            assertEquals(reviewBefore, vm.uiState.value.groups)
+        }
+        list.performScrollToNode(hasTestTag("review_group_review-a"))
+        compose.onNode(hasText("反选") and hasAnyAncestor(hasTestTag("review_group_review-a")))
+            .performScrollTo().performClick()
+        compose.waitUntil(10_000) {
+            vm.uiState.value.groups.single { it.tagName == "review-a" }.selectedAwemeIds.isEmpty()
+        }
+        openEntry("review_group_review-a", "组间共用档案")
+        openEntry("review_group_review-b", "组间共用档案")
+        openEntry("review_zero_suggestions_empty", "零建议档案")
+        assertTrue(runBlocking { db.videoTagDao().getTagsForVideo("success") }.isEmpty())
     }
 
     @Test fun allFailedStillShowsCompleteEditableSummary() {

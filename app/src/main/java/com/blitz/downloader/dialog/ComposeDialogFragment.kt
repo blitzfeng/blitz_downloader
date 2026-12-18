@@ -78,20 +78,32 @@ abstract class ComposeDialogFragment : DialogFragment() {
             // 确保遮罩层（dim）不因 windowIsTranslucent = true 而丢失
             setDimAmount(0.6f)
         }
-        clearInheritedWindowBackgrounds()
+        clearInheritedWindowBackgrounds(requireView())
     }
 
     /** 弹窗内容：已经处在 [DialogContainer] 的 Column 里，直接按顺序发标题 / 正文 / 按钮行即可。 */
     @Composable
     protected abstract fun DialogContent()
 
-    /** 从内容视图沿父链一路清到 DecorView，去掉每层从 app 主题继承来的背景。 */
-    private fun clearInheritedWindowBackgrounds() {
-        var parent: View? = requireView().parent as? View
-        while (parent != null) {
-            parent.background = null
-            parent = parent.parent as? View
+}
+
+/** 仅用于已有的 Compose AlertDialog，让 Material 3 圆角外的系统背景透明。 */
+@Composable
+internal fun RoundedDialogTitle(text: String) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.LaunchedEffect(view) {
+        if (view.parent is androidx.compose.ui.window.DialogWindowProvider) {
+            clearInheritedWindowBackgrounds(view)
         }
+    }
+    Text(text, style = MaterialTheme.typography.titleLarge)
+}
+
+private fun clearInheritedWindowBackgrounds(content: View) {
+    var parent: View? = content
+    while (parent != null) {
+        parent.background = null
+        parent = parent.parent as? View
     }
 }
 

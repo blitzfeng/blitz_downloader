@@ -10,6 +10,13 @@ import android.content.Context
  * 不需要跨 Activity 的变更通知。
  */
 object AppSettings {
+    fun diagnostics(context: Context) = context.getSharedPreferences("ai_diagnostics", Context.MODE_PRIVATE)
+    fun resetThreads(context: Context) {
+        diagnostics(context).edit().putString("epoch", java.util.UUID.randomUUID().toString()).apply()
+    }
+    fun focus(context: Context) = diagnostics(context).getStringSet("focus",emptySet()).orEmpty()
+        .mapNotNull { it.toLongOrNull() }
+
 
     private const val PREFS_NAME = "blitz_app_settings"
 
@@ -97,10 +104,25 @@ object AppSettings {
     }
 
     /** 是否启用 AI 建议标签功能，默认关闭。设置页「AI 建议」按钮/入口按这个值决定是否展示。 */
+    private const val KEY_AI_IMAGE_DIVISOR = "ai_image_divisor"
+
+    fun aiImageDivisor(context: Context): Int =
+        when (val value = prefs(context).getInt(KEY_AI_IMAGE_DIVISOR, 1)) {
+            2, 4 -> value
+            else -> 1
+        }
+
+    fun setAiImageDivisor(context: Context, divisor: Int) {
+        require(divisor == 1 || divisor == 2 || divisor == 4)
+        prefs(context).edit().putInt(KEY_AI_IMAGE_DIVISOR, divisor).apply()
+    }
+
     fun isAiSuggestionEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_AI_SUGGESTION_ENABLED, false)
 
     fun setAiSuggestionEnabled(context: Context, enabled: Boolean) {
+        if (!enabled) com.blitz.downloader.data.VideoSettings.revoke(context)
+        resetThreads(context)
         prefs(context).edit().putBoolean(KEY_AI_SUGGESTION_ENABLED, enabled).apply()
     }
 
@@ -118,10 +140,12 @@ object AppSettings {
         prefs(context).getString(KEY_GEMINI_API_KEY, "").orEmpty()
 
     fun setGeminiApiKey(context: Context, apiKey: String) {
+        resetThreads(context)
         prefs(context).edit().putString(KEY_GEMINI_API_KEY, apiKey.trim()).apply()
     }
     /** Key 与模型一起保存；清空 Key 是有效的重置操作。 */
     fun setVertexConfig(context: Context, apiKey: String, model: String) {
+        resetThreads(context)
         prefs(context).edit()
             .putString(KEY_VERTEX_API_KEY, apiKey.trim())
             .putString(KEY_VERTEX_MODEL, model.trim())
@@ -129,13 +153,18 @@ object AppSettings {
     }
 
     fun setOpenAiConfig(context: Context, apiKey: String, model: String) {
+        if (com.blitz.downloader.data.VideoSettings.key(context) != apiKey.trim())
+            com.blitz.downloader.data.VideoSettings.revoke(context)
+        resetThreads(context)
         context.getSharedPreferences(OPENAI_PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_OPENAI_API_KEY, apiKey.trim())
             .putString(KEY_OPENAI_MODEL, model.trim())
             .apply()
+        com.blitz.downloader.data.ThresholdVideoCleanup.refresh()
     }
 
     fun setAiPriority(context: Context, order: List<AiService>) {
+        resetThreads(context)
         prefs(context).edit().putString(KEY_AI_PRIORITY, order.joinToString(",") { it.id }).apply()
     }
 

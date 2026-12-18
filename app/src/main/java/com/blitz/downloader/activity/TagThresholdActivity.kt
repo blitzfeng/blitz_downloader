@@ -1,6 +1,7 @@
 package com.blitz.downloader.activity
 
 import android.os.Bundle
+import android.net.Uri
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -44,6 +45,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,6 +64,7 @@ import com.blitz.downloader.data.BatchReviewSelection
 import com.blitz.downloader.data.ThresholdReviewState
 import com.blitz.downloader.data.ThresholdVideo
 import com.blitz.downloader.data.db.TagThresholdExamples
+import com.blitz.downloader.model.ThresholdBasis
 import com.blitz.downloader.model.ThresholdComparison
 import com.blitz.downloader.model.ThresholdFinding
 import com.blitz.downloader.model.ThresholdReference
@@ -91,6 +94,13 @@ class TagThresholdActivity : AppCompatActivity() {
     @Composable
     private fun Screen() {
         val state by viewModel.state.collectAsState()
+        var target by rememberSaveable { mutableStateOf(intent.getLongExtra("videoTag",0)) }
+        LaunchedEffect(state.tags,state.busy) {
+            if (target>0 && !state.busy) state.tags.find { it.id==target }?.let {
+                target = 0
+                viewModel.chooseTag(it)
+            }
+        }
         var commonRulesDraft by rememberSaveable { mutableStateOf<String?>(null) }
         var editor by rememberSaveable { mutableStateOf(false) }
         var picking by rememberSaveable { mutableStateOf<String?>(null) }
@@ -110,6 +120,7 @@ class TagThresholdActivity : AppCompatActivity() {
         }
         val back = {
             when {
+                state.check != null -> viewModel.closeCheck()
                 commonRulesDraft != null -> commonRulesDraft = null
                 picking != null -> picking = null
                 editor -> editor = false
@@ -117,8 +128,9 @@ class TagThresholdActivity : AppCompatActivity() {
                 else -> finish()
             }
         }
-        BackHandler(enabled = commonRulesDraft != null || editor || state.openId != null) { back() }
+        BackHandler(enabled = state.check != null || commonRulesDraft != null || editor || state.openId != null) { back() }
         val title = when {
+            state.check != null -> "检查门槛图"
             commonRulesDraft != null -> "通用门槛规则"
             picking != null -> "选择样例视频"
             editor -> "编辑门槛样例"
@@ -159,7 +171,13 @@ class TagThresholdActivity : AppCompatActivity() {
                 state.message?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
                 val opened = state.opened
                 val commonRules = commonRulesDraft
+                val frameCheck = state.check
                 when {
+                    frameCheck != null -> ThresholdFrameCheck(
+                        frameCheck, state.tag?.tagName, state.busy,
+                        check = { all -> viewModel.checkFrames(if (all) null else state.tag?.id) },
+                        remove = viewModel::deleteFrames,
+                    )
                     commonRules != null -> CommonRulesEditor(commonRules, { commonRulesDraft = it }) {
                         viewModel.saveCommonRules(commonRules)
                         commonRulesDraft = null
@@ -181,23 +199,19 @@ class TagThresholdActivity : AppCompatActivity() {
     @Composable
     private fun Overview(state: TagThresholdState, editCommonRules: () -> Unit, edit: () -> Unit) {
         var selectingTag by remember { mutableStateOf(false) }
+        var confirmRemoval by remember(state.examples) { mutableStateOf(false) }
+        if (confirmRemoval) state.examples?.let { pair ->
+            androidx.compose.material3.AlertDialog(onDismissRequest={ confirmRemoval=false },
+                title={ com.blitz.downloader.dialog.RoundedDialogTitle("移除这组主样例？") },
+                text={ Text("移除刚达标和略低两侧及理由，自动清理无其他主样例引用的云端视频。保留本地视频、补充样例和优秀案例。") },
+                confirmButton={ TextButton(onClick={ confirmRemoval=false; viewModel.removeMainExamples(pair) }) { Text("确认移除") } },
+                dismissButton={ TextButton(onClick={ confirmRemoval=false }) { Text("取消") } })
+        }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
-                Card(onClick = editCommonRules, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("通用门槛规则", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            state.commonRules ?: "为所有「夯」判断设置共用条件",
-                            maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
-            }
             item {
                 if (state.tags.isEmpty() && !state.busy) Text("暂无可用于 AI 优选的普通标签")
                 if (state.tags.isNotEmpty()) Box {
@@ -213,22 +227,6 @@ class TagThresholdActivity : AppCompatActivity() {
                         }
                     }
                 }
-            }
-            state.tag?.let {
-                val pair = state.examples
-                item {
-                    ExampleCard(ThresholdComparison.UPPER_LABEL, pair?.upperVideoId, pair?.upperReason, state.examplesMedia)
-                }
-                item {
-                    ExampleCard(ThresholdComparison.LOWER_LABEL, pair?.lowerVideoId, pair?.lowerReason, state.examplesMedia)
-                }
-                items(state.supplements.byCode().entries.toList(), key = { it.value.videoId }) { (code, sample) ->
-                    ExampleCard(ThresholdComparison.imageLabel(code), sample.videoId, sample.reason, state.examplesMedia)
-                }
-                items(state.excellent, key = { it.videoId }) { sample ->
-                    ExampleCard("优秀案例 · 学习正例", sample.videoId, sample.reason, state.examplesMedia)
-                }
-                item { OutlinedButton(onClick = edit, enabled = !state.busy) { Text("编辑样例") } }
             }
             if (state.fromSelection) item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -254,6 +252,64 @@ class TagThresholdActivity : AppCompatActivity() {
                     }
                 }
             }
+            state.tag?.let { tag ->
+                val pair = state.examples
+                item {
+                    StudyCard("门槛样例") {
+                        Text(if (pair == null) "请先选择刚达标和略低两条主样例" else
+                            "主样例 2 · 补充 ${state.supplements.byCode().size} · 优秀 ${state.excellent.size}",
+                            style=MaterialTheme.typography.bodyMedium)
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Button(onClick=edit,enabled=!state.busy) { Text("编辑样例") }
+                            if (pair != null) OutlinedButton(enabled=!state.busy,onClick={
+                                startActivity(PreferenceLearningActivity.intent(this@TagThresholdActivity)
+                                    .putExtra("ruleTag",tag.id))
+                            }) { Text("规则与融合") }
+                        }
+                        if (pair != null) TextButton(enabled=!state.busy,onClick={
+                            startActivity(PreferenceLearningActivity.intent(this@TagThresholdActivity)
+                                .putExtra("videoTag",tag.id))
+                        }) { Text("预览视频学习计划") }
+                    }
+                }
+                item {
+                    ExampleCard(ThresholdComparison.UPPER_LABEL, pair?.upperVideoId, pair?.upperReason, state.examplesMedia, tag.id)
+                }
+                item {
+                    ExampleCard(ThresholdComparison.LOWER_LABEL, pair?.lowerVideoId, pair?.lowerReason, state.examplesMedia, tag.id)
+                }
+                items(state.supplements.byCode().entries.toList(), key = { it.value.videoId }) { (code, sample) ->
+                    ExampleCard(ThresholdComparison.imageLabel(code), sample.videoId, sample.reason, state.examplesMedia, tag.id)
+                }
+                items(state.excellent, key = { it.videoId }) { sample ->
+                    ExampleCard("优秀案例 · 亮点参考", sample.videoId, sample.reason, state.examplesMedia, tag.id)
+                }
+                if (pair != null) item {
+                    TextButton(onClick={ confirmRemoval=true },enabled=!state.busy) {
+                        Text("移除主样例",color=MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            item { Text("通用设置与维护",style=MaterialTheme.typography.titleMedium) }
+            item {
+                Card(onClick = editCommonRules, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("通用门槛规则", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            state.commonRules ?: "为所有「夯」判断设置共用条件",
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
+            item {
+                OutlinedButton(onClick = { viewModel.checkFrames(state.examples?.tagId) },
+                    enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("检查门槛图") }
+                Text("在本机筛查模糊、曝光异常和疑似无关的图。逐张勾选并确认后才删除，不删原视频。",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            item { VideoSettingsPanel(supportFragmentManager) }
             if (state.reviews.isNotEmpty()) item { Text("优选记录", style = MaterialTheme.typography.titleMedium) }
             items(state.reviews, key = { it.row.id }) { review ->
                 Card(onClick = { viewModel.open(review.row.id) }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
@@ -300,24 +356,31 @@ class TagThresholdActivity : AppCompatActivity() {
     }
 
     @Composable
-    private fun ExampleCard(title: String, id: String?, reason: String?, media: Map<String, ThresholdVideo>) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
+    private fun ExampleCard(title: String, id: String?, reason: String?, media: Map<String, ThresholdVideo>, tagId: Long? = null) {
+        androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
                 if (id == null) Text("尚未设置")
                 else {
                     val video = media[id]
                     VideoPreview(video, "样例视频已失效")
-                    Text(ThresholdComparison.describeReferences(reason.orEmpty()))
+                    Text(ThresholdComparison.describeReferences(ThresholdBasis.describe(reason.orEmpty())))
+                    if (tagId != null && video?.file != null) {
+                        androidx.compose.runtime.key(tagId, id, video.file, title, reason) {
+                            when (title) {
+                                ThresholdComparison.UPPER_LABEL -> VideoFrameReview(tagId,video,"upper")
+                                ThresholdComparison.LOWER_LABEL -> VideoFrameReview(tagId,video,"lower")
+                                else -> VideoFrameReview(tagId,video)
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
-    private enum class OptionalGroup(val title: String, val needsModifier: Boolean?, val limit: Int) {
-        UPPER("补充刚达标样例", true, ThresholdComparison.MAX_SUPPLEMENTS_PER_SIDE),
-        LOWER("补充略低样例", false, ThresholdComparison.MAX_SUPPLEMENTS_PER_SIDE),
-        EXCELLENT("优秀案例", null, 2),
+    private enum class OptionalGroup(val title: String, val needsModifier: Boolean?) {
+        UPPER("补充刚达标样例", true), LOWER("补充略低样例", false), EXCELLENT("优秀案例", null)
     }
 
     @Composable
@@ -327,17 +390,25 @@ class TagThresholdActivity : AppCompatActivity() {
         var lowerId by rememberSaveable(tag.id) { mutableStateOf(state.examples?.lowerVideoId) }
         var upperReason by rememberSaveable(tag.id) { mutableStateOf(state.examples?.upperReason.orEmpty()) }
         var lowerReason by rememberSaveable(tag.id) { mutableStateOf(state.examples?.lowerReason.orEmpty()) }
-        val slots = remember { OptionalGroup.entries.flatMap { group -> List(group.limit) { group } } }
+
         fun samples(group: OptionalGroup) = when (group) {
             OptionalGroup.UPPER -> state.supplements.upper
             OptionalGroup.LOWER -> state.supplements.lower
             OptionalGroup.EXCELLENT -> state.excellent
         }
-        val initial = OptionalGroup.entries.flatMap { group -> List(group.limit) { samples(group).getOrNull(it) } }
-        var optionalIds by rememberSaveable(tag.id) { mutableStateOf(ArrayList(initial.map { it?.videoId.orEmpty() })) }
-        var optionalReasons by rememberSaveable(tag.id) { mutableStateOf(ArrayList(initial.map { it?.reason.orEmpty() })) }
+        var groups by rememberSaveable(tag.id) { mutableStateOf(ArrayList(OptionalGroup.entries.flatMap { group ->
+            samples(group).map { group.name }
+        })) }
+        var optionalIds by rememberSaveable(tag.id) { mutableStateOf(ArrayList(OptionalGroup.entries.flatMap { group ->
+            samples(group).map { it.videoId }
+        })) }
+        var optionalReasons by rememberSaveable(tag.id) { mutableStateOf(ArrayList(OptionalGroup.entries.flatMap { group ->
+            samples(group).map { it.reason }
+        })) }
+        val slots = groups.map { OptionalGroup.valueOf(it) }
         if (picking != null) {
             val slot = picking.toIntOrNull()
+            val adding = OptionalGroup.entries.find { it.name == picking }
             val reserved = buildList {
                 if (picking != ThresholdComparison.UPPER) upperId?.let(::add)
                 if (picking != ThresholdComparison.LOWER) lowerId?.let(::add)
@@ -346,7 +417,7 @@ class TagThresholdActivity : AppCompatActivity() {
             val needsModifier = when (picking) {
                 ThresholdComparison.UPPER -> true
                 ThresholdComparison.LOWER -> false
-                else -> slot?.let { slots.getOrNull(it)?.needsModifier }
+                else -> adding?.needsModifier ?: slot?.let { slots.getOrNull(it)?.needsModifier }
             }
             val eligible = state.choices.orEmpty().filter { needsModifier == null || it.hasModifier == needsModifier }
             val filterLabel = when (needsModifier) {
@@ -356,9 +427,16 @@ class TagThresholdActivity : AppCompatActivity() {
             }
             Picker(eligible, reserved, filterLabel, state.busy) { video ->
                 when (picking) {
-                    ThresholdComparison.UPPER -> upperId = video.id
-                    ThresholdComparison.LOWER -> lowerId = video.id
-                    else -> optionalIds = ArrayList(optionalIds).apply { set(checkNotNull(slot), video.id) }
+                    ThresholdComparison.UPPER -> { upperId = video.id; upperReason = "" }
+                    ThresholdComparison.LOWER -> { lowerId = video.id; lowerReason = "" }
+                    else -> if (adding != null) {
+                        groups = ArrayList(groups).apply { add(adding.name) }
+                        optionalIds = ArrayList(optionalIds).apply { add(video.id) }
+                        optionalReasons = ArrayList(optionalReasons).apply { add("") }
+                    } else {
+                        optionalIds = ArrayList(optionalIds).apply { set(checkNotNull(slot), video.id) }
+                        optionalReasons = ArrayList(optionalReasons).apply { set(checkNotNull(slot), "") }
+                    }
                 }
                 choose(null)
             }
@@ -374,39 +452,58 @@ class TagThresholdActivity : AppCompatActivity() {
         ) {
             item { Text("「${tag.tagName}」", style = MaterialTheme.typography.titleMedium) }
             item {
-                ReferenceEditor(ThresholdComparison.UPPER_LABEL, "写明这条视频为什么刚达到门槛。",
+                ReferenceEditor(ThresholdComparison.UPPER_LABEL, "例如，眼神自然，动作也很放松。",
                     media[upperId], upperReason, { upperReason = it }, state.busy) {
                     choose(ThresholdComparison.UPPER)
                 }
             }
             item {
-                ReferenceEditor(ThresholdComparison.LOWER_LABEL, "写明与刚达标样例的主要差距，以及有哪些加分。",
+                ReferenceEditor(ThresholdComparison.LOWER_LABEL, "例如，表情有些刻意。",
                     media[lowerId], lowerReason, { lowerReason = it }, state.busy) {
                     choose(ThresholdComparison.LOWER)
                 }
             }
-            items(OptionalGroup.entries) { group ->
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("${group.title}（可选，最多 ${group.limit} 条）", style = MaterialTheme.typography.titleMedium)
-                    val members = slots.indices.filter { slots[it] == group }
-                    val nextEmpty = members.firstOrNull { optionalIds[it].isBlank() }
-                    for (slot in members.filter { optionalIds[it].isNotBlank() }) {
+            OptionalGroup.entries.forEach { group ->
+                val members = slots.indices.filter { slots[it] == group }
+                item {
+                    Text("${group.title} · ${members.size}" + if (group == OptionalGroup.EXCELLENT) " / 2" else "",
+                        style = MaterialTheme.typography.titleMedium)
+                }
+                items(members, key = { optionalIds[it] }) { slot ->
+                    StudyCard(group.title) {
                         VideoPreview(media[optionalIds[slot]], "样例视频已失效")
-                        Row {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { choose(slot.toString()) }, enabled = !state.busy) { Text("更换视频") }
                             TextButton(onClick = {
-                                optionalIds = ArrayList(optionalIds).apply { set(slot, "") }
-                                optionalReasons = ArrayList(optionalReasons).apply { set(slot, "") }
+                                groups = ArrayList(groups).apply { removeAt(slot) }
+                                optionalIds = ArrayList(optionalIds).apply { removeAt(slot) }
+                                optionalReasons = ArrayList(optionalReasons).apply { removeAt(slot) }
                             }, enabled = !state.busy) { Text("移除") }
                         }
-                        OutlinedTextField(optionalReasons[slot], { text ->
-                            if (text.length <= ThresholdComparison.MAX_REASON) optionalReasons = ArrayList(optionalReasons).apply { set(slot, text) }
-                        }, label = { Text("${group.title}的理由") }, modifier = Modifier.fillMaxWidth())
-                    }
-                    if (nextEmpty != null) {
-                        OutlinedButton(onClick = { choose(nextEmpty.toString()) }, enabled = !state.busy) { Text("添加${group.title.removePrefix("补充")}") }
+                        BasisEditor(group.title, "可以简短写下特别在意的地方。", optionalReasons[slot], state.busy) { text ->
+                            optionalReasons = ArrayList(optionalReasons).apply { set(slot, text) }
+                        }
                     }
                 }
+                if (group != OptionalGroup.EXCELLENT || members.size < 2) item {
+                    OutlinedButton(onClick = { choose(group.name) }, enabled = !state.busy) {
+                        Text("添加${group.title.removePrefix("补充")}")
+                    }
+                }
+            }
+            item {
+                val saved = state.examples
+                val changed = saved != null && (
+                    saved.upperVideoId != upperId || saved.lowerVideoId != lowerId ||
+                    saved.upperReason != ThresholdBasis.normalize(upperReason) ||
+                    saved.lowerReason != ThresholdBasis.normalize(lowerReason) ||
+                    OptionalGroup.entries.any { group ->
+                        selected(group).map { it.copy(reason = ThresholdBasis.normalize(it.reason)) }.sortedBy { it.videoId } != samples(group)
+                    })
+                if (changed) Text(
+                    "保存后，受影响的旧规则会暂停。仅修改判断方式或文字，可到「规则与融合」复用观察更新，不必重学原片。保存不扣费。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp))
             }
             item {
                 Button(
@@ -415,9 +512,7 @@ class TagThresholdActivity : AppCompatActivity() {
                             tag.id, checkNotNull(upperId), upperReason, checkNotNull(lowerId), lowerReason,
                         ), selected(OptionalGroup.EXCELLENT), ThresholdSupplements(selected(OptionalGroup.UPPER), selected(OptionalGroup.LOWER)))
                     },
-                    enabled = !state.busy && upperId != null && lowerId != null && upperId != lowerId &&
-                        upperReason.isNotBlank() && lowerReason.isNotBlank() &&
-                        optionalIds.indices.all { optionalIds[it].isBlank() || optionalReasons[it].isNotBlank() },
+                    enabled = !state.busy && upperId != null && lowerId != null && upperId != lowerId,
                 ) { Text("保存门槛样例") }
             }
         }
@@ -435,11 +530,46 @@ class TagThresholdActivity : AppCompatActivity() {
             OutlinedButton(onClick = pick, enabled = !busy, modifier = Modifier.semantics { contentDescription = "$action${label}视频" }) {
                 Text("${action}视频")
             }
-            OutlinedTextField(
-                value = reason, onValueChange = { if (it.length <= ThresholdComparison.MAX_REASON) change(it) },
-                label = { Text("$label 的理由") }, supportingText = { Text(reasonHint) },
-                modifier = Modifier.fillMaxWidth(), minLines = 2,
-            )
+            if (video != null) BasisEditor(label, reasonHint, reason, busy, change)
+        }
+    }
+
+    @Composable
+    private fun BasisEditor(label: String, hint: String, value: String, busy: Boolean, change: (String) -> Unit) {
+        var expanded by remember { mutableStateOf(false) }
+        // 具体原因留空时仅在编辑期间保持输入框，保存后按自主分析处理。
+        val note = ThresholdBasis.text(value).ifBlank { "" }
+        val mode = if (value.isNotEmpty() && value.isBlank()) ThresholdBasis.SPECIFIC else ThresholdBasis.mode(value)
+        Box {
+            OutlinedButton(onClick = { expanded = true }, enabled = !busy) {
+                Text("判断方式 · ${mode.label} ▾")
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                ThresholdBasis.entries.forEach { choice ->
+                    DropdownMenuItem(text = { Text(choice.label) }, onClick = {
+                        expanded = false
+                        if (mode != choice) change(when (choice) {
+                            ThresholdBasis.AUTO -> ""
+                            ThresholdBasis.OVERALL -> ThresholdBasis.overall(note)
+                            ThresholdBasis.SPECIFIC -> note.ifBlank { " " }
+                        })
+                    })
+                }
+            }
+        }
+        if (mode != ThresholdBasis.AUTO) {
+            val overall = mode == ThresholdBasis.OVERALL
+            OutlinedTextField(value = note, enabled = !busy, onValueChange = {
+                if (it.length <= ThresholdComparison.MAX_REASON)
+                    change(if (overall) ThresholdBasis.overall(it) else it.ifBlank { " " })
+            }, label = { Text(if (overall) "审美备注（选填）" else "$label 的理由（选填）") },
+                supportingText = {
+                    Text(if (overall) "例如，感觉太网红脸，少了自然感。只提示个人感受，留空仍按整体审美判断。"
+                        else "$hint 留空按 AI 自主分析保存。")
+                }, modifier = Modifier.fillMaxWidth())
+        } else {
+            Text("按样例角色分析，无需填理由。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 

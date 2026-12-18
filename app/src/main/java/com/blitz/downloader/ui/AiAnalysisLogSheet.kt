@@ -11,6 +11,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -173,6 +175,8 @@ fun AiAnalysisLogContent(
 
         HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
 
+        val usageText = com.blitz.downloader.llm.OpenAiUsage.summary(logs.flatMap { it.openAiUsage })
+        if (usageText.isNotBlank()) Text(usageText, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
         if (logs.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -204,6 +208,7 @@ fun AiAnalysisLogContent(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiAnalysisLogCard(entry: AiAnalysisLogEntry) {
     var expanded by remember { mutableStateOf(false) }
@@ -324,11 +329,13 @@ fun AiAnalysisLogCard(entry: AiAnalysisLogEntry) {
                 )
             }
 
-            // 展开详情区域
-            TextButton(onClick = {
-                context.startActivity(com.blitz.downloader.activity.AiReferenceManageActivity.createIntent(context, entry.awemeId))
-            }) {
-                Text(stringResource(R.string.ai_reference_manage))
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                entry.analysisId?.let { com.blitz.downloader.activity.DiagnosticButton(it) }
+                TextButton(onClick = {
+                    context.startActivity(com.blitz.downloader.activity.AiReferenceManageActivity.createIntent(context, entry.awemeId))
+                }) {
+                    Text(stringResource(R.string.ai_reference_manage))
+                }
             }
 
             AnimatedVisibility(visible = expanded) {
@@ -693,5 +700,5 @@ private fun LogStatusBadge(status: AiAnalysisLogStatus) {
 
 private fun copyToClipboard(context: Context, label: String, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, AiAnalysisLogFormatter.redactSecrets(text)))
 }

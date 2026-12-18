@@ -83,26 +83,20 @@ class ListPageRecoveryFlowTest {
                     vm.uiState.first { requests.get() > before && it.recovery.cachedPages > 0 && it.status is ListStatus.Loaded }
                 }
             }
-            suspend fun enable() = withContext(Dispatchers.Main) { vm.setRecoveryEnabled(true) }
-            suspend fun disable() = withContext(Dispatchers.Main) { vm.setRecoveryEnabled(false) }
+            suspend fun submitPages() = withContext(Dispatchers.Main) { vm.matchBrowsedPages() }
 
             val manager = withContext(Dispatchers.Main) {
                 ManageVideoViewModel(app).apply { loadInitialIfNeeded(); applyAuthorFilter("fixture", "作者") }
             }
-            enable()
-            awaitPanel { it.ready && it.cachedPages == 0 }
-            withContext(Dispatchers.Main) {
-                vm.parseAndLoad(profile, ListKindChoice.Like)
-                vm.loadNextListPage()
-            }
+            submitPages()
+            assertFalse(vm.uiState.value.recovery.backgroundActive)
             assertEquals(0, requests.get())
-            disable()
             browse { vm.parseAndLoad(profile, ListKindChoice.Like) }
             browse { vm.loadNextListPage() }
             awaitPanel { it.cachedPages == 2 && it.availablePages == 2 }
             assertNull(app.database.downloadedVideoDao().getByAwemeId(id))
             app.recoveryTestSession = "sessionid=different-fixture"
-            withContext(Dispatchers.Main) { vm.matchBrowsedPages() }
+            submitPages()
             awaitPanel { it.canRetry && it.error?.contains("登录状态已变化") == true }
             assertEquals(2, requests.get())
             app.recoveryTestSession = originalSession
@@ -121,7 +115,7 @@ class ListPageRecoveryFlowTest {
             }
             awaitPanel { it.page == 2 && !it.backgroundActive && it.availablePages == 1 && it.totals?.unmatched == 1 }
             assertFalse(completed.isCompleted)
-            withContext(Dispatchers.Main) { vm.matchBrowsedPages() }
+            submitPages()
             awaitPanel { it.page == 3 && !it.backgroundActive && it.totals?.unmatched == 1 }
             val pages = withTimeout(15000) { completed.await() }
             assertEquals(listOf(1, 2, 3), pages.map { it.page })
@@ -146,11 +140,9 @@ class ListPageRecoveryFlowTest {
             assertTrue(row.mediaWidth > 0 && row.mediaHeight > 0)
             app.database.downloadedVideoDao().update(row.copy(watched = true, exportCount = 2, tagEditCount = 3,
                 desc = "", videoAuthorSecUserId = "", collectCount = 0))
-            disable()
             browse { vm.parseAndLoad(profile, ListKindChoice.Collection) }
-            enable()
-            awaitPanel { it.page == 1 && it.totals?.existing == 1 }
-            disable()
+            submitPages()
+            awaitPanel { !it.backgroundActive && it.page == 1 && it.totals?.existing == 1 }
             withContext(Dispatchers.Main) {
                 vm.recoverySourceChanged()
                 vm.parseAndLoad(null, ListKindChoice.CollectsFolder)
@@ -162,8 +154,8 @@ class ListPageRecoveryFlowTest {
             assertEquals(0, vm.uiState.value.recovery.cachedPages)
             status.set(200)
             browse { vm.onCollectsFolderPicked(DouyinCollectsFolderRow("123","收藏夹")) }
-            enable()
-            awaitPanel { it.totals?.existing == 1 }
+            submitPages()
+            awaitPanel { !it.backgroundActive && it.totals?.existing == 1 }
             assertEquals(1, vm.uiState.value.recovery.totals?.updated)
             withTimeout(15000) {
                 manager.uiState.first { state -> state.items.any { it.entity.awemeId == id && it.entity.userRelation == "like|收藏夹" } }
@@ -185,10 +177,9 @@ class ListPageRecoveryFlowTest {
                 assertEquals(chips(enriched.copy(restoredFromFiles = false)), chips(enriched))
             }
             assertEquals(7, requests.get())
-            disable()
             browse { vm.parseAndLoad(profile, ListKindChoice.Collection) }
             app.databaseBackupCoordinator.maintenance.exclusive {
-                withContext(Dispatchers.Main) { vm.matchBrowsedPages() }
+                submitPages()
                 awaitPanel { it.backgroundActive && it.writing }
                 withContext(Dispatchers.Main) { vm.stopBackgroundMatch() }
                 awaitPanel { !it.backgroundActive && it.availablePages == 1 }
@@ -200,7 +191,7 @@ class ListPageRecoveryFlowTest {
             assertEquals(generation, app.mediaRecovery.dao.lastCompleteScan()!!.sessionId)
             assertNotNull(app.mediaRecovery.dao.provenance(id))
         } finally {
-            withContext(Dispatchers.Main) { vm.setRecoveryEnabled(false) }
+            withContext(Dispatchers.Main) { vm.stopBackgroundMatch() }
             app.recoveryTestSession = originalSession
             app.detailStatus = 200
             media.delete()

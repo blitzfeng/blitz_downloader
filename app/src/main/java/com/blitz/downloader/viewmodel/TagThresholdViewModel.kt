@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.blitz.downloader.BlitzApp
 import com.blitz.downloader.config.AppSettings
 import com.blitz.downloader.data.BatchReviewSelection
+import com.blitz.downloader.data.CheckedFrame
+import com.blitz.downloader.data.ThresholdFrameAudit
 import com.blitz.downloader.data.ThresholdPreparation
 import com.blitz.downloader.data.ThresholdReviewState
 import com.blitz.downloader.data.ThresholdVideo
@@ -16,6 +18,7 @@ import com.blitz.downloader.model.ThresholdReference
 import com.blitz.downloader.model.ThresholdSupplements
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
@@ -28,6 +31,8 @@ internal class TagThresholdViewModel(
     private val savedState: SavedStateHandle,
 ) : AndroidViewModel(app) {
     private val repository = (app as BlitzApp).tagThresholdRepository
+    private val audit = ThresholdFrameAudit(app, (app as BlitzApp).database)
+    private var scan: Job? = null
     private val _state = MutableStateFlow(TagThresholdState(
         commonRules = AppSettings.getCommonThresholdRules(app),
         openId = savedState["review"],
@@ -61,6 +66,44 @@ internal class TagThresholdViewModel(
 
     fun chooseTag(tag: TagEntity) = task { loadTag(tag) }
 
+    fun checkFrames(tagId: Long?) {
+        if (_state.value.busy) return
+        scan?.cancel()
+        _state.update { it.copy(check = FrameCheckState(tagId), message = null) }
+        scan = viewModelScope.launch {
+            try {
+                val rows = audit.check(tagId) { index, count ->
+                    _state.update { state -> state.copy(check = state.check?.copy(progress = "正在检查样例 $index / $count")) }
+                }
+                _state.update { it.copy(check = FrameCheckState(tagId, rows, progress = "")) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _state.update { it.copy(check = FrameCheckState(tagId, progress = "", result = "读取失败，请检查文件权限后重试。")) }
+            }
+        }
+    }
+
+    fun closeCheck() {
+        if (_state.value.busy) return
+        scan?.cancel()
+        _state.update { it.copy(check = null, message = null) }
+    }
+
+    fun deleteFrames(ids: Set<String>) = task {
+        val check = _state.value.check ?: return@task
+        val rows = check.rows.filter { it.id in ids && it.removable }
+        require(rows.isNotEmpty() && rows.size == ids.size) { "选择已变化，请重新检查" }
+        val removed = audit.remove(rows)
+        val skipped = rows.size - removed
+        val result = buildString {
+            append("已删除 $removed 张门槛图。")
+            if (skipped > 0) append("有 $skipped 张资料已变化或不可用，已跳过。")
+            append("重新检查可查看自动补选结果，也可返回样例指定画面。")
+        }
+        _state.update { it.copy(check = FrameCheckState(check.tagId, progress = "", result = result)) }
+    }
+
     fun saveCommonRules(text: String) {
         val app = getApplication<Application>()
         AppSettings.setCommonThresholdRules(app, text)
@@ -88,10 +131,19 @@ internal class TagThresholdViewModel(
         _state.update { it.copy(choices = choices) }
     }
 
+    fun removeMainExamples(expected: TagThresholdExamples) = task {
+        repository.removeMainExamples(expected)
+        loadTag(_state.value.tag)
+        _state.update { it.copy(message = "已移除主样例，无其他引用的云端视频将自动清理") }
+    }
+
     fun saveExamples(examples: TagThresholdExamples, excellent: List<ThresholdReference>, supplements: ThresholdSupplements) = task {
         repository.saveExamples(examples, excellent, supplements)
         loadTag(_state.value.tag)
-        _state.update { it.copy(message = "已保存门槛样例", savedExamplesCount = it.savedExamplesCount + 1) }
+        _state.update { it.copy(
+            message = "已保存门槛样例。学习时按勾选上传，自动复核只用两条主样例。无引用的旧副本会自动清理。",
+            savedExamplesCount = it.savedExamplesCount + 1,
+        ) }
     }
 
     fun create() = task {
@@ -156,7 +208,15 @@ internal class TagThresholdViewModel(
     }
 }
 
+internal data class FrameCheckState(
+    val tagId: Long?,
+    val rows: List<CheckedFrame> = emptyList(),
+    val progress: String = "正在读取门槛样例…",
+    val result: String? = null,
+)
+
 internal data class TagThresholdState(
+    val check: FrameCheckState? = null,
     val commonRules: String? = null,
     val tags: List<TagEntity> = emptyList(),
     val tag: TagEntity? = null,

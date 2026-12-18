@@ -5,6 +5,9 @@ plugins {
     alias(libs.plugins.google.devtools.ksp)
 }
 
+// Android 本地集成测试单独启用，常规编译和 JVM 测试无需 Android 模拟运行库。
+val diagnosticValidation = providers.gradleProperty("diagnosticValidation").orNull == "true"
+
 android {
     namespace = "com.blitz.downloader"
     compileSdk = 36
@@ -60,6 +63,7 @@ android {
         jvmTarget = "11"
     }
     sourceSets.getByName("androidTest").assets.srcDir("schemas")
+    if (diagnosticValidation) sourceSets.getByName("test").java.srcDir("src/diagnosticTest/java")
 
     buildFeatures {
         viewBinding = true
@@ -114,6 +118,7 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
     testImplementation(libs.junit)
+    if (diagnosticValidation) testImplementation("org.robolectric:robolectric:4.16.1")
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation(libs.androidx.junit)
@@ -122,4 +127,17 @@ dependencies {
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+if (diagnosticValidation) {
+    val offline = gradle.startParameter.isOffline
+    tasks.withType<Test>().configureEach {
+        // Windows 沙箱默认临时目录过长，原生 SQLite 可能无法创建数据库。
+        systemProperty("java.io.tmpdir", temporaryDir.absolutePath)
+        if (offline) {
+            systemProperty("robolectric.offline", "true")
+            systemProperty("robolectric.dependency.dir", File(System.getProperty("user.home"),
+                ".m2/repository/org/robolectric/android-all-instrumented/15-robolectric-13954326-i7").absolutePath)
+        }
+    }
 }

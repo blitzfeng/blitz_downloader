@@ -39,6 +39,9 @@ data class AiAnalysisLogEntry(
     val preparation: AiPreparationTiming? = null,
     val personalization: AiRequestPersonalization? = null,
     val candidateNotes: List<String> = emptyList(),
+    val openAiUsage: List<OpenAiUsage> = emptyList(),
+    val analysisId: Long? = null,
+    val reviewUsage: OpenAiUsage? = null,
 )
 
 /** 所有调用失败共用的日志更新逻辑；没有收到响应时不伪造返回报文。 */

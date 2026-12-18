@@ -20,8 +20,8 @@ object FaceFrameSelector {
     private const val TAG = "FaceFrameSelector"
     private const val TIMEOUT_SECONDS = 5L
 
-    /** [index] 是 [candidates] 里的下标；[score] 是最大人脸边界框占整帧面积的比例（越大越靠前）。 */
-    data class ScoredFrame(val index: Int, val score: Float)
+    /** 占比用于区分特写和宽画面。小于可测尺寸的人脸不据此否定整张画面。 */
+    data class ScoredFrame(val index: Int, val score: Float, val detail: Double? = null)
 
     /**
      * 对 [candidates] 逐帧跑人脸检测，按最大人脸占比降序排列，取前 [maxFaceFrames] 张。
@@ -31,7 +31,7 @@ object FaceFrameSelector {
      * IO 线程，阻塞调用不会占用主线程。单帧检测失败（超时/异常）按"这帧没有人脸"处理，
      * 不影响其余帧的检测结果。
      */
-    fun selectFaceFrames(candidates: List<Bitmap>, maxFaceFrames: Int): List<ScoredFrame> {
+    fun selectFaceFrames(candidates: List<Bitmap>, maxFaceFrames: Int, check: () -> Unit = {}): List<ScoredFrame> {
         if (candidates.isEmpty() || maxFaceFrames <= 0) return emptyList()
         val detector = FaceDetection.getClient(
             FaceDetectorOptions.Builder()
@@ -40,6 +40,7 @@ object FaceFrameSelector {
         )
         return try {
             candidates.mapIndexedNotNull { index, bitmap ->
+                check()
                 val faces = runCatching {
                     Tasks.await(
                         detector.process(InputImage.fromBitmap(bitmap, 0)),
@@ -54,7 +55,16 @@ object FaceFrameSelector {
                     ?: return@mapIndexedNotNull null
                 val frameArea = (bitmap.width.toLong() * bitmap.height).coerceAtLeast(1L)
                 val faceArea = bestFace.boundingBox.width().toLong() * bestFace.boundingBox.height()
-                ScoredFrame(index, faceArea.toFloat() / frameArea)
+                val box = bestFace.boundingBox
+                val detail = if (box.intersect(0, 0, bitmap.width, bitmap.height) &&
+                    minOf(box.width(), box.height()) >= 52) {
+                    val crop = Bitmap.createBitmap(bitmap, box.left, box.top, box.width(), box.height())
+                    try {
+                        val q = ThresholdFrameSelector.measure(crop)
+                        if (q.smeared) 0.0 else minOf(q.center, q.texture)
+                    } finally { if (crop !== bitmap) crop.recycle() }
+                } else null
+                ScoredFrame(index, faceArea.toFloat() / frameArea, detail)
             }.sortedByDescending { it.score }.take(maxFaceFrames)
         } finally {
             detector.close()

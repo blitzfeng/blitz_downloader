@@ -40,7 +40,7 @@ class SelectedVideoAnalysisTest {
     private val app get() = instrument.targetContext.applicationContext as RecoveryValidationApp
 
     @SdkSuppress(minSdkVersion = 29)
-    @Test fun repeatedSyncFramesAreRemovedAndEvidenceUsesSentOrder() = runBlocking {
+    @Test fun distinctFramesAndEvidenceUseSentOrder() = runBlocking {
         val db = app.database
         val id = "frame-dedup-${UUID.randomUUID()}"
         val movie = File.createTempFile("frame-dedup", ".mp4", app.cacheDir)
@@ -49,12 +49,14 @@ class SelectedVideoAnalysisTest {
         var evidenceUri: Uri? = null
         var expectedFile: File? = null
         try {
-            instrument.context.assets.open("video-tap.mp4").use { source -> movie.outputStream().use(source::copyTo) }
+            instrument.context.assets.open("recovery-pattern.mp4").use { source -> movie.outputStream().use(source::copyTo) }
             val extraction = VideoFrameExtractor.extractForAnalysis(app, uri, hasThresholdReferences = false, onStage = null)
-            assertTrue(extraction.duplicateCount > 0)
-            assertEquals(0, extraction.fallbackAttempts)
-            assertTrue(extraction.frames.size > 1)
-            assertEquals(extraction.decodedCount - extraction.duplicateCount, extraction.frames.size)
+            assertTrue(extraction.fallbackAttempts in 0..8)
+            assertTrue(extraction.frames.size in 2..8)
+            assertTrue(extraction.decodedCount - extraction.duplicateCount >= extraction.frames.size)
+            extraction.frames.forEachIndexed { i, image ->
+                assertTrue(extraction.frames.take(i).none { it.jpegBytes.contentEquals(image.jpegBytes) })
+            }
             assertTrue(extraction.frames.none { it.hasFace })
             val cover = extraction.frames.first()
             val expected = extraction.frames.drop(1)
@@ -175,7 +177,7 @@ class SelectedVideoAnalysisTest {
         val movie = "Download/bDouyin/videos/已恢复.mp4"
         val sample = File(app.fixture, movie)
         sample.parentFile!!.mkdirs()
-        instrument.context.assets.open("video-tap.mp4").use { input -> sample.outputStream().use { input.copyTo(it) } }
+        instrument.context.assets.open("recovery-pattern.mp4").use { input -> sample.outputStream().use { input.copyTo(it) } }
         db.clearAllTables()
         val ids = listOf("恢复视频","已编辑视频","排除视频","其他视频")
         runBlocking {

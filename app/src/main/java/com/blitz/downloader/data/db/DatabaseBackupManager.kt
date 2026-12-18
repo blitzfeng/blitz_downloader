@@ -26,6 +26,9 @@ object DatabaseBackupManager {
     }
 
     fun backupRootDir(): File {
+        val app = BlitzApp.instance
+        // 独立包也会触发前台维护，只允许主包访问用户的公共备份。
+        if (app.packageName != "com.blitz.downloader") return File(app.filesDir, BACKUP_SUBDIR)
         @Suppress("DEPRECATION")
         return File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), BACKUP_SUBDIR)
     }
@@ -110,6 +113,8 @@ object DatabaseBackupManager {
                 val sidecar = File(dest.path + suffix)
                 if (sidecar.exists() && !sidecar.delete()) throw IOException("无法删除旧 WAL/SHM 文件")
             }
+            if (dest == context.applicationContext.getDatabasePath(DB_FILE_NAME))
+                com.blitz.downloader.data.VideoSettings.revoke(context)
             if (!stage.renameTo(dest)) throw IOException("无法替换数据库文件")
         } finally { stage.delete() }
     }

@@ -3,6 +3,7 @@ package com.blitz.downloader.activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
@@ -31,6 +32,7 @@ import com.blitz.downloader.ui.theme.BlitzTheme
 import com.blitz.downloader.util.DownloadedMediaFileManager
 import com.blitz.downloader.viewmodel.AiReferenceManageEvent
 import com.blitz.downloader.viewmodel.AiReferenceManageViewModel
+import com.blitz.downloader.viewmodel.HistoryImageCheck
 
 /** 管理反馈案例的参考资格；移除不改动视频、标签或真实审核历史。 */
 class AiReferenceManageActivity : AppCompatActivity() {
@@ -44,6 +46,7 @@ class AiReferenceManageActivity : AppCompatActivity() {
             BlitzTheme {
                 AiReferenceManageScreen(
                     viewModel = viewModel,
+                    removedId = intent.getStringExtra(EXTRA_REMOVED_VIDEO).orEmpty(),
                     onBack = { finish() },
                     onRetry = { viewModel.load(sourceId) },
                     onPreview = { path ->
@@ -59,6 +62,9 @@ class AiReferenceManageActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_SOURCE_VIDEO = "sourceAwemeId"
+        private const val EXTRA_REMOVED_VIDEO = "removedAwemeId"
+        fun removedIntent(context: Context, id: String) =
+            Intent(context, AiReferenceManageActivity::class.java).putExtra(EXTRA_REMOVED_VIDEO, id)
         fun createIntent(context: Context, sourceAwemeId: String = "") =
             Intent(context, AiReferenceManageActivity::class.java).putExtra(EXTRA_SOURCE_VIDEO, sourceAwemeId)
     }
@@ -68,13 +74,14 @@ class AiReferenceManageActivity : AppCompatActivity() {
 @Composable
 private fun AiReferenceManageScreen(
     viewModel: AiReferenceManageViewModel,
+    removedId: String,
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onPreview: (String) -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
-    var query by rememberSaveable { mutableStateOf("") }
-    var showRemoved by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf(removedId) }
+    var showRemoved by rememberSaveable { mutableStateOf(removedId.isNotBlank()) }
     var allAuthors by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val visible = remember(state.videos, state.authorId, query, showRemoved, allAuthors) {
@@ -101,6 +108,12 @@ private fun AiReferenceManageScreen(
                 )
             }
         }
+    }
+    val inspection by viewModel.check.collectAsState()
+    inspection?.let {
+        BackHandler { viewModel.closeCheck() }
+        HistoryImageCheckScreen(it, state.busy, viewModel)
+        return
     }
     Scaffold(
         topBar = {
@@ -162,8 +175,23 @@ private fun AiReferenceManageScreen(
                 FilterChip(selected = showRemoved, onClick = { showRemoved = true; selected = emptyList() },
                     enabled = !state.busy, label = { Text(stringResource(R.string.ai_reference_removed)) })
             }
-            Text(stringResource(R.string.ai_reference_count, visible.size, selected.size),
-                Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+            val scope = remember(visible, selected) {
+                val ids = selected.toSet()
+                visible.filter { it.evidencePaths.isNotEmpty() && (ids.isEmpty() || it.awemeId in ids) }
+                    .mapTo(linkedSetOf()) { it.awemeId }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.ai_reference_count, visible.size, selected.size),
+                    Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                OutlinedButton(onClick = { viewModel.checkImages(scope) },
+                    enabled = scope.isNotEmpty() && !state.busy && !state.loading) {
+                    Text("检查参考图")
+                }
+            }
+            Text(if (scope.isEmpty()) "范围内没有参考图，纯文字案例无需检查。"
+                else if (selected.isEmpty()) "检查当前列表的参考图。勾选视频可缩小范围，检查后可单独删图。"
+                else "仅检查已选视频中的参考图，按图删除不影响整条案例的参考资格。",
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
             when {
                 state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 state.loadError != null -> Column(Modifier.padding(24.dp)) {
@@ -183,6 +211,62 @@ private fun AiReferenceManageScreen(
                         }, onPreview = onPreview)
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HistoryImageCheckScreen(
+    check: HistoryImageCheck, busy: Boolean, viewModel: AiReferenceManageViewModel,
+) {
+    val scanning = check.progress.isNotEmpty()
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text("检查历史参考图") },
+            navigationIcon = {
+                IconButton(onClick = viewModel::closeCheck, enabled = !busy) {
+                    Icon(painterResource(R.drawable.ic_back_arrow), contentDescription = "返回")
+                }
+            },
+            actions = {
+                if (!scanning) TextButton(enabled = !busy, onClick = { viewModel.checkImages(check.scope) }) {
+                    Text("重新检查")
+                }
+            },
+        )
+    }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+            if (busy || scanning) LinearProgressIndicator(Modifier.fillMaxWidth())
+            check.message?.let { Text(it, Modifier.padding(vertical = 8.dp)) }
+            if (scanning) {
+                Text(check.progress, Modifier.padding(vertical = 12.dp))
+                Text("仅在本机检查，返回可停止。不会自动删除或发送图片。")
+            } else if (check.rows.isEmpty()) {
+                if (check.message == null) Text("此范围内没有可检查的历史参考图。")
+            } else {
+                val rows = remember(check.rows) {
+                    check.rows.map { row ->
+                        val first = row.feedback.first()
+                        val tags = row.feedback.groupBy { it.kind }.map { (kind, links) ->
+                            val status = when (kind) {
+                                "ACCEPTED" -> "采纳"
+                                "REJECTED" -> "拒绝"
+                                "MISSED" -> "补充"
+                                else -> "反馈"
+                            }
+                            "$status · " + links.map { it.tagName }.distinct().joinToString("、")
+                        }.joinToString("\n")
+                        val caption = "${first.authorName.ifBlank { "未知作者" }} · ${first.awemeId} · 参考图 ${row.number}"
+                        val usage = if (row.sceneAvailable) "已对照原视频场景" else "原视频不可用或样本不足，仅检查清晰度和曝光"
+                        ImageCheckItem(row.image.key, caption, first.desc.takeIf { it.isNotBlank() }
+                            ?.let { "$it\n$tags" } ?: tags, usage, row.issues, row.removable) {
+                            viewModel.preview(row)
+                        }
+                    }
+                }
+                ImageCheckResults(rows, busy, history = true, remove = viewModel::removeImages)
             }
         }
     }

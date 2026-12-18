@@ -35,6 +35,25 @@ data class ThresholdPreferenceDecision(
 }
 
 data class PreferenceCaseStamp(val id: String, val revision: Long, val contentHash: String)
+enum class StudyKind(val title: String) {
+    HISTORY("普通偏好学习"), PICTURES("夯门槛图文学习"), VIDEO("夯门槛视频学习"), FUSION("门槛规则融合")
+}
+
+data class StudyUnit(
+    val kind: StudyKind,
+    val batch: String,
+    val slot: String,
+    val label: String,
+    val tag: Long? = null,
+    val pictureHash: String? = null,
+    val owner: String? = null,
+    val synthesis: Boolean = false,
+    val evidenceOnly: Boolean = false,
+    val visualHash: String? = null,
+    val pictureSource: Long? = null,
+    val updateKey: String? = null,
+)
+
 data class PreferenceManifest(
     val cases: List<PreferenceCaseStamp>,
     val tags: Map<Long, String>,
@@ -45,6 +64,9 @@ data class PreferenceManifest(
     val ordinaryCaseHashes: Map<String, String>? = null,
     val thresholdReferenceHashes: Map<Long, String>? = null,
     val staleThresholdTagIds: Set<Long>? = null,
+    val videoOnly: Boolean? = null,
+    val unit: StudyUnit? = null,
+    val replacedSlots: Set<String>? = null,
 )
 
 data class PreferenceRule(
@@ -105,8 +127,9 @@ object PreferenceLearningPolicy {
     const val MAX_IMAGES = 4
     const val MAX_TEXT_BYTES = 32 * 1024
     const val MAX_IMAGE_SIDE = 384
-    const val MAX_IMAGE_BYTES = 512 * 1024
-    const val MAX_BODY_BYTES = 3 * 1024 * 1024
+    // 与历史证据和诊断附件的单图上限一致，预留 Base64 和文本空间。
+    const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
+    const val MAX_BODY_BYTES = MAX_IMAGES * ((MAX_IMAGE_BYTES + 2) / 3 * 4) + MAX_TEXT_BYTES
     const val MAX_CHILDREN = 8
     const val MAX_RULE_LENGTH = 512
     const val MAX_REPRESENTATIVES = 8

@@ -56,7 +56,7 @@ git pull --ff-only
 | 变更 | 该从哪里接手 |
 | --- | --- |
 | 失联媒体恢复 | Room v32，首版已实现。OpenSpec 已核对 39/40 项，新机器可优先验收任务 2.1 中的 API 24–28 和 API 29 存储权限。[任务清单](../openspec/changes/recover-unlinked-media/tasks.md) |
-| 自动备份 | 快照、手动备份及协调器均已接入。失联恢复保护默认暂停五天自动备份与三十天清理。自动备份的独立任务清单仍待逐项验收。[使用说明](database-auto-backup.md) · [任务清单](../openspec/changes/auto-backup-database/tasks.md) |
+| 自动备份 | 冷启动、返回前台时执行五天备份和三十天清理策略；失联恢复前副本独立保留。验证包只在自身私有目录测试普通备份，不会清理主包的公共备份。自动备份的独立任务清单仍待逐项验收。[使用说明](database-auto-backup.md) · [任务清单](../openspec/changes/auto-backup-database/tasks.md) |
 | 偏好学习 | Room v31 引入的案例、任务与规则表保留在 v32。接着核对开放的验收项。真实个人样本对标签质量、耗时及费用的影响尚待衡量。[使用说明](ai-preference-learning-v1.md) · [任务清单](../openspec/changes/learn-local-ai-preferences/tasks.md) |
 
 1. 配置 JDK 17 和 Android SDK Platform 36，安装 SDK Build-Tools 与 Platform-Tools。让 Android Studio 为此检出生成 `local.properties`，或在本机配置正确的 SDK 路径。使用仓库的 Gradle Wrapper。首次构建需要下载缺少的依赖。
@@ -82,7 +82,7 @@ macOS 或 Linux 使用项目的独立验证包，先启动端口为 5562 的 API
 bash tools/recovery/run-emulator-tests.sh com.blitz.downloader.activity.ListRecoveryControlsTest,com.blitz.downloader.data.ListPageRecoveryFlowTest,com.blitz.downloader.data.RecoveryWorkflowTest,com.blitz.downloader.data.RecoveryDocumentsTest,com.blitz.downloader.data.RecoveryDatabaseTest,com.blitz.downloader.activity.MediaRecoveryInteractionTest,com.blitz.downloader.activity.MediaRecoveryScreenTest
 ```
 
-分页用例验证点击前的本地快照构成固定批次。测试占用备份锁，核对写入挂起时普通浏览仍显示新页，而且新页只在单独提交后参与匹配。另验证离线入口、账号隔离、列表返回 403 不生成快照，匹配与重试的列表、详情请求增量均为零。生成主应用安装包时重新运行不带 `-PrecoveryValidation=true` 的 `:app:assembleDebug`。
+分页用例验证点击前的本地快照构成固定批次。测试占用备份锁，核对写入挂起时普通浏览仍显示新页，而且新页只在单独提交后参与匹配。另验证空批次、账号隔离、列表返回 403 不生成快照，匹配与重试的列表、详情请求增量均为零。生成主应用安装包时重新运行不带 `-PrecoveryValidation=true` 的 `:app:assembleDebug`。
 
 ### 完整同名封面及旧待复核项
 

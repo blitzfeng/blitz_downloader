@@ -89,6 +89,7 @@ class AiBatchAnalysisService : Service() {
                         AiBatchAnalysisEvents.setAnalyzing(false)
                         if (e is CancellationException) throw e
                     } finally {
+                        com.blitz.downloader.data.ThresholdReviewQueue.close(job.sessionId)
                         activeSessionIds.remove(job.sessionId)
                         AiWorkGate.release(batchOwner(job.sessionId))
                     }
@@ -127,6 +128,7 @@ class AiBatchAnalysisService : Service() {
             app.database.withTransaction { tagRepo.backfillTagIds() }
         }
 
+        com.blitz.downloader.data.ThresholdReviewQueue.start(this,job.sessionId)
         val summary = AiBatchAnalysisCoordinator().run(awemeIds, analyze = { awemeId ->
             var failureReason = "分析失败，请人工打标签或重新分析"
             val success = withContext(Dispatchers.IO) {
@@ -153,7 +155,7 @@ class AiBatchAnalysisService : Service() {
                         desc = video.desc,
                         coverBytes = coverBytes,
                         videoUri = videoUri,
-                        authorName = video.userName,
+                        authorName = video.userName, batchId = job.sessionId,
                     )
 
                     outcome.fold(
@@ -209,6 +211,7 @@ class AiBatchAnalysisService : Service() {
             updateProgress(done = done, total = count, indeterminate = false)
         })
 
+        com.blitz.downloader.data.ThresholdReviewQueue.await(job.sessionId)
         withContext(Dispatchers.IO) { sessionDao.finish(job.sessionId) }
         AiBatchAnalysisEvents.notifyBatchFinished(summary.succeeded, summary.failed)
         notifyComplete(summary.succeeded, summary.failed)

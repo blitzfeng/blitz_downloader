@@ -27,6 +27,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class DatabaseBackupTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val insertTag = "INSERT INTO tags (tagName, sortOrder, parentTagName, id, description, collectFolderNames, enableAi, isExclusive) VALUES "
 
     private suspend fun fixture(block: suspend (AppDatabase, File) -> Unit) {
         val id = "backup-test-${UUID.randomUUID()}"
@@ -39,7 +40,7 @@ class DatabaseBackupTest {
     @Test fun completeRoomSnapshotPreservesWalTypesSchemaSequenceAndIdentity() = runBlocking {
         fixture { room, root ->
             val source = room.openHelper.writableDatabase
-            source.execSQL("INSERT INTO tags VALUES ('备份样例',0,'',999,'一致性','','1',0)")
+            source.execSQL(insertTag + "('备份样例',0,'',999,'一致性','',1,0)")
             source.execSQL("CREATE TABLE snapshot_values (id INTEGER PRIMARY KEY AUTOINCREMENT, n TEXT, b BLOB, f REAL, tag TEXT REFERENCES tags(tagName))")
             source.execSQL("CREATE TABLE snapshot_audit (id INTEGER PRIMARY KEY)")
             source.execSQL("CREATE INDEX snapshot_index ON snapshot_values(tag)")
@@ -48,7 +49,7 @@ class DatabaseBackupTest {
             source.execSQL("INSERT INTO snapshot_values VALUES (50,NULL,?,1.25,'备份样例')", arrayOf(byteArrayOf(0, 1, -1)))
             val file = File(root, BackupFileStore.DB_NAME)
             val info = DatabaseSnapshot.create(room, file)
-            assertEquals(36, info.version)
+            assertEquals(source.version, info.version)
             assertTrue(info.counts.containsKey("ai_preference_rule_profile"))
             assertTrue(info.counts.containsKey("room_master_table"))
             SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { dest ->
@@ -74,7 +75,7 @@ class DatabaseBackupTest {
         fixture { room, root ->
             val source = room.openHelper.writableDatabase
             room.withTransaction {
-                source.compileStatement("INSERT INTO tags VALUES (?,0,'',?,'0','0',1,0)").use { statement ->
+                source.compileStatement(insertTag + "(?,0,'',?,'0','0',1,0)").use { statement ->
                     repeat(10_000) { i -> statement.bindString(1, "样例$i"); statement.bindLong(2, i + 1L); statement.executeInsert() }
                 }
             }
@@ -99,7 +100,7 @@ class DatabaseBackupTest {
     @Test fun legacyWalIsValidatedInIsolationAndUnknownLinksNeverDeleted() = runBlocking {
         fixture { room, root ->
             val source = room.openHelper.writableDatabase
-            source.execSQL("INSERT INTO tags VALUES ('旧 WAL 样例',0,'',998,'','',1,0)")
+            source.execSQL(insertTag + "('旧 WAL 样例',0,'',998,'','',1,0)")
             val store = BackupFileStore(File(root, "backups").apply { mkdir() })
             val legacy = File(store.root, "backup_20260101_010101").apply { mkdir() }
             val live = File(checkNotNull(source.path))
@@ -138,7 +139,7 @@ class DatabaseBackupTest {
     @Test fun fileAndAuthorizedStreamRestoreUseValidatedSingleFile() = runBlocking {
         (context.applicationContext as BlitzApp).preferenceRecovery.await()
         fixture { room, root ->
-            room.openHelper.writableDatabase.execSQL("INSERT INTO tags VALUES ('恢复样例',0,'',997,'','',1,0)")
+            room.openHelper.writableDatabase.execSQL(insertTag + "('恢复样例',0,'',997,'','',1,0)")
             val file = File(root, BackupFileStore.DB_NAME)
             DatabaseSnapshot.create(room, file)
             for (stream in listOf(false, true)) {

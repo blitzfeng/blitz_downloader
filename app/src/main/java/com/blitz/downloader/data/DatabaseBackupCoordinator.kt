@@ -31,7 +31,6 @@ class DatabaseBackupCoordinator(
     maintenanceOverride: BackupMaintenance? = null,
     private val notify: (String) -> Unit = { Toast.makeText(app, it, Toast.LENGTH_LONG).show() },
     private val permissionProbe: () -> Boolean = { hasStoragePermission(app) },
-    private val protectedMode: () -> Boolean = { RecoveryProtection.enabled(app) },
 ) : Application.ActivityLifecycleCallbacks {
     private val store = DatabaseBackupManager.fileStore()
     private val prefs = app.getSharedPreferences("database_backup", 0)
@@ -67,22 +66,22 @@ class DatabaseBackupCoordinator(
             if (!entry.dbFile.canRead()) throw SecurityException("备份无法直接访问，请使用文件选择器")
             val current = store.inspect(entry.dir) ?: throw java.io.IOException("备份已变更或不可读取")
             if (current.dbFile != entry.dbFile || current.completedAt != entry.createdAt) throw java.io.IOException("备份已变更")
+            com.blitz.downloader.config.AppSettings.resetThreads(app)
             DatabaseBackupManager.restoreFrom(app, entry)
         }
     }
 
     suspend fun restore(open: () -> InputStream) = withContext(Dispatchers.IO) {
-        maintenance.restore { open().use { DatabaseBackupManager.restoreFromStream(app, it) } }
+        maintenance.restore { com.blitz.downloader.config.AppSettings.resetThreads(app); open().use { DatabaseBackupManager.restoreFromStream(app, it) } }
     }
 
     private fun requestCheck(permissionChanged: Boolean = false) {
-        if (protectedMode()) return
         if (checking) { recheckForPermission = recheckForPermission || permissionChanged; return }
         checking = true
         scope.launch {
             if (permissionChanged) maintenance.permissionChanged()
             val started = SystemClock.elapsedRealtime()
-            val result = maintenance.check(protectedMode)
+            val result = maintenance.check()
             Log.i("DatabaseBackup", "source=foreground latest=${result.latestTime} totalMs=${SystemClock.elapsedRealtime() - started} created=${result.created != null} deleted=${result.cleanup.deleted} failed=${result.cleanup.failed} skipped=${result.skipped + result.cleanup.skipped} error=${result.error?.javaClass?.simpleName}")
             withContext(Dispatchers.Main) {
                 checking = false
