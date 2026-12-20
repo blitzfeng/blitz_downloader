@@ -201,6 +201,17 @@
                             android:textSize="13sp" />
                     </LinearLayout>
 
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginStart="16dp"
+                        android:background="@color/color_divider" />
+
+                    <androidx.compose.ui.platform.ComposeView
+                        android:id="@+id/cloudEntry"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+
                 </LinearLayout>
             </androidx.cardview.widget.CardView>
 

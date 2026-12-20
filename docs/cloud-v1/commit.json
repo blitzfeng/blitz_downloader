@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "libraryId": "demo",
+  "versionId": "v1",
+  "scope": {
+    "database": false,
+    "attachments": false,
+    "summary": false
+  },
+  "sequence": 1,
+  "parentVersionId": null,
+  "completedAt": 1700000000000,
+  "catalog": {
+    "path": "versions/v1/catalog.json",
+    "size": 2172,
+    "sha256": "c13b0caf800a30833c5574a95c21584b059e356901ac9bc58e72ac6744ba7cec"
+  },
+  "database": null,
+  "restore": null,
+  "attachments": [],
+  "keyId": null
+}

@@ -93,6 +93,8 @@
     <string name="settings_video_quality_540p">540P（最省流量）</string>
     <string name="settings_video_quality_summary">仅部分接口（如喜欢/收藏夹）返回多档清晰度，部分来源可能只有单一档位</string>
     <string name="settings_group_data">数据管理</string>
+    <string name="settings_cloud_backup">网盘备份与恢复</string>
+    <string name="settings_cloud_backup_summary">备份作品和应用数据到网盘，换机时可恢复</string>
     <string name="settings_backup_db_summary">复制到 Download/bDouyin/backup，卸载后仍保留</string>
     <string name="settings_restore_db_summary">用备份覆盖当前数据库，完成后自动重启</string>
     <string name="settings_group_filter">筛选</string>
@@ -135,7 +137,9 @@
     <!-- 相册可见性：往目录里加/删 .nomedia，封面目录无开关、由权限自动维护 -->
     <string name="settings_group_gallery">相册可见性</string>
     <string name="settings_hide_videos">视频文件夹</string>
-    <string name="settings_hide_images">图片文件夹</string>
+    <string name="settings_hide_images">图片文件夹（含 AI 诊断图片）</string>
+    <string name="settings_hide_state_partial">部分目录已隐藏 · 点击全部恢复显示</string>
+    <string name="settings_hide_failed">未能更新全部目录，请检查文件访问权限后重试</string>
     <string name="settings_hide_state_hidden">已对相册隐藏 · 点击恢复显示</string>
     <string name="settings_hide_state_visible">相册中可见 · 点击隐藏</string>
     <string name="settings_hide_done_hidden">已隐藏，相册中不再显示</string>

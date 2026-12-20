@@ -52,6 +52,9 @@ open class BlitzApp : Application() {
         AiTagSuggestionRepository(this)
     }
 
+    internal open fun cloudClient(account: com.blitz.downloader.cloud.Account, guard: () -> Unit) =
+        com.blitz.downloader.cloud.WebDav(account,guard = guard)
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val databaseBackupCoordinator by lazy { com.blitz.downloader.data.DatabaseBackupCoordinator(this, appScope) }
     internal val preferenceRecovery by lazy { appScope.async { database.thresholdVideoDao().interrupt(); aiPreferenceRepository.recoverInterrupted() } }
@@ -59,6 +62,18 @@ open class BlitzApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        val cloud = com.blitz.downloader.cloud.CloudStore(this)
+        if (java.io.File(cloud.root,"restore-log").exists()) {
+            runCatching { com.blitz.downloader.cloud.CloudRestore(this).recoverInterrupted() }
+                .onFailure { cloud.prefs.edit().putBoolean("paused",true).putString("state","上次恢复待检查，请勿继续写入").commit() }
+        }
+        val abandoned = cloud.root.listFiles().orEmpty().filter {
+            it.isDirectory && (it.name.startsWith("preview-") || it.name.startsWith("restore-"))
+        }
+        appScope.launch {
+            cloud.watch()
+            abandoned.forEach { it.deleteRecursively() }
+        }
         preferenceRecovery
         appScope.launch {
             com.blitz.downloader.data.ThresholdVideoCleanup.watch(this@BlitzApp, database.tagThresholdDao())

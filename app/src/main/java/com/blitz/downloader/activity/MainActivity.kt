@@ -135,13 +135,14 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         lifecycleScope.launch(Dispatchers.IO) {
             MediaVisibilityManager.ensureCoversHidden(applicationContext)
+            MediaVisibilityManager.syncHiddenDiagnostics(applicationContext)
         }
     }
 
     /**
-     * videos / images 处于隐藏状态、却没有「所有文件访问权限」时告警一次。
+     * 视频、图集或 AI 诊断图片处于隐藏状态、却没有「所有文件访问权限」时告警一次。
      *
-     * **只提示、不擅自改**：那两个目录是用户在设置页显式开的，替他关掉太越权（封面不同，
+     * **只提示、不擅自改**：这些目录由用户在设置页显式控制（封面不同，
      * 封面没有 UI，用户无从自救，所以那边是自动恢复）。但也不能不提示——不提示的话，
      * 用户事后撤权只会看到「媒体全变占位图」而毫无线索。放在 `onCreate` 保证一次启动只弹一次。
      */

@@ -133,6 +133,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshFolderVisibility() {
         viewModelScope.launch {
             _folderVisibility.value = withContext(Dispatchers.IO) {
+                MediaVisibilityManager.syncHiddenDiagnostics(getApplication())
                 MediaFolder.entries.associateWith { MediaVisibilityManager.isHidden(it) }
             }
         }
@@ -150,11 +151,11 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val success = withContext(Dispatchers.IO) {
                 MediaVisibilityManager.setHidden(getApplication(), folder, hidden)
             }
             refreshFolderVisibility()
-            emit(SettingsEvent.FolderVisibilityChanged(folder, hidden))
+            emit(if (success) SettingsEvent.FolderVisibilityChanged(folder, hidden) else SettingsEvent.FolderVisibilityFailed)
         }
     }
 
@@ -250,6 +251,7 @@ sealed interface SettingsEvent {
     data class NeedsAllFilesAccess(val folder: MediaFolder) : SettingsEvent
 
     data class FolderVisibilityChanged(val folder: MediaFolder, val hidden: Boolean) : SettingsEvent
+    data object FolderVisibilityFailed : SettingsEvent
 
     /** 作者-标签高频缓存重算完成：覆盖了多少作者、写入多少条高频记录。 */
     data class TagAnalysisDone(val authorCount: Int, val tagRowCount: Int) : SettingsEvent

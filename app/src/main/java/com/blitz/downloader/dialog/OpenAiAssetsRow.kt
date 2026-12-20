@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.blitz.downloader.ui.SettingsRow
 import com.blitz.downloader.data.AssetPanel
 import com.blitz.downloader.data.OpenAiAssets
 import com.blitz.downloader.llm.AiAnalysisLogStore
@@ -46,7 +47,7 @@ internal fun OpenAiAssetsRow(assets: com.blitz.downloader.data.CloudActions = Op
         onDispose { lifecycle.removeObserver(listener) }
     }
     LaunchedEffect(revision) { run("正在核对本地资料") { assets.panel(cleanup = true) } }
-    AiSettingsRow("OpenAI 云端资料管理", busy.ifEmpty { error.ifEmpty { panel?.summary ?: "查看资料" } }) {
+    SettingsRow("OpenAI 云端资料管理", busy.ifEmpty { error.ifEmpty { panel?.summary ?: "查看资料" } }) {
         show = true
         run("正在核对本地资料") { assets.panel() }
     }

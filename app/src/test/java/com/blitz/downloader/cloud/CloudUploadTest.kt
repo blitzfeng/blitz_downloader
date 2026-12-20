@@ -1,0 +1,388 @@
+package com.blitz.downloader.cloud
+
+import android.content.SharedPreferences
+import kotlinx.coroutines.*
+import okhttp3.Connection
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.mockwebserver.*
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.lang.reflect.Proxy
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+class CloudUploadTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val scope = Scope(false,false,false)
+    private val base = "v1/demo/"
+    private val files = ConcurrentHashMap<String,ByteArray>()
+    private val puts = ConcurrentHashMap.newKeySet<String>()
+    private val dirs = ConcurrentHashMap.newKeySet<String>()
+    private val directoryRequests = AtomicInteger()
+    private val queries = java.util.concurrent.ConcurrentLinkedQueue<List<String>>()
+    private val paused = AtomicBoolean()
+    private var corrupt = false
+    private var offline = false
+
+    private fun plan(count: Int): Plan {
+        val sources = (1..count).associate { i ->
+            val bytes = "fixture-$i".toByteArray()
+            val d = bytes.inputStream().transfer()
+            val path = "media/${d.sha256.take(2)}/${d.sha256}.mp4"
+            val m = Member(1,"video",path,d.size,d.sha256)
+            "work$i" to listOf(Source("Download/bDouyin/videos/file$i.mp4",m,bytes::inputStream))
+        }
+        val items = sources.map { (id,src) ->
+            Item(id,"author",emptyList(),"video",id,null,null,null,false,false,false,null,listOf(src.single().member),null)
+        }
+        return Plan(Catalog(1,"demo","test",listOf(Label("author","测试")),emptyList(),items),
+            sources,null,emptyList(),emptyList(),emptyList())
+    }
+
+    // 回环网盘只接收合成数据。相同路径的第二次 PUT 会失败，摘要从收到的字节重新计算。
+    private fun respond(r: RecordedRequest): MockResponse {
+        val path = r.path!!.removePrefix("/dav/")
+        val response = MockResponse()
+        return when (r.method) {
+            "HEAD" -> when {
+                path == ".blitz-sha256-v1" && !offline -> response.setResponseCode(204).addHeader("Blitz-Checksum","1")
+                files.containsKey(path) -> response.setHeader("Content-Length",files.getValue(path).size)
+                else -> response.setResponseCode(404)
+            }
+            "POST" -> {
+                if (offline) return response.setResponseCode(503)
+                val paths = json.fromJson(r.body.readUtf8(),Array<String>::class.java)
+                queries.add(paths.toList())
+                val rows = paths.map {
+                    val d = files[it]?.inputStream()?.transfer()
+                    val sha = if (corrupt && d != null) hash("wrong") else d?.sha256
+                    mapOf("path" to it,"size" to (d?.size ?: -1L),"sha256" to sha)
+                }
+                response.setBody(json.toJson(rows))
+            }
+            "PUT" -> {
+                if (r.getHeader("If-None-Match") != "*" || r.getHeader("Authorization") == null ||
+                    !puts.add(path) || files.putIfAbsent(path,r.body.readByteArray()) != null)
+                    response.setResponseCode(412)
+                else response.setResponseCode(201)
+            }
+            "GET" -> files[path]?.let { response.setBody(okio.Buffer().write(it)) } ?: response.setResponseCode(404)
+            "MKCOL" -> {
+                directoryRequests.incrementAndGet()
+                response.setResponseCode(if (dirs.add(path)) 201 else 405)
+            }
+            "PROPFIND" -> response.setBody(files.keys.filter { it.startsWith("$path/") }
+                .joinToString("","<root>","</root>") { "<href>/dav/$it</href>" })
+            else -> response.setResponseCode(405)
+        }
+    }
+
+    private fun withServer(configure: OkHttpClient.Builder.() -> Unit = {}, test: suspend (WebDav) -> Unit) {
+        val cert = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+        val server = HandshakeCertificates.Builder().heldCertificate(cert).build()
+        val client = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
+        MockWebServer().use { s ->
+            s.useHttps(server.sslSocketFactory(),false)
+            s.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = respond(request)
+            }
+            val account = Account(s.url("/dav/").toString(),"fixture","synthetic")
+            val builder = OkHttpClient.Builder().sslSocketFactory(client.sslSocketFactory(),client.trustManager)
+            builder.configure()
+            runBlocking {
+                withTimeout(30000) {
+                    test(WebDav(account,builder,guard = { if (paused.get()) throw CancellationException() }))
+                }
+            }
+        }
+    }
+
+    private suspend fun publish(dav: WebDav, plan: Plan, journal: TransferJournal? = null,
+                                report: (PublishProgress) -> Unit = {}) =
+        Publication(dav,"demo").publish(plan,scope,null,History(emptyList(),emptyList()),temp.root,
+            journal = journal,progress = report)
+
+    @Test fun nextBatchStartsWhileSlowFileStillUploadingOnThreeHttp2Connections() {
+        val plan = plan(35)
+        val slow = plan.unique[31].member.path
+        val next = plan.unique[32].member.path
+        val slowStarted = CountDownLatch(1)
+        val nextStarted = CountDownLatch(1)
+        val three = CountDownLatch(3)
+        val active = AtomicInteger()
+        val peak = AtomicInteger()
+        val connections = ConcurrentHashMap.newKeySet<Connection>()
+        withServer({
+            addNetworkInterceptor { chain ->
+                val request = chain.request()
+                val path = request.url.encodedPath
+                if (request.method != "PUT" || "/media/" !in path) return@addNetworkInterceptor chain.proceed(request)
+                connections.add(checkNotNull(chain.connection()))
+                val n = active.incrementAndGet()
+                try {
+                    peak.updateAndGet { maxOf(n,it) }
+                    three.countDown()
+                    check(three.await(5,TimeUnit.SECONDS))
+                    if (path.endsWith(slow)) {
+                        slowStarted.countDown()
+                        check(nextStarted.await(5,TimeUnit.SECONDS))
+                    }
+                    if (path.endsWith(next)) {
+                        check(slowStarted.await(5,TimeUnit.SECONDS))
+                        nextStarted.countDown()
+                    }
+                    chain.proceed(request)
+                } finally { active.decrementAndGet() }
+            }
+        }) { dav ->
+            val progress = mutableListOf<PublishProgress>()
+            publish(dav,plan) { progress.add(it) }
+            assertEquals(3,peak.get())
+            assertEquals(3,connections.size)
+            assertTrue(connections.all { it.protocol() == Protocol.HTTP_2 })
+            assertEquals(35,progress.last().files)
+            assertEquals(plan.bytes,progress.last().bytes)
+            assertEquals(plan.bytes,progress.last().sent)
+            assertEquals(plan.catalog,Publication(dav,"demo").history().latest!!.catalog)
+        }
+    }
+
+    @Test fun siblingDirectoriesCanBeCreatedTogetherAndSharedParentIsCreatedOnce() {
+        val siblings = CountDownLatch(2)
+        withServer({
+            addNetworkInterceptor { chain ->
+                val request = chain.request()
+                if (request.method == "MKCOL" && request.url.encodedPath.contains("/media/")) {
+                    siblings.countDown()
+                    check(siblings.await(5,TimeUnit.SECONDS))
+                }
+                chain.proceed(request)
+            }
+        }) { dav ->
+            val bytes = "fixture".toByteArray()
+            val digest = bytes.inputStream().transfer()
+            coroutineScope {
+                listOf("aa/1","aa/2","bb/3").map {
+                    async(Dispatchers.IO) { dav.upload("${base}media/$it",digest,bytes::inputStream,true) }
+                }.awaitAll()
+            }
+            assertEquals(5,dirs.size)
+            assertEquals(5,directoryRequests.get())
+            assertEquals(3,puts.size)
+        }
+    }
+
+    // 保留真实 TransferJournal 的序列化与旧键迁移路径，只替代 Android 的键值存储。
+    private fun journal(values: MutableMap<String,String>): TransferJournal {
+        val types = arrayOf(SharedPreferences::class.java,SharedPreferences.Editor::class.java)
+        val prefs = Proxy.newProxyInstance(javaClass.classLoader,types) { proxy,method,args ->
+            when (method.name) {
+                "getAll" -> values.toMap()
+                "edit" -> proxy
+                "getString" -> values[args!![0]] ?: args[1]
+                "putString" -> { values[args!![0] as String] = args[1] as String; proxy }
+                "remove" -> { values.remove(args!![0]); proxy }
+                else -> error(method.name)
+            }
+        } as SharedPreferences
+        return TransferJournal(prefs) {}
+    }
+
+    @Test fun pauseAndRecreateKeepsOldAndNewCheckpointsWithoutDuplicatePuts() {
+        val plan = plan(40)
+        val values = mutableMapOf<String,String>()
+        val first = plan.unique.first()
+        val second = plan.unique[1]
+        values["verified:" + first.member.sha256] = json.toJson(first.member.ref)
+        values[second.member.path] = json.toJson(Checkpoint(second.member.ref,null))
+        for (src in listOf(first,second)) files[base + src.member.path] = src.open().readBytes()
+        withServer { dav ->
+            val failure = runCatching {
+                publish(dav,plan,journal(values)) { if (it.files >= 6) paused.set(true) }
+            }.exceptionOrNull()
+            assertTrue(failure is CancellationException)
+            assertFalse(files.keys.any { "/commits/" in it })
+        }
+        val restored = journal(values)
+        val saved = plan.unique.count { restored.media(it.member) != null }
+        assertTrue(saved in 6 until plan.count)
+        val alreadyUploaded = puts.size
+        paused.set(false)
+        withServer { dav ->
+            val progress = mutableListOf<PublishProgress>()
+            publish(dav,plan,restored) { progress.add(it) }
+            assertEquals(saved,progress.first().files)
+            assertEquals(plan.count,progress.last().files)
+            assertEquals(plan.bytes,progress.last().bytes)
+            assertEquals(plan.count - 2 - alreadyUploaded,progress.last().uploaded)
+            assertEquals(1,files.keys.count { "/commits/" in it })
+        }
+    }
+
+    @Test fun mismatchedServerDigestStopsPublication() {
+        corrupt = true
+        withServer { dav ->
+            val failure = runCatching { publish(dav,plan(35)) }.exceptionOrNull()
+            assertTrue(failure is Problem && "校验失败" in failure.reason)
+            assertFalse(files.keys.any { "/commits/" in it })
+        }
+    }
+
+    @Test fun missingChecksumEndpointStillVerifiesAcrossBatches() {
+        offline = true
+        val reads = AtomicInteger()
+        withServer({
+            addNetworkInterceptor { chain ->
+                if (chain.request().method == "GET" && "/media/" in chain.request().url.encodedPath) reads.incrementAndGet()
+                chain.proceed(chain.request())
+            }
+        }) { dav ->
+            publish(dav,plan(34))
+            assertEquals(34,reads.get())
+        }
+    }
+    private fun diagnostic(bytes: ByteArray, image: Boolean = false): Diagnostic {
+        val file = temp.newFile().apply { writeBytes(bytes) }
+        val d = file.digest()
+        return Diagnostic(id(),"work1",if (image) "images/${d.sha256}.jpg" else "snapshot.json",file,d)
+    }
+
+    @Test fun imagesSharedAcrossVersionsAndAnalysesButTextRemainsSealed() {
+        val jpg = byteArrayOf(-1,-40,-1,-32,1,2,3,-1,-39)
+        val photo = diagnostic(jpg,true)
+        val text = diagnostic("private-answer".toByteArray())
+        val db = temp.newFile().apply { writeText("private-database") }
+        val first = plan(1).copy(database = db,diagnostics = listOf(photo,text,diagnostic(jpg,true)))
+        val key = RecoveryKey.generate()
+        val scope = Scope(true,true,false)
+        withServer { dav ->
+            val pub = Publication(dav,"demo")
+            val c = pub.publish(first,scope,key,pub.history(),temp.root)
+            val ref = c.diagnosticImages!!.distinct().single()
+            assertEquals(2,c.diagnosticImages.size)
+            assertArrayEquals(jpg,files.getValue(base + ref.path))
+            assertFalse(files.getValue(base + c.catalog.path).decodeToString().contains(ref.sha256))
+            fun decrypt(r: Ref): ByteArray {
+                val raw = temp.newFile().apply { writeBytes(files.getValue(base + r.path)) }
+                val out = temp.newFile()
+                key.decrypt(raw,out,base + r.path)
+                return out.readBytes()
+            }
+            assertArrayEquals(db.readBytes(),decrypt(c.database!!))
+            assertArrayEquals(text.file.readBytes(),decrypt(c.attachments.single()))
+            val map = json.fromJson(decrypt(c.restore!!).decodeToString(),RestoreMap::class.java)
+            map.check(c,first.catalog)
+            assertEquals(listOf(false,true,false),map.attachments.map { it.encrypted })
+            val bad = map.attachments.first().copy(file = "snapshot.json")
+            assertThrows(IllegalArgumentException::class.java) {
+                map.copy(attachments = listOf(bad) + map.attachments.drop(1)).check(c,first.catalog)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                c.copy(diagnosticImages = listOf(ref.copy(path = "../escape.jpg"))).check()
+            }
+            val extra = diagnostic(jpg + 7,true)
+            val second = first.copy(catalog = first.catalog.copy(versionId = "second"),diagnostics = first.diagnostics + extra)
+            var progress: PublishProgress? = null
+            val next = pub.publish(second,scope,key,pub.history(),temp.root) { progress = it }
+            assertEquals(ref,next.diagnosticImages!!.first())
+            assertEquals(3,puts.count { "/media/" in it })
+            assertEquals(second.bytes,progress!!.bytes)
+            assertEquals(second.count,progress!!.files)
+            assertEquals(2,pub.history().versions.size)
+            assertArrayEquals(text.file.readBytes(),decrypt(c.attachments.single()))
+        }
+    }
+
+    @Test fun resumeBatchesEncryptedFilesAndChecksCompletedObjectsOnlyAtPublication() {
+        val plan = plan(35).copy(diagnostics = List(72) { diagnostic("answer-$it".toByteArray()) })
+        val key = RecoveryKey.generate()
+        val scope = Scope(false,true,false)
+        val log = journal(ConcurrentHashMap())
+        withServer { dav ->
+            val pub = Publication(dav,"demo")
+            val history = pub.history()
+            val interrupted = runCatching {
+                pub.publish(plan,scope,key,history,temp.root,journal = log) {
+                    if (it.files >= 35+36) paused.set(true)
+                }
+            }
+            assertTrue(interrupted.exceptionOrNull() is CancellationException)
+            assertTrue(queries.any { it.size == 32 && it.all { p -> "/attachments/" in p } })
+            val verified = (0 until 72).mapNotNull { log.privateFile("attachment-$it") }
+                .filter { it.verified }.map { base + it.ref.path }
+            assertTrue(verified.size in 36 until 72)
+            val already = puts.toSet()
+            queries.clear()
+            paused.set(false)
+            val c = pub.publish(plan,scope,key,history,temp.root,journal = log)
+            assertEquals(72,c.attachments.size)
+            assertEquals(72,puts.count { "/attachments/" in it })
+            val rechecks = queries.flatten().groupingBy { it }.eachCount()
+            for (path in verified + already.filter { "/media/" in it }) assertEquals(1,rechecks[path])
+            assertTrue(queries.all { it.size in 1..32 })
+            assertTrue(queries.any { row -> row.count { it in verified } > 1 })
+        }
+    }
+
+    @Test fun deferredImageRemovedFromServerCannotBePublishedAndWillBeRepaired() {
+        val plan = plan(1).copy(diagnostics = listOf(diagnostic(byteArrayOf(-1,-40,-1,1),true),diagnostic("answer".toByteArray())))
+        val scope = Scope(false,true,false)
+        val key = RecoveryKey.generate()
+        val log = journal(ConcurrentHashMap())
+        withServer { dav ->
+            val pub = Publication(dav,"demo")
+            val history = pub.history()
+            val stopped = runCatching {
+                pub.publish(plan,scope,key,history,temp.root,journal = log) { if (it.files == plan.count) paused.set(true) }
+            }
+            assertTrue(stopped.exceptionOrNull() is CancellationException)
+            paused.set(false)
+            val path = base + plan.diagnostics.first().image!!.path
+            files.remove(path)
+            puts.remove(path)
+            assertTrue(runCatching { pub.publish(plan,scope,key,history,temp.root,journal = log) }.isFailure)
+            assertNull(pub.history().latest)
+            assertNull(log.privateFile("catalog"))
+            pub.publish(plan,scope,key,history,temp.root,journal = log)
+            assertArrayEquals(plan.diagnostics.first().file.readBytes(),files.getValue(path))
+        }
+    }
+    @Test fun replacedImageIsRejectedBeforeOpeningUploadStream() {
+        val photo = diagnostic(byteArrayOf(-1,-40,-1,7),true)
+        photo.file.writeText("text")
+        assertThrows(Problem::class.java) { photo.openImage() }
+    }
+
+    @Test fun fallbackAfterResumeReadsDeferredObjectsAndDetectsSameSizeDamage() {
+        val plan = plan(1).copy(diagnostics = listOf(diagnostic("secret".toByteArray())))
+        val scope = Scope(false,true,false)
+        val log = journal(ConcurrentHashMap())
+        val key = RecoveryKey.generate()
+        withServer { dav ->
+            val pub = Publication(dav,"demo")
+            val history = pub.history()
+            assertTrue(runCatching {
+                pub.publish(plan,scope,key,history,temp.root,journal = log) { if (it.files == plan.count) paused.set(true) }
+            }.exceptionOrNull() is CancellationException)
+            paused.set(false)
+            val path = base + log.privateFile("attachment-0")!!.ref.path
+            val bytes = files.getValue(path)
+            files[path] = ByteArray(bytes.size)
+            val failure = runCatching {
+                pub.publish(plan,scope,key,history,temp.root,journal = log) {
+                    if (it.state.startsWith("发布前检查")) offline = true
+                }
+            }
+            assertTrue(failure.isFailure)
+            assertNull(pub.history().latest)
+        }
+    }
+}

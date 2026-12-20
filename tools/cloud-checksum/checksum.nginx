@@ -1,0 +1,12 @@
+location = /dav/.blitz-sha256-v1 {
+    access_log off;
+    client_max_body_size 16k;
+    client_body_timeout 10s;
+    proxy_connect_timeout 2s;
+    proxy_read_timeout 80s;
+    proxy_pass_request_headers off;
+    proxy_set_header Host localhost;
+    proxy_set_header Content-Type $content_type;
+    proxy_set_header Authorization $http_authorization;
+    proxy_pass http://unix:/run/blitz-checksum.sock:/dav/.blitz-sha256-v1;
+}

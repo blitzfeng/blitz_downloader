@@ -96,6 +96,10 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-livedata-ktx:2.8.7")
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
+    implementation("com.google.crypto.tink:tink-android:1.18.0")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
     // ai-tag-suggestions 关键帧优选：免费、设备端处理、无用量计费；bundled 版本避免 unbundled
@@ -129,11 +133,14 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// 使用真实临时路径，避免 macOS 的 /var 别名被目录安全校验判为符号链接。
+tasks.withType<Test>().configureEach {
+    systemProperty("java.io.tmpdir", temporaryDir.canonicalPath)
+}
+
 if (diagnosticValidation) {
     val offline = gradle.startParameter.isOffline
     tasks.withType<Test>().configureEach {
-        // Windows 沙箱默认临时目录过长，原生 SQLite 可能无法创建数据库。
-        systemProperty("java.io.tmpdir", temporaryDir.absolutePath)
         if (offline) {
             systemProperty("robolectric.offline", "true")
             systemProperty("robolectric.dependency.dir", File(System.getProperty("user.home"),

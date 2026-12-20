@@ -156,6 +156,13 @@ class DownloadService : Service() {
                 if (meta.linkCollectFolderTag && meta.collectionType.isNotBlank()) {
                     tagRepo.ensureCollectFolderTagLinked(awemeId = item.id, folderName = meta.collectionType)
                 }
+                if (item.downloadImageUrls.isNotEmpty()) {
+                    val live = item.downloadImageVideoUrls.mapIndexedNotNull { index, url ->
+                        (index + 1).takeUnless { url.isNullOrBlank() }
+                    }
+                    getSharedPreferences("album_counts", MODE_PRIVATE).edit()
+                        .putString(item.id, (listOf(item.downloadImageUrls.size) + live).joinToString(",")).apply()
+                }
                 recordedIds += item.id
             }
 

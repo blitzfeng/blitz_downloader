@@ -98,6 +98,7 @@
             android:name=".download.DownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <activity android:name=".cloud.CloudActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".activity.MediaRecoveryActivity" android:exported="false" />
         <activity android:name=".activity.RecoveryAuthorPostsActivity" android:exported="false" />
         <service android:name=".service.MediaRecoveryService" android:exported="false" android:foregroundServiceType="dataSync" />
@@ -110,6 +111,8 @@
             android:name=".service.AiBatchAnalysisService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync" tools:node="merge" />
     </application>
 
 </manifest>

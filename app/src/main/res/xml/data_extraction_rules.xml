@@ -6,6 +6,8 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="blitz_openai_settings.xml" />
+        <exclude domain="sharedpref" path="cloud_queue.xml" />
+        <exclude domain="sharedpref" path="album_counts.xml" />
         <!-- TODO: Use <include> and <exclude> to control what is backed up.
         <include .../>
         <exclude .../>
@@ -13,5 +15,7 @@
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="blitz_openai_settings.xml" />
+        <exclude domain="sharedpref" path="cloud_queue.xml" />
+        <exclude domain="sharedpref" path="album_counts.xml" />
     </device-transfer>
 </data-extraction-rules>

@@ -31,7 +31,8 @@ import com.blitz.downloader.dialog.AllFilesAccessDialogFragment
 import com.blitz.downloader.dialog.GeminiApiKeyDialogFragment
 import com.blitz.downloader.dialog.AiPriorityDialogFragment
 import com.blitz.downloader.dialog.AiProviderDialogFragment
-import com.blitz.downloader.dialog.AiSettingsRow
+import com.blitz.downloader.cloud.CloudActivity
+import com.blitz.downloader.ui.SettingsRow
 import com.blitz.downloader.config.AiService
 import com.blitz.downloader.ui.theme.BlitzTheme
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -85,11 +86,17 @@ class SettingsFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        binding.cameraOrganizationEntry.setViewCompositionStrategy(
-            androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed,
-        )
+        binding.cloudEntry.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        binding.cloudEntry.setContent {
+            BlitzTheme {
+                SettingsRow(getString(R.string.settings_cloud_backup), getString(R.string.settings_cloud_backup_summary)) {
+                    startActivity(Intent(requireContext(), CloudActivity::class.java))
+                }
+            }
+        }
+        binding.cameraOrganizationEntry.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         binding.cameraOrganizationEntry.setContent {
-            com.blitz.downloader.ui.theme.BlitzTheme {
+            BlitzTheme {
                 com.blitz.downloader.dialog.CameraOrganizationEntry {
                     if (childFragmentManager.findFragmentByTag("camera_organization") == null) {
                         com.blitz.downloader.dialog.CameraOrganizationDialogFragment()
@@ -264,6 +271,7 @@ class SettingsFragment : Fragment() {
                 toast(getString(R.string.manage_restore_failed, event.message))
             SettingsEvent.RestoreNeedsFilePicker -> showRestoreDeniedHint()
             is SettingsEvent.NeedsAllFilesAccess -> showAllFilesAccessDialog(event.folder)
+            SettingsEvent.FolderVisibilityFailed -> toast(getString(R.string.settings_hide_failed))
             is SettingsEvent.FolderVisibilityChanged -> toast(
                 getString(
                     if (event.hidden) {
@@ -426,14 +434,14 @@ class SettingsFragment : Fragment() {
                         val state = if (config.validationError == null) {
                             getString(R.string.settings_ai_model_configured, config.model)
                         } else config.validationError.orEmpty()
-                        AiSettingsRow(getString(title), state) {
+                        SettingsRow(getString(title), state) {
                             AiProviderDialogFragment.show(this@SettingsFragment, service)
                         }
                         HorizontalDivider()
                     }
                     com.blitz.downloader.dialog.OpenAiAssetsRow()
                     HorizontalDivider()
-                    AiSettingsRow(
+                    SettingsRow(
                         getString(R.string.settings_ai_priority_title),
                         order.ifEmpty { getString(R.string.settings_ai_priority_need_keys) },
                     ) {
@@ -472,14 +480,20 @@ class SettingsFragment : Fragment() {
     private var pendingHideFolder: String? = null
 
     private fun onFolderRowClicked(folder: MediaFolder) {
-        val hidden = viewModel.folderVisibility.value[folder] ?: return
+        val state = viewModel.folderVisibility.value
+        val hidden = state[folder] ?: return
+        val partiallyHidden = folder == MediaFolder.IMAGES && state[MediaFolder.DIAGNOSTICS] != hidden
         // 取反即目标状态；开启方向缺权限时 ViewModel 会回 NeedsAllFilesAccess 事件
-        viewModel.setFolderHidden(folder, !hidden)
+        viewModel.setFolderHidden(folder, !hidden && !partiallyHidden)
     }
 
     private fun renderFolderVisibility(state: Map<MediaFolder, Boolean>) {
         binding.tvHideVideosSummary.setText(summaryFor(state[MediaFolder.VIDEOS]))
-        binding.tvHideImagesSummary.setText(summaryFor(state[MediaFolder.IMAGES]))
+        val images = state[MediaFolder.IMAGES]
+        binding.tvHideImagesSummary.setText(
+            if (images != state[MediaFolder.DIAGNOSTICS]) R.string.settings_hide_state_partial
+            else summaryFor(images),
+        )
     }
 
     private fun summaryFor(hidden: Boolean?): Int = when (hidden) {

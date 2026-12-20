@@ -1,7 +1,6 @@
 package com.blitz.downloader.dialog
 
 import android.os.Bundle
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -89,13 +88,5 @@ class AiProviderDialogFragment : ComposeDialogFragment() {
                 }
             }.show(host.childFragmentManager, REQUEST_KEY)
         }
-    }
-}
-
-@Composable
-fun AiSettingsRow(title: String, summary: String, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
-        Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

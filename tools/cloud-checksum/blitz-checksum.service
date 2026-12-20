@@ -1,0 +1,31 @@
+[Unit]
+Description=Blitz read-only SHA-256
+Requires=blitz-checksum.socket
+After=openlist.service
+[Service]
+User=openlist
+Group=openlist
+EnvironmentFile=/opt/blitz-checksum/account.env
+ExecStart=/usr/bin/python3 -I -B /opt/blitz-checksum/checksum.py
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=/var/lib/openlist
+ReadOnlyPaths=/data/blitz/BlitzDownloader
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+MemoryHigh=48M
+MemoryMax=64M
+CPUQuota=25%
+Nice=15
+IOWeight=10
+TasksMax=4
+LimitCORE=0

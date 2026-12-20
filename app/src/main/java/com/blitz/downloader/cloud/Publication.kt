@@ -1,0 +1,299 @@
+package com.blitz.downloader.cloud
+
+import java.io.File
+import java.io.IOException
+
+internal data class Version(val commit: Commit, val catalog: Catalog)
+internal data class History(val names: List<String>, val versions: List<Version>, val latestOnly: Boolean = false) {
+    val latest get() = versions.firstOrNull()
+    val skipped get() = names.size - versions.size
+    fun writable() {
+        if (latestOnly) {
+            val seq = names.map { it.substringBefore('-').toLongOrNull() }.sortedBy { it }
+            ensure(seq == List(names.size) { it + 1L } && (latest?.commit?.sequence ?: 0L) == names.size.toLong(),
+                "历史标记损坏或存在分叉，请检查版本")
+            latest?.commit?.parentVersionId?.let { parent ->
+                ensure(names.contains((names.size-1).toString() + "-" + parent + ".json"),"父版本不匹配")
+            }
+            return
+        }
+        ensure(names.size == versions.size, "存在损坏或不兼容版本，已停止发布，可从历史恢复")
+        var parent: String? = null
+        versions.asReversed().forEachIndexed { index, version ->
+            ensure(version.commit.sequence == index + 1L && version.commit.parentVersionId == parent,
+                "版本分叉，请先停止其他设备发布并检查历史")
+            parent = version.commit.versionId
+        }
+    }
+}
+
+internal class Publication(val dav: WebDav, val library: String) {
+    init { require(safeId.matches(library)) }
+    val base = "v1/$library/"
+    private fun names() = dav.list(base + "commits",true).filter { it.endsWith(".json") }.sorted()
+
+    fun history(latestOnly: Boolean = false): History {
+        val all = names()
+        val candidates = if (latestOnly) listOfNotNull(all.maxByOrNull { it.substringBefore('-').toLongOrNull() ?: 0L }) else all
+        val versions = candidates.mapNotNull { name ->
+            try {
+                require(name.matches(Regex("[0-9]+-[A-Za-z0-9_-]+\\.json")))
+                val commit = json.fromJson(dav.text(base + "commits/" + name),Commit::class.java)
+                commit.check()
+                require(commit.name == name && commit.libraryId == library)
+                val catalog = json.fromJson(dav.text(base + commit.catalog.path, commit.catalog.digest), Catalog::class.java)
+                catalog.check()
+                require(catalog.libraryId == library && catalog.versionId == commit.versionId)
+                Version(commit,catalog)
+            } catch (e: Problem) {
+                if (!e.reason.contains("校验") && !e.reason.contains("404") && !e.reason.contains("长度")) throw e
+                null
+            } catch (e: IOException) { throw e }
+            catch (_: RuntimeException) { null }
+        }.sortedByDescending { it.commit.sequence }
+        return History(all,versions,latestOnly)
+    }
+
+    private fun write(path: String, bytes: ByteArray): Ref {
+        val digest = bytes.inputStream().transfer()
+        dav.put(base + path,digest,bytes::inputStream)
+        return Ref(path,digest.size,digest.sha256)
+    }
+
+    private fun verify(ref: Ref, remote: RemoteInfo?, saved: Checkpoint?): Checkpoint? {
+        if (remote == null || remote.size != ref.size) return null
+        if (saved != null && saved.verified && saved.ref == ref &&
+            saved.strongTag != null && saved.strongTag == remote.strongTag) return saved
+        val read = dav.readObject(base + ref.path,limit = ref.size)
+        return if (read.digest == ref.digest) Checkpoint(ref,read.strongTag) else null
+    }
+
+    suspend fun publish(plan: Plan, scope: Scope, key: RecoveryKey?, before: History, dir: File,
+                approvedGaps: Set<String> = emptySet(), journal: TransferJournal? = null,
+                version: String = plan.catalog.versionId,
+                progress: (PublishProgress) -> Unit = {}): Commit {
+        ensure(!scope.needsRecoveryKey || key != null, "请先导入或回读恢复密钥")
+        require((plan.database != null) == scope.database && (scope.attachments || plan.diagnostics.isEmpty()))
+        plan.requireApproved(approvedGaps)
+        before.writable()
+        require(plan.catalog.libraryId == library)
+        val prefix = "versions/$version/"
+        val old = before.latest
+        val refs = (old?.catalog?.items.orEmpty().flatMap { it.files() }.map { it.ref } +
+            old?.commit?.diagnosticImages.orEmpty()).associateBy { it.sha256 to it.path.substringAfterLast('.') }
+        val resolved = mutableMapOf<String,Member>()
+        val saved = plan.unique.mapNotNull { src ->
+            journal?.media(src.member)?.let { src.member.path to it }
+        }.toMap()
+        val privateSizes = buildMap {
+            plan.database?.let { put("database",it.length()) }
+            plan.texts.forEach { (i,d) -> put("attachment-$i",d.digest.size) }
+        }
+        val completed = privateSizes.filterKeys { journal?.privateFile(it)?.verified == true }
+        val meter = TransferMeter(plan.bytes,saved.size + completed.size,
+            saved.values.sumOf { it.ref.size } + completed.values.sum(),progress)
+        val queue = TransferQueue(dav,base,meter)
+        fun candidate(m: Member): Ref {
+            val previous = (saved[m.path]?.ref ?: refs[m.sha256 to m.path.substringAfterLast('.')])?.takeIf {
+                it.digest == m.ref.digest && it.path.substringAfterLast('.') == m.path.substringAfterLast('.')
+            }
+            val result = m.copy(path = previous?.path ?: m.path)
+            result.check()
+            return result.ref
+        }
+        // 只有同一未完成版本的索引仍在且通过服务端校验时，才合并检查点复核和发布前检查。
+        val indexPath = prefix + "catalog.json"
+        val priorIndex = journal?.privateFile("catalog")?.takeIf { it.verified && it.ref.path == indexPath }
+        val resume = priorIndex != null && dav.hashes(listOf(base + indexPath))?.single() == priorIndex.ref.digest
+        val deferred = mutableMapOf<Ref,Checkpoint>()
+        val (pending, cached) = plan.unique.partition { it.member.path !in saved }
+        meter.emit("上传与校验中",true)
+        data class MediaTask(val source: Source, val ref: Ref, val queried: Boolean, val remote: Digest?)
+        for (items in listOf(pending,cached)) {
+            if (resume && items === cached) {
+                for (src in items) {
+                    val m = src.member
+                    val ref = candidate(m)
+                    deferred[ref] = saved.getValue(m.path)
+                    resolved[m.path] = m.copy(path = ref.path)
+                }
+                continue
+            }
+            var processed = 0
+            queue.process<MediaTask>(items.size,produce = {
+                for (batch in items.asSequence().chunked(32)) {
+                    val paths = batch.map { candidate(it.member) }
+                    val hashes = dav.hashes(paths.map { base + it.path })
+                    for ((i,src) in batch.withIndex()) {
+                        send(MediaTask(src,paths[i],hashes != null,hashes?.get(i)))
+                    }
+                }
+            },send = { task,worker ->
+                val (src,ref,queried,digest) = task
+                val m = src.member
+                val existing: Checkpoint?
+                val missing: Boolean
+                if (queried) {
+                    missing = digest == null
+                    existing = if (digest == ref.digest) Checkpoint(ref,null) else null
+                } else {
+                    val remote = dav.stat(base + ref.path)
+                    missing = remote == null
+                    existing = verify(ref,remote,saved[m.path])
+                }
+                if (existing != null) Receipt(ref,existing) else {
+                    val target = if (missing) ref else m.ref.copy(path =
+                        m.path.substringBeforeLast('.') + "-" + id() + "." + m.path.substringAfterLast('.'))
+                    queue.upload(target,src.open,checkedMissing = missing,worker = worker)
+                }
+            }) { task,checked ->
+                val m = task.source.member
+                journal?.save(m.path,checked)
+                resolved[m.path] = m.copy(path = checked.ref.path)
+                if (items === cached) meter.emit("复核云端原件 ${++processed}/${items.size}")
+                else meter.finish(m.size)
+            }
+        }
+        fun resolve(m: Member) = resolved[m.path]?.let { m.copy(path = it.path) } ?: m
+        val catalog = plan.catalog.copy(versionId = version,items = plan.catalog.items.map {
+            it.copy(members = it.members.map(::resolve), cover = it.cover?.let(::resolve))
+        })
+        catalog.check()
+        val verified = resolved.values.map { it.ref }.toSet()
+        val cloudOnly = catalog.items.filter { it.cloudOnly }.flatMap { it.files() }.map { it.ref }.distinct() - verified
+        for (batch in cloudOnly.chunked(32)) {
+            val hashes = dav.hashes(batch.map { base + it.path })
+            for ((i,ref) in batch.withIndex()) {
+                if (hashes == null) dav.read(base + ref.path,ref.digest)
+                else ensure(hashes[i] == ref.digest,"仅云端原件校验失败，保留旧版")
+            }
+        }
+        val mappings = plan.sources.map { (work, sources) ->
+            Mapping(work,sources.map { it.original },sources.map { resolve(it.member) })
+        }
+        val catalogBytes = json.toJson(catalog).toByteArray()
+        ensure(catalogBytes.size <= 16777216, "索引超过 16 MiB")
+        val indexDigest = catalogBytes.inputStream().transfer()
+        val index = when {
+            resume -> {
+                if (priorIndex!!.ref.digest != indexDigest) journal.conflict()
+                priorIndex.ref
+            }
+            journal != null && dav.size(base + indexPath) != null -> {
+                val remote = dav.hashes(listOf(base + indexPath))
+                val actual = if (remote == null) dav.read(base + indexPath,limit = indexDigest.size) else remote.single()
+                if (actual != indexDigest) journal.conflict()
+                Ref(indexPath,indexDigest.size,indexDigest.sha256)
+            }
+            else -> write(indexPath,catalogBytes)
+        }
+        journal?.savePrivate("catalog",Checkpoint(index,null))
+        data class PrivateFile(val slot: String, val name: String, val file: File, val expected: Digest? = null)
+        data class Pending(val file: PrivateFile, val path: String, val prior: Checkpoint?)
+        data class Checked(val pending: Pending, val queried: Boolean, val digest: Digest?)
+        suspend fun encrypted(files: List<PrivateFile>, label: String): Map<String,Ref> {
+            val results = mutableMapOf<String,Ref>()
+            val remaining = files.mapNotNull { f ->
+                val prior = journal?.privateFile(f.slot)
+                val path = prior?.ref?.path ?: prefix + f.name
+                require(if (f.slot.startsWith("attachment-")) path.startsWith(prefix + "attachments/") else path == prefix + f.name)
+                if (resume && prior?.verified == true) {
+                    results[f.slot] = prior.ref
+                    deferred[prior.ref] = prior
+                    null
+                } else Pending(f,path,prior)
+            }.sortedBy { it.prior?.verified == true }
+            if (remaining.isEmpty()) return results
+            fun showProgress() = meter.phase("$label ${results.size}/${files.size}")
+            showProgress()
+            queue.process<Checked>(remaining.size,produce = {
+                for (batch in remaining.asSequence().chunked(32)) {
+                    val hashes = dav.hashes(batch.map { base + it.path })
+                    batch.forEachIndexed { i,item -> send(Checked(item,hashes != null,hashes?.get(i))) }
+                }
+            },send = { item,worker ->
+                val (f,path,prior) = item.pending
+                if (item.queried && item.digest != null) {
+                    if (prior == null || item.digest != prior.ref.digest) {
+                        journal?.conflict() ?: throw Problem("加密文件路径已被占用")
+                    }
+                    return@process Receipt(prior.ref,Checkpoint(prior.ref,null))
+                }
+                if (!item.queried && prior != null) {
+                    val remote = dav.stat(base + path)
+                    if (remote != null) {
+                        val checked = verify(prior.ref,remote,prior) ?: requireNotNull(journal).conflict()
+                        return@process Receipt(prior.ref,checked)
+                    }
+                } else if (!item.queried && journal != null && f.name == "restore.enc" && dav.size(base + path) != null) {
+                    journal.conflict()
+                }
+                val temp = File.createTempFile("encrypted-",null,dir)
+                try {
+                    val source = requireNotNull(key).encrypt(f.file,temp,base + path,dav.guard)
+                    if (f.expected != null) ensure(source == f.expected,"附件已变化，请重试")
+                    val digest = temp.digest()
+                    val ref = Ref(path,digest.size,digest.sha256)
+                    // PUT 前落盘随机密文的摘要，断线后先核对是否已写入。
+                    journal?.savePrivate(f.slot,Checkpoint(ref,null,verified = false))
+                    queue.upload(ref,temp::inputStream,checkedMissing = item.queried || prior != null,worker = worker)
+                } finally { temp.delete() }
+            }) { item,checked ->
+                val f = item.pending.file
+                journal?.savePrivate(f.slot,checked)
+                results[f.slot] = checked.ref
+                showProgress()
+                if (f.slot !in completed) privateSizes[f.slot]?.let(meter::finish)
+            }
+            return results
+        }
+        val db = plan.database?.let {
+            encrypted(listOf(PrivateFile("database","database.enc",it)),"上传加密数据库").getValue("database")
+        }
+        val privateRefs = encrypted(plan.texts.map { (i,d) ->
+            PrivateFile("attachment-$i","attachments/" + id() + ".enc",d.file,d.digest)
+        },"上传加密诊断文本")
+        val attachments = plan.diagnostics.mapIndexed { i,d ->
+            val ref = d.image?.let { resolve(it).ref } ?: privateRefs.getValue("attachment-$i")
+            AttachmentMap(d.uuid,d.work,d.name,ref)
+        }
+        val map = if (scope.needsRecoveryKey)
+            RestoreMap(1,library,version,scope,db?.let { 43 },db,mappings,attachments) else null
+        val restore = if (map != null) {
+            val plain = File(dir,"mapping")
+            plain.writeText(json.toJson(map))
+            val slot = "restore-" + plain.digest().sha256
+            encrypted(listOf(PrivateFile(slot,"restore.enc",plain)),"上传加密恢复清单").getValue(slot)
+        } else null
+        val commit = Commit(1,library,version,(old?.commit?.sequence ?: 0L)+1,old?.commit?.versionId,
+            System.currentTimeMillis(),scope,index,db,restore,attachments.filter { it.encrypted }.map { it.ref },key?.keyId,
+            attachments.filterNot { it.encrypted }.map { it.ref }.ifEmpty { null })
+        commit.check()
+        map?.check(commit,catalog)
+        val dependencies = (catalog.items.flatMap { it.files() }.map { it.ref } + commit.diagnosticImages.orEmpty() +
+            listOfNotNull(index,db,restore) + commit.attachments).distinct()
+        var inspected = 0
+        for (batch in dependencies.chunked(32)) {
+            meter.emit("发布前检查 ${inspected+1}/${dependencies.size}")
+            val hashes = dav.hashes(batch.map { base + it.path })
+            for ((i,ref) in batch.withIndex()) {
+                val prior = deferred[ref]
+                val valid = when {
+                    hashes != null -> hashes[i] == ref.digest
+                    prior != null -> verify(ref,dav.stat(base + ref.path),prior) != null
+                    else -> dav.size(base + ref.path) == ref.size
+                }
+                if (!valid && prior != null) journal!!.retryChecks()
+                ensure(valid,"发布前文件校验失败，保留旧版")
+                inspected++
+            }
+        }
+        meter.emit("正在发布备份版本")
+        val current = history(latestOnly = true)
+        ensure(current.names == before.names && current.latest?.commit == old?.commit,
+            "发布设备已更改，请检查版本再接管")
+        write("commits/" + commit.name,json.toJson(commit).toByteArray())
+        ensure(names() == (before.names + commit.name).sorted(), "检测到同时发布，请停止并检查版本")
+        return commit
+    }
+}

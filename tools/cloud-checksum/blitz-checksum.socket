@@ -1,0 +1,10 @@
+[Unit]
+Description=Blitz checksum local socket
+[Socket]
+ListenStream=/run/blitz-checksum.sock
+SocketUser=www-data
+SocketMode=0600
+RemoveOnStop=true
+Backlog=8
+[Install]
+WantedBy=sockets.target

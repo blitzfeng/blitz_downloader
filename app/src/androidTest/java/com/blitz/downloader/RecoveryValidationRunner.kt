@@ -21,6 +21,12 @@ class RecoveryValidationRunner : AndroidJUnitRunner() {
 }
 
 class RecoveryValidationApp : BlitzApp() {
+    @Volatile internal var cloudFixture: Interceptor? = null
+    internal override fun cloudClient(account: com.blitz.downloader.cloud.Account, guard: () -> Unit): com.blitz.downloader.cloud.WebDav {
+        require(account.root().host == "example.invalid")
+        return com.blitz.downloader.cloud.WebDav(account,OkHttpClient.Builder().addInterceptor(checkNotNull(cloudFixture)),guard)
+    }
+
     @Volatile var fixturePreferenceProvider: com.blitz.downloader.llm.LlmProvider? = null
     override val aiPreferenceRepository by lazy {
         val db = Room.inMemoryDatabaseBuilder(this, com.blitz.downloader.data.db.AppDatabase::class.java).build()

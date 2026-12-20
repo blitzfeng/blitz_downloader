@@ -1,0 +1,368 @@
+package com.blitz.downloader.cloud
+
+import android.content.Intent
+import android.os.Bundle
+import android.text.format.Formatter
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.unit.dp
+import com.blitz.downloader.BlitzApp
+import com.blitz.downloader.ui.theme.BlitzTheme
+import kotlinx.coroutines.*
+import java.io.File
+import java.text.DateFormat
+
+class CloudActivity : ComponentActivity() {
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        setContent {
+            BlitzTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    Column(Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState())
+                        .padding(16.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
+                            Text("网盘备份与恢复",Modifier.weight(1f),style = MaterialTheme.typography.titleLarge)
+                            TextButton(onClick = { finish() }) { Text("关闭") }
+                        }
+                        CloudPanel(application as BlitzApp) {
+                            val launch = packageManager.getLaunchIntentForPackage(packageName)!!
+                            startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                            finishAffinity()
+                            android.os.Process.killProcess(android.os.Process.myPid())
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Hint(text: String) = Text(text,style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+internal fun Choice(text: String, enabled: Boolean, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = enabled) { change(!checked) },
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(text,Modifier.weight(1f))
+        Switch(checked,change,enabled = enabled)
+    }
+}
+
+internal fun date(ms: Long) = if (ms == 0L) "暂无" else DateFormat.getDateTimeInstance().format(java.util.Date(ms))
+
+@Composable
+internal fun KeyPicker(allowNew: Boolean, onKey: (RecoveryKey?) -> Unit) {
+    val resolver = LocalContext.current.contentResolver
+    var pending by remember { mutableStateOf<RecoveryKey?>(null) }
+    var message by remember { mutableStateOf("离线保管密钥，网盘密码无法替代。丢失后只能恢复公开索引中的原件。") }
+    val save = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) runCatching {
+            checkNotNull(resolver.openOutputStream(uri,"wt")).use { it.write(pending!!.export().toByteArray()) }
+            message = "已导出，请从离线存储重新选取同一文件确认"
+        }.onFailure { message = "密钥保存失败，请重新导出" }
+    }
+    val read = rememberLauncherForActivityResult(OpenDocument()) { uri ->
+        if (uri != null) runCatching {
+            val out = java.io.ByteArrayOutputStream()
+            checkNotNull(resolver.openInputStream(uri)).use { it.transfer(out,128) }
+            val key = RecoveryKey.parse(out.toString("UTF-8"))
+            require(pending == null || pending!!.export() == key.export())
+            onKey(key)
+            pending = null
+            message = "已确认密钥编号 " + key.keyId
+        }.onFailure { message = "密钥不匹配，请重新选取"; onKey(null) }
+    }
+    Hint(message)
+    if (allowNew) TextButton(onClick = {
+        onKey(null)
+        pending = RecoveryKey.generate()
+        save.launch("Blitz-" + pending!!.keyId + ".key")
+    }) { Text("生成并离线导出新密钥") }
+    OutlinedButton(onClick = { read.launch(arrayOf("*/*")) }) { Text("导入或回读恢复密钥") }
+}
+
+private data class Preview(val text: String, val head: String?, val review: List<String>,
+    val gaps: List<MediaGap>, val canPublish: Boolean)
+
+@Composable
+private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
+    val store = remember { CloudStore(app) }
+    val prefs = store.prefs
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(true) }
+    var message by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var auto by remember { mutableStateOf(false) }
+    var wifi by remember { mutableStateOf(true) }
+    var charging by remember { mutableStateOf(false) }
+    var database by remember { mutableStateOf(false) }
+    var attachments by remember { mutableStateOf(false) }
+    var summary by remember { mutableStateOf(false) }
+    var key by remember { mutableStateOf<RecoveryKey?>(null) }
+    var tested by remember { mutableStateOf<Account?>(null) }
+    var libraries by remember { mutableStateOf(emptyList<String>()) }
+    var library by remember { mutableStateOf("") }
+    var saved by remember { mutableStateOf(prefs.contains("generation")) }
+    var remembered by remember { mutableStateOf(false) }
+    var activeAttachments by remember { mutableStateOf(false) }
+    var activeAccount by remember { mutableStateOf<Account?>(null) }
+    var filledPassword by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    var action by remember { mutableStateOf(store.action()) }
+    fun size(n: Long) = Formatter.formatFileSize(app,n)
+    fun runJob(block: suspend () -> Unit) {
+        busy = true
+        message = ""
+        scope.launch {
+            try { block() } catch (e: Exception) { message = e.display() } finally { busy = false }
+        }
+    }
+    LaunchedEffect(Unit) {
+        try {
+            val (config, connection) = withContext(Dispatchers.IO) { store.config() to store.testedAccount() }
+            activeAccount = config?.account
+            activeAttachments = config?.scope?.attachments == true
+            remembered = connection != null
+            (connection ?: activeAccount)?.let {
+                address = it.address
+                user = it.user
+                password = it.password
+                filledPassword = true
+            }
+            if (config != null && (connection == null || connection.destination() == config.account.destination())) {
+                auto = config.auto
+                wifi = config.wifi
+                charging = config.charging
+                database = config.scope.database
+                attachments = config.scope.attachments
+                summary = config.scope.summary
+                key = config.recovery?.let(RecoveryKey::parse)
+            }
+        } catch (_: Exception) {
+            remembered = true
+            message = "无法读取本机连接信息，请清除授权并重新连接"
+        } finally { busy = false }
+        while (isActive) {
+            action = store.action()
+            val state = prefs.getString("state","等待备份").orEmpty()
+            val transfer = buildString {
+                if (action != BackupAction.PAUSE || !state.startsWith("上传") && !state.startsWith("处理加密")) return@buildString
+                append("本轮已上传 ${prefs.getInt("uploaded",0)} 个文件 · ${size(prefs.getLong("sent",0))}\n")
+                val elapsed = android.os.SystemClock.elapsedRealtime() - prefs.getLong("measured",0)
+                val speed = prefs.getLong("speed",0)
+                if (elapsed in 0..3000 && speed > 0) {
+                    append(size(speed) + "/秒")
+                    val eta = prefs.getLong("eta",-1)
+                    if (eta > 0) append(if (eta < 60) " · 预计还需 $eta 秒" else " · 预计还需 ${(eta+59)/60} 分钟")
+                    append("\n")
+                }
+            }
+            val verification = if (action != BackupAction.PAUSE) "" else when (prefs.getString("checksumMode",null)) {
+                "server" -> "服务端 SHA-256 校验\n"
+                "readback" -> {
+                    val reason = prefs.getString("checksumFailure","服务暂不可用")
+                    val delay = prefs.getInt("checksumDelay",30)
+                    val left = delay - (System.currentTimeMillis()-prefs.getLong("checksumTime",0))/1000
+                    val retry = if (left > 0) "${left.coerceAtMost(delay.toLong())} 秒后重试" else "下批重试"
+                    "手机回读校验 · $reason · $retry\n"
+                }
+                else -> ""
+            }
+            status = state + "\n" + verification + transfer +
+                "已核验 " + prefs.getInt("files",0) + "/" + prefs.getInt("count",0) + " 个文件 · " +
+                size(prefs.getLong("bytes",0)) + " / " + size(prefs.getLong("total",0)) +
+                "\n最近成功 " + date(prefs.getLong("success",0))
+            delay(500)
+        }
+    }
+    val active = activeAccount
+    val usingActive = active != null && active.address == address.trim() &&
+        active.user == user.trim() && active.password == password
+    Text(if (saved) status else "云备份已关闭")
+    if (saved) {
+        if (activeAttachments) Hint("当前备份包含 AI 诊断附件。新版本的诊断图片可由有权限的网盘账号直接读取，历史密文保持不变。")
+        Hint("继续时会重新扫描本机，优先备份未完成的原件。单个文件未传完时需从头重传。")
+        if (!usingActive) Hint("下方连接与当前备份配置不同。后台任务和立即备份仍使用原配置，确认开始备份后才会切换。")
+        TextButton(enabled = !busy,onClick = {
+            val expected = action
+            runJob { action = withContext(Dispatchers.IO) { store.perform(expected) } }
+        }) { Text(action.label) }
+    }
+    if (saved || remembered) {
+        TextButton(enabled = !busy,onClick = {
+            runJob {
+                withContext(Dispatchers.IO) { store.save(null) }
+                saved = false
+                remembered = false
+                activeAccount = null
+                tested = null
+                address = ""
+                user = ""
+                password = ""
+                filledPassword = false
+                key = null
+                auto = false
+                wifi = true
+                charging = false
+                database = false
+                attachments = false
+                summary = false
+                message = "已清除本机授权，网盘文件仍保留"
+            }
+        }) { Text(if (saved) "关闭并清除本机授权" else "清除已保存的连接") }
+    }
+    Hint("预览和恢复期间请保留此页面。确认开始备份后可切到后台或锁屏，上传进度可回到这里查看。")
+    Hint("普通账号的 WebDAV 根目录，例如 https://example.org/dav/。测试会读取目录，并写入或校验一个不含个人内容的小文件。")
+    Hint(if (filledPassword && tested == null) "已回填上次保存的连接。请重新测试以查看备份库。"
+        else "测试成功后，地址、账号和密码会加密保存在本机。测试不会启动备份。")
+    @Composable fun field(label: String, value: String, secret: Boolean = false, change: (String) -> Unit) {
+        OutlinedTextField(value,{
+            if (it == value) return@OutlinedTextField
+            tested = null
+            message = ""
+            if (!secret && filledPassword) password = ""
+            filledPassword = false
+            change(it)
+        },Modifier.fillMaxWidth(),enabled = !busy,
+            label = { Text(label) }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text),
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None)
+    }
+    field("HTTPS WebDAV 地址",address) { address = it }
+    field("普通账号",user) { user = it }
+    field("密码",password,true) { password = it }
+    Button(enabled = !busy,onClick = {
+        tested = null
+        runJob {
+            ensure(address.isNotBlank() && user.isNotBlank(), "请填写 WebDAV 地址和普通账号")
+            ensure(password.isNotEmpty(), "请填写密码。更改地址或账号后需重新输入密码")
+            val account = Account(address.trim(),user.trim(),password)
+            libraries = store.testAndRemember(account)
+            remembered = true
+            if (active != null && account.destination() != active.destination()) {
+                key = null
+                auto = false
+                database = false
+                attachments = false
+                summary = false
+            }
+            library = libraries.firstOrNull() ?: id()
+            tested = account
+            filledPassword = true
+            message = "连接成功，已加密保存到本机。" + if (libraries.isEmpty()) "未发现备份库" else "请选择备份库"
+        }
+    }) { Text("测试读写连接") }
+    if (message.isNotBlank()) Text(message)
+    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    val account = tested
+    if (account != null) {
+        libraries.forEach { lib ->
+            TextButton(enabled = !busy,onClick = { library = lib }) { Text((if (lib == library) "✓ " else "") + lib) }
+        }
+        key(account,library) {
+            val pub = remember { Publication(app.cloudClient(account) {},library) }
+            if (libraries.isNotEmpty()) RestorePanel(app,pub,busy,{ busy = it },restart)
+            Text("备份范围",style = MaterialTheme.typography.titleLarge)
+            Hint("原始媒体、封面和网页索引由有权限的网盘账号直接读取。本机删除不清理云端。文件级续传，未完成文件重传，单文件上限 2 GiB。回读核验会消耗下行流量。")
+            Choice("加密数据库（含全库历史）",!busy,database) { database = it }
+            Choice("AI 诊断附件（图片明文，文本加密）",!busy,attachments) { attachments = it }
+            if (attachments) Hint("有网盘读取权限的人可以查看诊断原图、截图和参考图。相同图片只传一次，问答、诊断记录和恢复清单仍加密。")
+            Choice("允许网页显示已有 AI 摘要",!busy,summary) { summary = it }
+            val selection = Scope(database,attachments,summary)
+            val secret = key.takeIf { selection.needsRecoveryKey }
+            val needsKey = selection.needsRecoveryKey && secret == null
+            if (selection.needsRecoveryKey) {
+                if (needsKey) Hint("可先预览文件与容量。首次备份请生成密钥并回读确认，已有密钥可直接导入。")
+                else secret?.let { Hint("当前密钥编号 " + it.keyId) }
+                KeyPicker(true) { key = it }
+            }
+            Choice("自动备份",!busy,auto) { auto = it }
+            Choice("仅 Wi-Fi",!busy,wifi) { wifi = it }
+            Choice("仅充电",!busy,charging) { charging = it }
+            var preview by remember(selection,auto,wifi,charging) { mutableStateOf<Preview?>(null) }
+            var allowGaps by remember(preview) { mutableStateOf(false) }
+            var accepted by remember(preview,secret) { mutableStateOf(false) }
+            Button(enabled = !busy,onClick = {
+                runJob {
+                    preview = null
+                    accepted = false
+                    allowGaps = false
+                    val context = currentCoroutineContext()
+                    preview = withContext(Dispatchers.IO) {
+                        val dir = File(store.root,"preview-" + id()).apply { mkdirs() }
+                        try {
+                            val history = pub.history(latestOnly = true)
+                            history.writable()
+                            val plan = CloudSnapshot(app).scan(dir,library,selection,history.latest?.catalog,
+                                scanning = { n,total ->
+                                    if (n % 50 == 0) scope.launch { message = "正在核对作品 $n/$total…" }
+                                }) { context.ensureActive() }
+                            val previous = (history.latest?.catalog?.items.orEmpty().flatMap { it.files() }.map { it.ref } +
+                                history.latest?.commit?.diagnosticImages.orEmpty()).map { it.sha256 to it.path.substringAfterLast('.') }.toSet()
+                            val delta = plan.bytes - plan.unique.filter {
+                                (it.member.sha256 to it.member.path.substringAfterLast('.')) in previous
+                            }.sumOf { it.member.size }
+                            Preview("本机可备份 ${plan.sources.size} 部作品，共 " + plan.count + " 个文件（图片已去重），" + size(plan.bytes) + "。预计新增 " + size(delta) +
+                                "，另计索引和加密开销。网盘剩余容量未知。",history.latest?.commit?.versionId,
+                                plan.review, plan.gaps, plan.gaps.isEmpty() || plan.sources.isNotEmpty() || database)
+                        } finally { dir.deleteRecursively() }
+                    }
+                    message = "预览完成"
+                }
+            }) { Text("预览文件与容量") }
+            preview?.let { p ->
+                Text(p.text)
+                if (p.gaps.isNotEmpty()) {
+                    Text("${p.gaps.size} 部作品缺件", style = MaterialTheme.typography.titleMedium)
+                    p.gaps.forEach { Hint(it.description) }
+                    Hint("缺件作品整部跳过，保留本机记录和云端旧版。补齐后再备份会自动重新核对。" +
+                        if (database) "加密数据库仍包含这些记录。" else "")
+                    if (!p.canPublish) Text("没有可备份的本机作品，请先补齐原件。")
+                    else Choice("允许跳过上述缺件，继续备份其余内容", !busy, allowGaps) { allowGaps = it }
+                }
+                if (p.review.isNotEmpty()) {
+                    var expanded by remember(p) { mutableStateOf(false) }
+                    TextButton(onClick = { expanded = !expanded }) {
+                        Text(if (expanded) "收起旧图集清单" else "查看 ${p.review.size} 部缺少总数记录的旧图集")
+                    }
+                    Hint("请核对旧图集的尾图与实况成员，缺少总数记录的图集仍会备份。")
+                    if (expanded) Hint(p.review.joinToString())
+                }
+                if (needsKey) Hint("尚未确认恢复密钥。请在上方导入或回读密钥后再开始备份。")
+                Choice("已核对范围和图集，确认其他发布设备已停止",!busy && !needsKey,accepted) { accepted = it }
+                Button(enabled = !busy && !needsKey && accepted && p.canPublish && (p.gaps.isEmpty() || allowGaps),onClick = {
+                    runJob {
+                        withContext(Dispatchers.IO) {
+                            store.save(Config(account,library,selection,secret?.export(),auto,wifi,charging,
+                                approvedGaps = p.gaps.map { it.signature }.toSet()),p.head)
+                        }
+                        saved = true
+                        action = store.action()
+                        activeAccount = account
+                        activeAttachments = selection.attachments
+                        remembered = false
+                        preview = null
+                        message = "已保存并安排备份，进度见页首"
+                    }
+                }) { Text("确认并开始备份") }
+            }
+        }
+    }
+}

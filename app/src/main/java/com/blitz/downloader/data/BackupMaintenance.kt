@@ -72,7 +72,7 @@ class BackupMaintenance(
         block()
     }
 
-    suspend fun restore(block: () -> Unit) = mutex.withLock {
+    suspend fun restore(block: suspend () -> Unit) = mutex.withLock {
         check(!restoring) { "数据库正在恢复" }
         block()
         // 成功后等待进程重启，禁止再从旧 Repository 备份。

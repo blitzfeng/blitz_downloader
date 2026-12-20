@@ -6,16 +6,18 @@ import android.graphics.BitmapFactory
 import android.os.Environment
 import android.util.AtomicFile
 import com.blitz.downloader.config.AppSettings
+import com.blitz.downloader.download.BatchDownloadCoordinator
 import com.blitz.downloader.llm.*
 import com.blitz.downloader.llm.providers.DiagnosticProtocol
 import java.io.File
 
 internal object DiagnosticStorage {
+    const val SUBDIR = "${BatchDownloadCoordinator.RELATIVE_DOWNLOAD_SUBDIR}/ai-diagnostics"
     const val notice = "分析原图、参考图、规则、问答和纠正将长期保存在 Download/bDouyin/ai-diagnostics/。有权限的其他应用或用户可读。图片会占用空间，可在诊断设置预览和清理。"
     // 先解析系统提供的根目录别名，后续仍由归档器拒绝诊断目录内的链接。
     fun root(c: Context) = if (c.packageName.endsWith(".recoveryvalidation")) File(c.cacheDir.canonicalFile,"diagnostic-tests")
         else File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).canonicalFile,
-            "bDouyin/ai-diagnostics/analyses")
+            "$SUBDIR/analyses")
     fun archive(c: Context) = DiagnosticArchive(root(c),File(c.noBackupFilesDir.canonicalFile,"diagnostic-proof"))
     fun file(c: Context,id: String,name: String): AtomicFile {
         require(java.util.UUID.fromString(id).toString() == id)

@@ -89,11 +89,14 @@ class RecoveryDocumentsTest {
         val context = object : ContextWrapper(app) { override fun getContentResolver() = docs }
         var grant: Uri? = Docs.buildTreeDocumentUri(authority,fixture.rootId)
         val access = RecoveryMediaAccess(context,fixtureStorage = File(app.cacheDir,"unmounted-fixture"), documentTree = { grant })
-        val sample = InstrumentationRegistry.getInstrumentation().context.assets.open("video-tap.mp4").use { it.readBytes() }
+        val sample = InstrumentationRegistry.getInstrumentation().context.assets.open("recovery-pattern.mp4").use { it.readBytes() }
         val video = File(root,"videos/example.mp4").also { it.parentFile!!.mkdir(); it.writeBytes(sample) }
         val path = RecoveryNames.root + "/videos/example.mp4"
         assertEquals(video.length(),access.list(RecoveryNames.root + "/videos").single().size)
         assertArrayEquals(sample,access.stream(path).use { it.readBytes() })
+        val cloud = com.blitz.downloader.cloud.CloudSnapshot(app.applicationContext as com.blitz.downloader.BlitzApp, access)
+        val source = cloud.source(path,1,"video")
+        assertArrayEquals(sample,source.open().use { it.readBytes() })
         val videoUri = access.uri(path)
         assertTrue(com.blitz.downloader.util.VideoFrameExtractor.analysisCover(context, null, videoUri)!!.isNotEmpty())
         assertTrue(com.blitz.downloader.util.VideoFrameExtractor.extract(context, videoUri, null).isNotEmpty())
@@ -138,7 +141,7 @@ class RecoveryDocumentsTest {
             val manifest = File(root,"recovery-backups/operation/batch/recovery-manifest.json")
             assertTrue(manifest.isFile)
             val dbFile = File(manifest.parentFile,"blitz_downloader.db")
-            assertEquals(36, DatabaseSnapshot.validate(dbFile).version)
+            assertEquals(db.openHelper.readableDatabase.version, DatabaseSnapshot.validate(dbFile).version)
             val moved = File(manifest.parentFile,"moved-fixture.db")
             assertTrue(dbFile.renameTo(moved))
             assertTrue(runCatching { backup.verify(published) }.isFailure)
@@ -160,6 +163,7 @@ class RecoveryDocumentsTest {
             assertTrue(video.isFile && !duplicate.exists())
             assertNull(dao.file(session, duplicatePath))
             grant = null
+            assertTrue(runCatching { source.open().close() }.exceptionOrNull() is SecurityException)
             assertTrue(runCatching { access.stream(path).close() }.exceptionOrNull() is SecurityException)
             assertFalse(access.definitelyMissing(path))
             assertTrue(video.isFile)

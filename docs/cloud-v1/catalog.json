@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "libraryId": "demo",
+  "versionId": "v1",
+  "authors": [
+    {
+      "key": "a1",
+      "name": "小明"
+    },
+    {
+      "key": "a2",
+      "name": "小明"
+    }
+  ],
+  "tags": [
+    {
+      "key": "legacyA",
+      "name": "旧标签"
+    }
+  ],
+  "items": [
+    {
+      "id": "local-1",
+      "authorKey": "a1",
+      "tagKeys": [
+        "legacyA"
+      ],
+      "type": "image",
+      "title": "散步",
+      "downloadedAtMs": null,
+      "publishedAtSec": null,
+      "diggCount": null,
+      "liked": false,
+      "collected": true,
+      "cloudOnly": false,
+      "cover": null,
+      "members": [
+        {
+          "ordinal": 1,
+          "role": "image",
+          "path": "media/cc/cc292b92ce7f10f2e4f727ecdf4b12528127c51b6ddf6058e213674603190d06.jpg",
+          "size": 6,
+          "sha256": "cc292b92ce7f10f2e4f727ecdf4b12528127c51b6ddf6058e213674603190d06"
+        },
+        {
+          "ordinal": 1,
+          "role": "live",
+          "path": "media/0b/0b010eae9bc95b78aa75a217599ee15021de1a1b95ba2ff5072d2346bcb9c870.mp4",
+          "size": 5,
+          "sha256": "0b010eae9bc95b78aa75a217599ee15021de1a1b95ba2ff5072d2346bcb9c870"
+        },
+        {
+          "ordinal": 2,
+          "role": "image",
+          "path": "media/5b/5bb21ac469b5e7df4e17899d4aae0adfb430f0f0b336a2242ef1a22d25bd2e53.jpg",
+          "size": 6,
+          "sha256": "5bb21ac469b5e7df4e17899d4aae0adfb430f0f0b336a2242ef1a22d25bd2e53"
+        }
+      ],
+      "summary": null
+    },
+    {
+      "id": "10002",
+      "authorKey": "a2",
+      "tagKeys": [
+        "legacyA"
+      ],
+      "type": "video",
+      "title": "散步",
+      "downloadedAtMs": null,
+      "publishedAtSec": null,
+      "diggCount": null,
+      "liked": false,
+      "collected": true,
+      "cloudOnly": true,
+      "cover": null,
+      "members": [
+        {
+          "ordinal": 1,
+          "role": "video",
+          "path": "media/81/817671e191f0b3998517e8c9bca087765df019d30ddd5949f7230c39978e1ff4.mp4",
+          "size": 6,
+          "sha256": "817671e191f0b3998517e8c9bca087765df019d30ddd5949f7230c39978e1ff4"
+        }
+      ],
+      "summary": null
+    }
+  ]
+}

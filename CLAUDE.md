@@ -364,7 +364,8 @@ owner 为 NULL 的全变 `ic_video_placeholder`——所以**不能**把可用�
   有权限就隐藏（封面是内部产物，出现在相册纯属噪音），**没权限就主动取消隐藏**。这与
   videos / images **刻意不同**——那两个有设置项，用户撤权后能自己关；封面没有任何 UI，
   不自愈就是死局。放 `onResume` 而非 `onCreate`，是因为用户在系统页授权后 Activity 通常不重建。
-- **videos / images 缺权限时只告警不擅自改**（`MainActivity.warnIfHiddenWithoutAccess`，
+- **图片开关同时控制 images/ 和 ai-diagnostics/**。对诊断目录在根放置标记，递归重扫已有图片，跳过 JSON 和符号链接。已有 images 隐藏标记且有权限时，回到主界面自动补齐诊断目录的标记。显示操作移除两处标记，视频和封面保持独立。
+- **videos / images / ai-diagnostics 缺权限时只告警不擅自改**（`MainActivity.warnIfHiddenWithoutAccess`，
   `onCreate` 里一次）：那是用户显式开的，替他关太越权；但不提示，撤权后就只剩"媒体全变占位图"
   而毫无线索。
 - **状态权威是磁盘**（`.nomedia` 在不在），不存 SharedPreferences。设置页每次 `onResume`

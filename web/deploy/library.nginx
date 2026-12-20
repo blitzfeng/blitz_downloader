@@ -1,0 +1,16 @@
+# 仅在网盘 HTTPS server 内引入，不改变其他路径。
+location = /library {
+    absolute_redirect off;
+    return 308 /library/;
+}
+location ^~ /library/ {
+    root /var/www/blitz-web/current;
+    index index.html;
+    try_files $uri $uri/ =404;
+    limit_except GET { deny all; }
+    add_header Strict-Transport-Security "max-age=2592000" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Cache-Control "no-store" always;
+    add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" always;
+}

@@ -5,6 +5,7 @@ import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.util.Log
+import com.blitz.downloader.data.DiagnosticStorage
 import com.blitz.downloader.download.BatchDownloadCoordinator
 import java.io.File
 import java.io.IOException
@@ -44,6 +45,7 @@ object MediaVisibilityManager {
     enum class MediaFolder(private val subDir: String) {
         VIDEOS(BatchDownloadCoordinator.VIDEO_SUBDIR),
         IMAGES(BatchDownloadCoordinator.IMAGE_SUBDIR),
+        DIAGNOSTICS(DiagnosticStorage.SUBDIR),
 
         /**
          * 封面目录**没有** UI 开关，由 [ensureCoversHidden] 按权限自动维护：
@@ -67,19 +69,36 @@ object MediaVisibilityManager {
     /** 该目录当前是否对相册隐藏（即是否存在 `.nomedia`）。磁盘就是唯一事实来源，不另存偏好。 */
     fun isHidden(folder: MediaFolder): Boolean = File(folder.dir(), NO_MEDIA).exists()
 
-    /**
-     * 切换某个目录的相册可见性。
-     *
-     * @return 本次调用是否真的改变了状态（已经是目标状态、或操作失败都返回 false）。
-     */
+    /** 图片开关同时控制图集和 AI 诊断目录。只有全部达到目标状态才提示成功。 */
+    @Synchronized
     fun setHidden(context: Context, folder: MediaFolder, hidden: Boolean): Boolean {
+        if (hidden && !hasAllFilesAccess()) return false
+        val folders = if (folder == MediaFolder.IMAGES) listOf(folder, MediaFolder.DIAGNOSTICS) else listOf(folder)
+        return folders.map { updateFolder(context, it, hidden) }.all { it }
+    }
+
+    private fun updateFolder(context: Context, folder: MediaFolder, hidden: Boolean): Boolean {
         val dir = folder.dir()
         val marker = File(dir, NO_MEDIA)
-        val changed = if (hidden) createMarker(dir, marker) else deleteMarker(marker)
-        // 改完必须重扫：MediaStore 里已有的行是下载时主动 insert 进去的，
-        // MediaProvider 不会自己回头复查，不扫就只有以后新下载的文件受影响。
-        if (changed) rescan(context, dir)
-        return changed
+        return try {
+            val changed = if (hidden) createMarker(dir, marker) else deleteMarker(marker)
+            if (changed) rescan(context, dir, folder == MediaFolder.DIAGNOSTICS)
+            marker.exists() == hidden
+        } catch (e: SecurityException) {
+            Log.w(TAG, "没有权限更新 $folder 的相册可见性", e)
+            false
+        } catch (e: IOException) {
+            Log.w(TAG, "无法扫描 $folder", e)
+            false
+        }
+    }
+
+    /** 旧版本只在 images 创建标记。升级时延续用户的隐藏选择，不自动公开已有的诊断图。 */
+    @Synchronized
+    fun syncHiddenDiagnostics(context: Context) {
+        if (hasAllFilesAccess() && isHidden(MediaFolder.IMAGES) && !isHidden(MediaFolder.DIAGNOSTICS)) {
+            updateFolder(context, MediaFolder.DIAGNOSTICS, true)
+        }
     }
 
     /**
@@ -98,9 +117,9 @@ object MediaVisibilityManager {
         }
     }
 
-    /** 有开关的两个目录里，当前处于隐藏状态的那些（用于缺权限时的告警）。 */
+    /** 有开关的目录里，当前处于隐藏状态的那些（用于缺权限时的告警）。 */
     fun hiddenSwitchableFolders(): List<MediaFolder> =
-        listOf(MediaFolder.VIDEOS, MediaFolder.IMAGES).filter { isHidden(it) }
+        listOf(MediaFolder.VIDEOS, MediaFolder.IMAGES, MediaFolder.DIAGNOSTICS).filter { isHidden(it) }
 
     private fun createMarker(dir: File, marker: File): Boolean {
         if (!dir.exists() && !dir.mkdirs()) {
@@ -119,12 +138,21 @@ object MediaVisibilityManager {
     private fun deleteMarker(marker: File): Boolean =
         if (!marker.exists()) false else marker.delete()
 
-    /** 重扫目录内的普通文件（不含 `.nomedia` 自身），让它们的 `media_type` 跟上当前隐藏状态。 */
-    private fun rescan(context: Context, dir: File) {
-        val paths = dir.listFiles { f -> f.isFile && f.name != NO_MEDIA }
-            ?.map { it.absolutePath }
-            ?.toTypedArray()
-            ?: return
+    private val pictureTypes = setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "avif")
+
+    /** 诊断图在 analyses/分析编号/images/ 下。跳过 JSON、标记和链接，不扫描其他下载目录。 */
+    internal fun scanPaths(dir: File, diagnostics: Boolean): List<String> {
+        val entries = if (diagnostics) {
+            dir.walkTopDown().onEnter { it.canonicalFile == it.absoluteFile }.onFail { _, error -> throw error }
+                .filter { it.extension.lowercase() in pictureTypes && it.canonicalFile == it.absoluteFile }
+        } else {
+            dir.listFiles().orEmpty().asSequence()
+        }
+        return entries.filter { it.isFile && it.name != NO_MEDIA }.map { it.absolutePath }.toList()
+    }
+
+    private fun rescan(context: Context, dir: File, diagnostics: Boolean) {
+        val paths = scanPaths(dir, diagnostics).toTypedArray()
         if (paths.isEmpty()) return
         Log.i(TAG, "rescan ${paths.size} file(s) under ${dir.absolutePath}")
         MediaScannerConnection.scanFile(context.applicationContext, paths, null, null)

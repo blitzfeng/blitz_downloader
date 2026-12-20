@@ -1,6 +1,6 @@
 # 私人网盘换机交接
 
-**2026-12-18 交接状态**　OpenList 和 HTTPS 已部署。Android 云备份与专属网页仍处于设计阶段。另一台电脑可以直接登录现有网盘，也可以从下面的任务 1.1 开始开发。继续开发无需重装服务器。
+**2026-12-18 交接状态**　OpenList 和 HTTPS 已部署。Android 已接入「设置 → 网盘备份与恢复」，默认关闭。[操作、数据范围和隔离验收](cloud-backup.md)。未在正式网盘执行备份。[只读媒体库](../web/README.md) 已上线，使用网盘普通账号登录同源的 `/library/`。网页不使用数据库恢复密钥。[联调和回退记录](web-media-library.md)。
 
 [提案](../openspec/changes/blitz-cloud-backup-and-web-library/proposal.md) · [设计与数据格式](../openspec/changes/blitz-cloud-backup-and-web-library/design.md) · [Android 验收规范](../openspec/changes/blitz-cloud-backup-and-web-library/specs/cloud-media-backup/spec.md) · [网页验收规范](../openspec/changes/blitz-cloud-backup-and-web-library/specs/web-media-library/spec.md) · [实施清单](../openspec/changes/blitz-cloud-backup-and-web-library/tasks.md)
 
@@ -19,7 +19,7 @@ if ($credential.UserName -cne $account) { throw '账号不匹配' }
 $credential.GetNetworkCredential().Password | Set-Clipboard
 ```
 
-粘贴后可用 `Set-Clipboard -Value ' '` 覆盖当前剪贴板，留意已启用的剪贴板历史与跨设备同步。账号密码与未来的数据库恢复密钥需要分开保管。
+粘贴后可用 `Set-Clipboard -Value ' '` 覆盖当前剪贴板，留意已启用的剪贴板历史与跨设备同步。账号密码与数据库恢复密钥需要分开保管。
 
 3. 需要管理服务器时，在新机生成独立 SSH 密钥，使用已有可信通道添加公钥，通过可信记录核验主机指纹。保留旧通道直到新连接验证成功。不要把原机私钥、已登录浏览器会话或 Cloudflare 令牌放进 Git。仅开发本地功能可跳过这一步。
 
@@ -40,11 +40,15 @@ openspec status --change blitz-cloud-backup-and-web-library
 openspec validate blitz-cloud-backup-and-web-library --strict
 ```
 
-交接时四类规划材料已齐，任务尚未执行。开发 Android 需要 JDK 17、Android SDK Platform 36 与本机 SDK 路径。先读 [AGENTS.md](../AGENTS.md)、[CLAUDE.md](../CLAUDE.md) 和[本地备份说明](database-auto-backup.md)。Windows 构建基线可用 `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug`，其他系统将启动命令换成 `./gradlew`。测试使用合成数据与独立验证包，参见[设备测试交接](media-recovery-validation.md#换电脑继续开发)。
+本次变更已完成实施与隔离验收，详见任务清单。开发 Android 需要 JDK 17、Android SDK Platform 36 与本机 SDK 路径。先读 [AGENTS.md](../AGENTS.md)、[CLAUDE.md](../CLAUDE.md) 和[本地备份说明](database-auto-backup.md)。Windows 构建基线可用 `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug`，其他系统将启动命令换成 `./gradlew`。测试使用合成数据与独立验证包，参见[设备测试交接](media-recovery-validation.md#换电脑继续开发)。
 
 可以把下面这段交给新电脑的 Codex。
 
-> 请使用 openspec-apply-change 实施 blitz-cloud-backup-and-web-library。先读 docs/blitz-cloud-handoff.md 和该变更的提案、规范、设计、任务。先完成第 1 至 4 组 Android 备份与恢复并验收，再进行网页阶段。使用隔离测试环境，不动已有 VPS、个人手机主包或真实媒体。按实际验证结果更新任务清单。
+> 请先读 docs/blitz-cloud-handoff.md、docs/cloud-backup.md、docs/web-media-library.md 和 web/README.md。按 blitz-cloud-backup-and-web-library 对照验收记录，使用合成数据复测。已有网页无需重复首次安装，未明确要求上线时不动 VPS、个人手机主包或真实媒体。
+
+## 2026-12-19 服务端校验
+
+已在网盘虚拟主机增加精确路径 `/dav/.blitz-sha256-v1`。三路上传需要新版 Android 客户端。旧版继续使用原有 WebDAV，不自动改变正在传输的任务。部署、隔离验证和仅撤回校验接口见[校验服务运维说明](cloud-checksum.md)。
 
 ## 线上环境与实测基线
 
@@ -53,11 +57,11 @@ openspec validate blitz-cloud-backup-and-web-library --strict
 | 主机 | Lightsail 俄勒冈，Ubuntu 24.04，2 vCPU、1 GB 内存、40 GB SSD，剩余约 35 GB |
 | 服务 | OpenList v4.2.10 原生 systemd 服务，开机启动，仅监听本机。服务内存软限制 192 MiB、硬限制 256 MiB，无额外 Swap |
 | 访问 | 独立子域名，Cloudflare 仅 DNS。现有 Nginx 按 SNI 分流，独立证书，Certbot 模拟续签成功 |
-| 路径 | 站点根为 OpenList，`/dav/` 为 WebDAV，`/library/` 为将来网页预留，尚未部署 |
+| 路径 | 站点根为 OpenList，`/dav/` 为 WebDAV，`/library/` 为独立的 Blitz 媒体库 |
 | 备份账号 | 已映射到管理视图中的 `/BlitzDownloader`，可上传、读取，删除被拒绝。用 `https://<网盘主机名>/dav/` 作为根，避免重复拼接目录。管理账号默认 WebDAV 写入返回 403 |
 | 数据 | OpenList 管理数据在 `/var/lib/openlist`，媒体根在 `/data/blitz`。备份账号没有远端清理权限，原机断联后仍需独立备份重要数据 |
 
-2026-12-18 的测试只覆盖已部署的网盘。公网测试视频 7,830,815 字节，上传约 23 秒，回读 SHA-256 一致。Chrome 播放 720p H.264，首播约 2.5 秒，跳转到第 17 秒成功，观察到两次缓冲。三段 Range 均返回 206。另在主机本地经 HTTPS 限速写入 112 MiB 并核对摘要。该次进程 RSS 峰值约 78 MiB，含文件缓存的服务内存峰值约 141 MiB。以上仅供回归对照，未验证任意网络下的吞吐量或单文件断点续传。
+2026-12-18 网页上线前的网盘基线如下。公网测试视频 7,830,815 字节，上传约 23 秒，回读 SHA-256 一致。Chrome 播放 720p H.264，首播约 2.5 秒，跳转到第 17 秒成功，观察到两次缓冲。三段 Range 均返回 206。另在主机本地经 HTTPS 限速写入 112 MiB 并核对摘要。该次进程 RSS 峰值约 78 MiB，含文件缓存的服务内存峰值约 141 MiB。以上仅供回归对照，未验证任意网络下的吞吐量或单文件断点续传。
 
 ## 发布前复核
 

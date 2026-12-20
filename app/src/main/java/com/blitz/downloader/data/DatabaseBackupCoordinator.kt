@@ -55,6 +55,13 @@ class DatabaseBackupCoordinator(
     private var permission = permissionProbe()
     private var pending: BackupMaintenance.Result? = null
 
+    internal suspend fun privateSnapshot(target: File) = withContext(Dispatchers.IO) {
+        maintenance.exclusive {
+            com.blitz.downloader.data.db.DatabaseSnapshot.create(
+                com.blitz.downloader.data.db.AppDatabase.getInstance(app), target)
+        }
+    }
+
     suspend fun backup(): File = withContext(Dispatchers.IO) { maintenance.manualBackup().dbFile }
 
     suspend fun listBackups(): List<DatabaseBackupManager.BackupEntry> = withContext(Dispatchers.IO) {

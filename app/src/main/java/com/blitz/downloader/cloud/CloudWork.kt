@@ -1,0 +1,326 @@
+package com.blitz.downloader.cloud
+
+import android.app.*
+import android.content.Context
+import android.content.pm.ServiceInfo
+import android.net.*
+import android.os.Build
+import android.os.BatteryManager
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import androidx.core.app.NotificationCompat
+import androidx.room.InvalidationTracker
+import androidx.work.*
+import com.blitz.downloader.BlitzApp
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.*
+import java.security.KeyStore
+import java.util.concurrent.TimeUnit
+import javax.crypto.*
+import javax.crypto.spec.GCMParameterSpec
+import javax.net.ssl.SSLException
+
+internal fun canTransfer(wifiOnly: Boolean, chargingOnly: Boolean, wifi: Boolean, charging: Boolean) =
+    (!wifiOnly || wifi) && (!chargingOnly || charging)
+
+internal fun retryable(e: Exception, attempts: Int) = attempts < 4 && e is IOException && e !is Problem &&
+    e !is SSLException && e.message?.contains("ENOSPC") != true
+
+internal class Config(val account: Account, val library: String, val scope: Scope, val recovery: String?,
+    val auto: Boolean, val wifi: Boolean, val charging: Boolean, val generation: String = id(),
+    // 旧版加密配置未包含此字段，按未授权跳过处理。
+    val approvedGaps: Set<String>? = null) {
+    val destination get() = hash(account.destination() + library)
+}
+
+internal fun Throwable.display(): String = when (this) {
+    is Problem -> reason
+    is SSLException -> "HTTPS 证书或安全连接失败"
+    is SecurityException -> "请重新授予存储权限"
+    is android.database.sqlite.SQLiteFullException -> "本机空间不足"
+    is IOException -> if (message?.contains("ENOSPC") == true) "本机空间不足" else "网络或文件读写失败"
+    else -> "配置、密钥或数据格式不正确，请检查后重试"
+}
+
+internal enum class BackupAction(val label: String) {
+    START("立即备份"), PAUSE("暂停"), RESUME("继续备份")
+}
+
+internal class CloudStore(val app: BlitzApp) {
+    val prefs = app.getSharedPreferences("cloud_queue",0)
+    val root = File(app.noBackupFilesDir.canonicalFile,"cloud").apply { mkdirs() }
+    private val file = AtomicFile(File(root,"account"))
+    // 仅用于回填表单。后台任务只读取用户确认过的完整配置。
+    private val connection = AtomicFile(File(root,"tested-account"))
+    private fun key(): SecretKey {
+        val alias = "blitz.cloud.v1"
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        return store.getKey(alias,null) as? SecretKey ?: KeyGenerator.getInstance("AES","AndroidKeyStore").run {
+            init(KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes("GCM").setEncryptionPaddings("NoPadding").setKeySize(256).build())
+            generateKey()
+        }
+    }
+
+    private fun <T> readSecret(target: AtomicFile, type: Class<T>): T? {
+        val bytes = try { target.readFully() } catch (_: FileNotFoundException) { return null }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,bytes.copyOf(12)))
+        // 保持既有备份配置的密文格式，单独绑定新文件的用途。
+        if (target === connection) cipher.updateAAD("blitz.tested-account.v1".toByteArray())
+        return json.fromJson(cipher.doFinal(bytes,12,bytes.size-12).decodeToString(),type)
+    }
+
+    private fun writeSecret(target: AtomicFile, value: Any) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE,key())
+        if (target === connection) cipher.updateAAD("blitz.tested-account.v1".toByteArray())
+        val bytes = cipher.iv + cipher.doFinal(json.toJson(value).toByteArray())
+        val out = target.startWrite()
+        try { out.write(bytes); target.finishWrite(out) }
+        catch (e: Exception) { target.failWrite(out); throw e }
+        check(target.readFully().contentEquals(bytes))
+    }
+
+    fun config(): Config? = synchronized(lock) { readSecret(file,Config::class.java) }
+
+    fun testedAccount(): Account? = synchronized(lock) { readSecret(connection,Account::class.java) }
+
+    suspend fun testAndRemember(account: Account): List<String> = withContext(Dispatchers.IO) {
+        val libraries = app.cloudClient(account) { ensureActive() }.probe()
+        ensureActive()
+        try {
+            synchronized(lock) { writeSecret(connection,account) }
+        } catch (_: Exception) {
+            throw Problem("连接成功，但未能保存到本机，请重新测试")
+        }
+        libraries
+    }
+
+    fun save(config: Config?, head: String? = null) = synchronized(lock) {
+        ensure(config == null || !config.scope.needsRecoveryKey || !config.recovery.isNullOrBlank(),
+            "请先导入或回读恢复密钥")
+        pause()
+        val work = WorkManager.getInstance(app)
+        work.cancelUniqueWork("cloud-period")
+        if (config == null) {
+            file.delete()
+            connection.delete()
+            prefs.edit().clear().commit()
+        } else {
+            writeSecret(file,config)
+            connection.delete()
+            val edit = prefs.edit()
+            if (prefs.getString("destination",null) != config.destination) edit.clear()
+            check(edit.putString("destination",config.destination).putString("generation",config.generation)
+                .putString("head",head).putBoolean("auto",config.auto).putBoolean("paused",false)
+                .putBoolean("charging",config.charging).putBoolean("wifi",config.wifi).commit())
+            if (config.auto) {
+                work.enqueueUniquePeriodicWork("cloud-period",ExistingPeriodicWorkPolicy.UPDATE,
+                    PeriodicWorkRequestBuilder<RescanWorker>(12,TimeUnit.HOURS).setInitialDelay(12,TimeUnit.HOURS).build())
+            }
+            enqueue()
+        }
+    }
+
+    fun action() = synchronized(lock) {
+        when {
+            prefs.getBoolean("paused",false) -> BackupAction.RESUME
+            prefs.getLong("request",0) > prefs.getLong("done",0) -> BackupAction.PAUSE
+            else -> BackupAction.START
+        }
+    }
+
+    fun perform(expected: BackupAction) = synchronized(lock) {
+        // 防止用户看到的状态在点击前刚好完成，或快速连点追加任务。
+        if (action() == expected && prefs.contains("generation")) {
+            if (expected == BackupAction.PAUSE) pause() else enqueue()
+        }
+        action()
+    }
+
+    fun pause() = synchronized(lock) {
+        prefs.edit().putBoolean("paused",true).putString("state","已暂停")
+            .putLong("epoch",prefs.getLong("epoch",0)+1).commit()
+        WorkManager.getInstance(app).cancelUniqueWork("cloud-publish")
+        Unit
+    }
+
+    fun enqueue(manual: Boolean = true) = synchronized(lock) {
+        val generation = prefs.getString("generation",null) ?: return
+        if (!manual && (!prefs.getBoolean("auto",false) || prefs.getBoolean("paused",true))) return
+        val current = prefs.getLong("request",0)
+        val continuing = manual && prefs.getBoolean("paused",false) && current > prefs.getLong("done",0)
+        val edit = prefs.edit().putLong("request",if (continuing) current else current+1)
+        if (manual) edit.putBoolean("paused",false).putBoolean("manual",true).putString("state","等待网络或充电条件")
+        edit.commit()
+        val request = OneTimeWorkRequestBuilder<PublishWorker>()
+            .setInputData(workDataOf("generation" to generation,"epoch" to prefs.getLong("epoch",0)))
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiresCharging(prefs.getBoolean("charging",false)).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build()
+        WorkManager.getInstance(app).enqueueUniqueWork("cloud-publish",ExistingWorkPolicy.APPEND_OR_REPLACE,request)
+        Unit
+    }
+
+    fun watch() {
+        app.database.invalidationTracker.addObserver(object : InvalidationTracker.Observer("downloaded_videos","video_tags","tags") {
+            override fun onInvalidated(tables: Set<String>) {
+                if (prefs.getBoolean("auto",false)) enqueue(false)
+            }
+        })
+    }
+
+    companion object {
+        val lock = Any()
+        val transfer = Mutex()
+    }
+}
+
+class RescanWorker(c: Context, p: WorkerParameters) : Worker(c,p) {
+    override fun doWork(): Result {
+        CloudStore(applicationContext as BlitzApp).enqueue(false)
+        return Result.success()
+    }
+}
+
+class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
+    private val app = applicationContext as BlitzApp
+    private val store = CloudStore(app)
+    private val prefs = store.prefs
+    private val generation = inputData.getString("generation")
+    private val epoch = inputData.getLong("epoch",0)
+    private fun active() = generation == prefs.getString("generation",null) && epoch == prefs.getLong("epoch",0) &&
+        !prefs.getBoolean("paused",true) && !isStopped
+
+    private fun update(edit: android.content.SharedPreferences.Editor, sync: Boolean = false) = synchronized(CloudStore.lock) {
+        if (!active()) throw CancellationException()
+        if (sync) check(edit.commit()) else edit.apply()
+    }
+
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel("cloud","云备份",NotificationManager.IMPORTANCE_LOW))
+        val notification = NotificationCompat.Builder(app,"cloud").setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("正在备份到网盘").setContentText("可在设置中暂停").setOngoing(true).build()
+        return if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(28741,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            else ForegroundInfo(28741,notification)
+    }
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        CloudStore.transfer.withLock {
+            val request = prefs.getLong("request",0)
+            if (!active() || prefs.getLong("done",-1) == request) return@withLock Result.success()
+            val dir = File(store.root,"staging")
+            try {
+                val config = checkNotNull(store.config())
+                if (config.generation != generation) return@withLock Result.success()
+                val cm = app.getSystemService(ConnectivityManager::class.java)
+                val battery = app.getSystemService(BatteryManager::class.java)
+                val checked = java.util.concurrent.atomic.AtomicLong()
+                fun guard() {
+                    if (!active()) throw CancellationException()
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val prior = checked.get()
+                    if (now - prior < 500 && prior != 0L) return
+                    if (!checked.compareAndSet(prior,now)) return
+                    if (!canTransfer(config.wifi,config.charging,
+                            cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true,
+                            battery.isCharging)) throw Waiting()
+                }
+                guard()
+                setForeground(getForegroundInfo())
+                dir.deleteRecursively()
+                check(dir.mkdirs())
+                update(prefs.edit().putString("state","正在核对备份历史").remove("checksumMode"))
+                val journal = TransferJournal(prefs) { update(it,sync = true) }
+                val dav = app.cloudClient(config.account,::guard)
+                dav.onChecksumStatus = { status ->
+                    val reason = status.reason
+                    val edit = prefs.edit().putLong("checksumTime",System.currentTimeMillis())
+                        .putString("checksumMode",if (reason == null) "server" else "readback")
+                        .putInt("checksumDelay",status.retrySeconds)
+                    if (reason != null) edit.putString("checksumFailure",reason)
+                        .putLong("checksumFailureTime",System.currentTimeMillis())
+                    update(edit)
+                }
+                val pub = Publication(dav,config.library)
+                val history = pub.history(latestOnly = true)
+                history.writable()
+                val head = history.latest?.commit
+                if (head != null && head.versionId == prefs.getString("version",null) &&
+                    head.parentVersionId == prefs.getString("head",null)) {
+                    // 完成标记已上传但进程在保存成功时间前中断。
+                    val completed = journal.clearPrivate().putString("head",head.versionId).putLong("success",head.completedAt)
+                    prefs.getString("pending",null)?.let { completed.putString("fingerprint",it) }
+                    if (request == prefs.getLong("publishing",-1)) {
+                        update(completed.putLong("done",request).putBoolean("manual",false)
+                            .putString("state","备份完成" + prefs.getString("skipped","").orEmpty()),true)
+                        return@withLock Result.success()
+                    }
+                    update(completed,true)
+                }
+                ensure(head?.versionId == prefs.getString("head",null),"远端版本已变化，请重新测试并确认接管")
+                var last = 0L
+                val plan = CloudSnapshot(app).scan(dir,config.library,config.scope,history.latest?.catalog,
+                    scanning = { n,total ->
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (n == 1 || now-last > 400 || n == total) {
+                            update(prefs.edit().putString("state","扫描本机作品 $n/$total"))
+                            last = now
+                        }
+                    },guard = ::guard)
+                val approved = config.approvedGaps.orEmpty()
+                plan.requireApproved(approved)
+                val skipped = if (plan.gaps.isEmpty()) "" else "，跳过 ${plan.gaps.size} 部缺件作品，可补齐后重试"
+                val key = config.recovery?.let(RecoveryKey::parse)
+                val fingerprint = hash(json.toJson(plan.catalog.copy(versionId = "pending")) +
+                    json.toJson(config.scope) + json.toJson(plan.gaps) + plan.database?.digest()?.sha256 +
+                    json.toJson(plan.sources.mapValues { it.value.map(Source::original) }) +
+                    json.toJson(plan.diagnostics.map { listOf(it.uuid,it.work,it.name,it.digest.sha256) }) +
+                    config.generation + key?.keyId)
+                if (!prefs.getBoolean("manual",false) && head != null && prefs.getString("fingerprint",null) == fingerprint) {
+                    update(prefs.edit().putLong("done",request).putString("state","补扫完成，没有新变化" + skipped),true)
+                    return@withLock Result.success()
+                }
+                val version = journal.begin(fingerprint,plan,head?.versionId)
+                update(prefs.edit().putLong("publishing",request).putString("skipped",skipped),true)
+                var phase = ""
+                val result = pub.publish(plan,config.scope,key,history,dir,
+                    approvedGaps = approved,journal = journal,version = version) { snapshot ->
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val (state,n,b) = snapshot
+                    val next = state.substringBefore(' ')
+                    if (next != phase || now-last > 400 || n != prefs.getInt("files",0)) {
+                        update(prefs.edit().putString("state",state).putLong("total",plan.bytes).putInt("count",plan.count)
+                            .putLong("bytes",b).putInt("files",n)
+                            .putLong("sent",snapshot.sent).putInt("uploaded",snapshot.uploaded)
+                            .putLong("speed",snapshot.bytesPerSecond).putLong("eta",snapshot.secondsLeft ?: -1)
+                            .putLong("measured",now))
+                        last = now
+                        phase = next
+                    }
+                }
+                guard()
+                update(journal.clearPrivate().putString("fingerprint",fingerprint).putBoolean("manual",false)
+                    .putString("head",result.versionId).putLong("success",result.completedAt)
+                    .putLong("done",request).putString("state","备份完成" + skipped),true)
+                Result.success()
+            } catch (_: Waiting) {
+                update(prefs.edit().putString("state","等待 Wi-Fi 或充电"))
+                Result.retry()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (!active()) return@withLock Result.success()
+                val retry = retryable(e,runAttemptCount)
+                update(prefs.edit().putString("state",e.display() + if (retry) "，稍后重试 " + (runAttemptCount+1) + "/4" else "，已暂停")
+                    .putBoolean("paused",!retry))
+                if (retry) Result.retry() else Result.success()
+            } finally { dir.deleteRecursively() }
+        }
+    }
+    private class Waiting : CancellationException()
+}
