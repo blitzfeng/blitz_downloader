@@ -23,6 +23,7 @@ import com.blitz.downloader.ui.theme.BlitzTheme
 import kotlinx.coroutines.*
 import java.io.File
 import java.text.DateFormat
+import java.util.Locale
 
 class CloudActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
@@ -96,7 +97,33 @@ internal fun KeyPicker(allowNew: Boolean, onKey: (RecoveryKey?) -> Unit) {
     OutlinedButton(onClick = { read.launch(arrayOf("*/*")) }) { Text("导入或回读恢复密钥") }
 }
 
-private data class Preview(val text: String, val head: String?, val review: List<String>,
+private fun gib(bytes: Long) = String.format(Locale.ROOT, "%.2f GiB", bytes / 1073741824.0)
+
+@Composable
+private fun StoragePanel(space: DiskSpace?, loading: Boolean, refresh: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("网盘存储空间", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        TextButton(onClick = refresh, enabled = !loading) { Text("刷新容量") }
+    }
+    when {
+        loading -> Hint("正在读取网盘容量…")
+        space == null -> Hint("暂时无法获取容量，请稍后刷新或检查服务是否支持容量查询。")
+        else -> {
+            LinearProgressIndicator(progress = { space.used.toFloat() / space.total }, modifier = Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                listOf("总容量" to space.total, "已用" to space.used, "剩余" to space.free).forEach { (label, bytes) ->
+                    Column(Modifier.weight(1f)) {
+                        Hint(label)
+                        Text(gib(bytes), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            Hint("按网盘所在磁盘统计，含系统及其他文件。扣除保留空间后可用 ${gib(space.available)}。")
+        }
+    }
+}
+
+private data class Preview(val text: String, val delta: Long, val head: String?, val review: List<String>,
     val gaps: List<MediaGap>, val canPublish: Boolean)
 
 @Composable
@@ -117,6 +144,9 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
     var summary by remember { mutableStateOf(false) }
     var key by remember { mutableStateOf<RecoveryKey?>(null) }
     var tested by remember { mutableStateOf<Account?>(null) }
+    var storageAccount by remember { mutableStateOf<Account?>(null) }
+    var storageRefresh by remember { mutableIntStateOf(0) }
+    var lastSuccess by remember { mutableLongStateOf(prefs.getLong("success", 0)) }
     var libraries by remember { mutableStateOf(emptyList<String>()) }
     var library by remember { mutableStateOf("") }
     var saved by remember { mutableStateOf(prefs.contains("generation")) }
@@ -141,6 +171,9 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
             activeAttachments = config?.scope?.attachments == true
             remembered = connection != null
             (connection ?: activeAccount)?.let {
+                if (config != null && config.account.destination() == it.destination()) library = config.library
+                it.root()
+                storageAccount = it
                 address = it.address
                 user = it.user
                 password = it.password
@@ -185,10 +218,11 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
                 }
                 else -> ""
             }
+            lastSuccess = prefs.getLong("success", 0)
             status = state + "\n" + verification + transfer +
                 "已核验 " + prefs.getInt("files",0) + "/" + prefs.getInt("count",0) + " 个文件 · " +
                 size(prefs.getLong("bytes",0)) + " / " + size(prefs.getLong("total",0)) +
-                "\n最近成功 " + date(prefs.getLong("success",0))
+                "\n最近成功 " + date(lastSuccess)
             delay(500)
         }
     }
@@ -205,6 +239,21 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
             runJob { action = withContext(Dispatchers.IO) { store.perform(expected) } }
         }) { Text(action.label) }
     }
+    var space by remember(storageAccount, library) { mutableStateOf<DiskSpace?>(null) }
+    storageAccount?.let { connection ->
+        var loading by remember(connection, library) { mutableStateOf(true) }
+        LaunchedEffect(connection, library, storageRefresh, lastSuccess) {
+            loading = true
+            space = null
+            val selected = library
+            space = withContext(Dispatchers.IO) {
+                val dav = app.cloudClient(connection) { ensureActive() }
+                dav.storage(selected)
+            }
+            loading = false
+        }
+        StoragePanel(space, loading) { storageRefresh++ }
+    }
     if (saved || remembered) {
         TextButton(enabled = !busy,onClick = {
             runJob {
@@ -212,6 +261,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
                 saved = false
                 remembered = false
                 activeAccount = null
+                storageAccount = null
                 tested = null
                 address = ""
                 user = ""
@@ -236,6 +286,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
         OutlinedTextField(value,{
             if (it == value) return@OutlinedTextField
             tested = null
+            storageAccount = null
             message = ""
             if (!secret && filledPassword) password = ""
             filledPassword = false
@@ -250,6 +301,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
     field("密码",password,true) { password = it }
     Button(enabled = !busy,onClick = {
         tested = null
+        storageAccount = null
         runJob {
             ensure(address.isNotBlank() && user.isNotBlank(), "请填写 WebDAV 地址和普通账号")
             ensure(password.isNotEmpty(), "请填写密码。更改地址或账号后需重新输入密码")
@@ -263,8 +315,10 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
                 attachments = false
                 summary = false
             }
-            library = libraries.firstOrNull() ?: id()
+            library = library.takeIf { active?.destination() == account.destination() && it in libraries }
+                ?: libraries.firstOrNull() ?: id()
             tested = account
+            storageAccount = account
             filledPassword = true
             message = "连接成功，已加密保存到本机。" + if (libraries.isEmpty()) "未发现备份库" else "请选择备份库"
         }
@@ -320,15 +374,20 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
                                 (it.member.sha256 to it.member.path.substringAfterLast('.')) in previous
                             }.sumOf { it.member.size }
                             Preview("本机可备份 ${plan.sources.size} 部作品，共 " + plan.count + " 个文件（图片已去重），" + size(plan.bytes) + "。预计新增 " + size(delta) +
-                                "，另计索引和加密开销。网盘剩余容量未知。",history.latest?.commit?.versionId,
+                                "，另计索引和加密开销。",delta,history.latest?.commit?.versionId,
                                 plan.review, plan.gaps, plan.gaps.isEmpty() || plan.sources.isNotEmpty() || database)
                         } finally { dir.deleteRecursively() }
                     }
+                    storageRefresh++
                     message = "预览完成"
                 }
             }) { Text("预览文件与容量") }
             preview?.let { p ->
                 Text(p.text)
+                space?.let {
+                    Hint("磁盘可用 ${gib(it.available)}。" +
+                        if (p.delta > it.available) "预计新增文件超过可用空间，请先清理或扩容。" else "")
+                }
                 if (p.gaps.isNotEmpty()) {
                     Text("${p.gaps.size} 部作品缺件", style = MaterialTheme.typography.titleMedium)
                     p.gaps.forEach { Hint(it.description) }

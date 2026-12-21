@@ -8,6 +8,15 @@ const pageSchema = z.object({
   content: z.array(z.object({ name: z.string(), is_dir: z.boolean() })).nullable(),
 })
 const response = z.object({ code: z.number(), data: z.unknown().optional(), message: z.string().optional() })
+const diskSpace = z
+  .object({
+    totalBytes: z.int().positive(),
+    usedBytes: z.int().nonnegative(),
+    freeBytes: z.int().nonnegative(),
+    availableBytes: z.int().nonnegative(),
+  })
+  .refine((s) => s.totalBytes - s.usedBytes === s.freeBytes && s.availableBytes <= s.freeBytes)
+export type DiskSpace = z.infer<typeof diskSpace>
 const options = {
   credentials: 'omit',
   redirect: 'error',
@@ -140,6 +149,26 @@ export class OpenList {
   async libraries() {
     if (!(await this.list('/', true)).includes('v1')) return []
     return (await this.list('/v1', true)).filter((x) => libraryKey.test(x)).sort()
+  }
+  async storage(library: string): Promise<DiskSpace | null> {
+    // 可选扩展不参与媒体库的登录和版本校验，旧服务无标记时不发送令牌。
+    try {
+      const url = '/dav/.blitz-sha256-v1'
+      const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(10000)])
+      const probe = await fetch(url, { ...options, method: 'HEAD', signal })
+      if (probe.status !== 204 || probe.headers.get('Blitz-Storage') !== '1') return null
+      const result = await fetch(url, {
+        ...options,
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + this.token },
+        body: JSON.stringify({ op: 'storage', library }),
+      })
+      if (result.status !== 200 || Number(result.headers.get('Content-Length')) > 4096) return null
+      return diskSpace.parse(await result.json())
+    } catch {
+      return null
+    }
   }
   private async link(path: string) {
     const data = z

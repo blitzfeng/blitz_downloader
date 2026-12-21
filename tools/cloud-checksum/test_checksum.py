@@ -10,6 +10,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import checksum as cs
@@ -40,6 +41,17 @@ class LocalDav(http.server.BaseHTTPRequestHandler):
 
     def do_PROPFIND(self):
         self.serve(207)
+
+    def do_GET(self):
+        token = self.headers.get("Authorization")
+        if self.path != "/api/me" or token not in ("fixture", "mobile", "disabled", "admin", "wrong-root", "no-dav"):
+            return self.serve(401)
+        data = {"username": "mobile" if token == "mobile" else "fixture", "disabled": token == "disabled",
+                "role": int(token == "admin"), "permission": 0 if token == "no-dav" else 776,
+                "base_path": "/" if token == "wrong-root" else "/BlitzDownloader"}
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps({"code": 200, "data": data}).encode())
 
 
 class SocketClient(http.client.HTTPConnection):
@@ -80,6 +92,10 @@ class ChecksumTest(unittest.TestCase):
             client.request(method, cs.ENDPOINT, json.dumps(paths), {"Authorization":auth, "Content-Type":"application/json"})
             result = client.getresponse()
             self.assertEqual(result.status, status)
+            self.assertEqual(result.getheader("Cache-Control"), "no-store")
+            if method == "HEAD":
+                self.assertEqual(result.getheader("Blitz-Storage"), "1")
+                self.assertEqual(result.getheader("Blitz-Checksum"), "1")
             return json.loads(result.read() or b"null")
         finally:
             client.close()
@@ -96,6 +112,31 @@ class ChecksumTest(unittest.TestCase):
         f.write_bytes(b"test")
         os.utime(f, ns=(old.st_atime_ns, old.st_mtime_ns))
         self.assertEqual(self.call([PATH])[0]["sha256"], hashlib.sha256(b"test").hexdigest())
+
+    def test_disk_usage(self):
+        query = {"op": "storage", "library": "demo"}
+        fs = SimpleNamespace(f_frsize=1024, f_blocks=100, f_bfree=30, f_bavail=24)
+        with patch.object(cs.os, "statvfs", return_value=fs) as read:
+            result = self.call(query)
+            read.assert_called_once_with(self.root)
+            self.assertEqual(result, dict(totalBytes=102400, usedBytes=71680, freeBytes=30720, availableBytes=24576))
+            self.assertEqual(self.call(dict(query, library=""), auth="Bearer fixture"), result)
+        for auth in ("", "Bearer expired", "Bearer mobile", "Bearer disabled", "Bearer admin",
+                     "Bearer wrong-root", "Bearer no-dav", MOBILE,
+                     "Basic " + base64.b64encode(b"fixture:wrong").decode()):
+            self.call(query, 403, auth)
+        binding = cs.library_binding(hashlib.sha256(b"mobile").hexdigest(), "demo")
+        with patch.object(self.server.checksums, "extra_binding", binding):
+            for auth in (MOBILE, "Bearer mobile"):
+                self.assertGreater(self.call(query, auth=auth)["totalBytes"], 0)
+                self.call(dict(query, library="other"), 403, auth)
+                self.call(dict(query, library=""), 403, auth)
+        self.call([PATH], 403, "Bearer fixture")
+        for bad in (dict(query, path="/"), dict(query, library=".."), dict(query, library=None),
+                    dict(query, op="other"), {"op": "storage"}):
+            self.call(bad, 400)
+        with patch.object(cs.os, "statvfs", side_effect=OSError):
+            self.call(query, 503)
 
     def test_mixed_diagnostic_batch(self):
         paths = ["v1/demo/media/ab/ab" + "1"*62 + ".jpg"] + [

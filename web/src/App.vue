@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, onUnmounted, provide } from 'vue'
 import { Zap, RefreshCw, LogOut, Cloud, FolderOpen } from '@lucide/vue'
-import { OpenList, Failure } from './openlist'
+import { OpenList, Failure, type DiskSpace } from './openlist'
 import type { Edition } from './catalog'
 import { source } from './media'
 import Library from './Library.vue'
+import StorageUsage from './StorageUsage.vue'
 
 let client: OpenList | null = null
 const account = ref('')
@@ -16,6 +17,8 @@ const edition = shallowRef<Edition | null>(null)
 const libraries = ref<string[]>([])
 const library = ref('')
 const revision = ref(0)
+const space = shallowRef<DiskSpace | null | undefined>()
+let storageRequest = 0
 const warning = computed(() => {
   const count = edition.value?.skipped
   return message.value || (count ? '已跳过 ' + count + ' 个损坏或不兼容版本，当前显示上一完整版本。' : '')
@@ -27,6 +30,7 @@ function logout(reason = '') {
   signedIn.value = pending.value = false
   account.value = password.value = library.value = ''
   edition.value = null
+  space.value = undefined
   libraries.value = []
   message.value = reason
   if (history.state?.detail) history.replaceState(null, '', location.pathname)
@@ -65,6 +69,8 @@ async function refresh(target = library.value) {
   pending.value = true
   message.value = ''
   if (target !== library.value) edition.value = null
+  const request = ++storageRequest
+  space.value = undefined
   try {
     const all = await api.libraries()
     if (client !== api) return
@@ -74,12 +80,16 @@ async function refresh(target = library.value) {
       return
     }
     library.value = target || all[0] || ''
+    void api.storage(library.value).then((result) => {
+      if (client === api && request === storageRequest) space.value = result
+    })
     const current = library.value ? await api.load(library.value) : null
     if (client !== api) return
     edition.value = current
     revision.value++
   } catch (err) {
     if (client !== api) return
+    if (request === storageRequest && !space.value) space.value = null
     message.value =
       (err instanceof Failure ? err.message : '无法读取备份，请检查网络并重试') +
       (edition.value ? '。仍显示上次校验的版本。' : '')
@@ -132,6 +142,7 @@ async function refresh(target = library.value) {
       >
         <option v-for="id in libraries" :key="id">{{ id }}</option>
       </select>
+      <StorageUsage :space="space" />
       <button class="primary" @click="refresh()" :disabled="pending"><RefreshCw />刷新</button>
       <a href="/"><FolderOpen /> 文件管理</a>
       <button @click="logout()"><LogOut />退出登录</button>
@@ -148,5 +159,7 @@ async function refresh(target = library.value) {
     :pending="pending"
     @refresh="refresh"
     @logout="logout()"
-  />
+  >
+    <StorageUsage :space="space" />
+  </Library>
 </template>

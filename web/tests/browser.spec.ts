@@ -39,6 +39,8 @@ async function fixture(page: Page) {
     range: false,
     empty: false,
     offline: false,
+    storage: 'ok',
+    storageQueries: 0,
   }
   await page.route('**/*', async (route) => {
     const request = route.request()
@@ -59,6 +61,26 @@ async function fixture(page: Page) {
     }
     const ok = (result: unknown) => route.fulfill({ json: { code: 200, data: result } })
     if (path === '/api/auth/login') return ok({ token: 'test-only' })
+    if (path === '/dav/.blitz-sha256-v1') {
+      if (request.method() === 'HEAD') {
+        expect(request.headers().authorization).toBeUndefined()
+        return route.fulfill({ status: 204, headers: state.storage === 'old' ? {} : { 'Blitz-Storage': '1' } })
+      }
+      expect(request.method()).toBe('POST')
+      expect(request.headers().authorization).toBe('Bearer test-only')
+      expect(request.postDataJSON()).toEqual({ op: 'storage', library: state.empty ? '' : 'demo' })
+      state.storageQueries++
+      if (state.storage === 'denied') return route.fulfill({ status: 403 })
+      const gib = 1024 ** 3
+      return route.fulfill({
+        json: {
+          totalBytes: 40 * gib,
+          usedBytes: 11 * gib,
+          freeBytes: (state.storage === 'invalid' ? 41 : 29) * gib,
+          availableBytes: 28.5 * gib,
+        },
+      })
+    }
     if (path.startsWith('/api/')) {
       expect(request.headers().authorization).toBe('test-only')
       if (state.offline) return route.fulfill({ status: 503 })
@@ -130,6 +152,31 @@ async function fixture(page: Page) {
   await expect(page.locator('article').first()).toBeVisible()
   return state
 }
+
+test('磁盘容量随刷新更新，旧服务、错误读数和未授权不影响浏览', async ({ page }) => {
+  const state = await fixture(page)
+  const disk = page.getByRole('region', { name: '网盘存储空间' })
+  await expect(disk.locator('dd')).toHaveText(['40.00 GiB', '11.00 GiB', '29.00 GiB'])
+  await expect(disk).toContainText('28.50 GiB')
+  for (const mode of ['old', 'denied', 'invalid']) {
+    state.storage = mode
+    await page.getByTitle('刷新备份').click()
+    await expect(page.getByTitle('刷新备份')).toBeEnabled()
+    await expect(disk).toContainText('容量暂不可用')
+    await expect(page.locator('article').first()).toBeVisible()
+  }
+  expect(state.storageQueries).toBe(3)
+  state.storage = 'ok'
+  await page.getByTitle('刷新备份').click()
+  await expect(disk).toContainText('29.00 GiB')
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.getByLabel('打开侧栏').click()
+  await expect(disk).toBeInViewport()
+  await page.screenshot({ path: 'test-results/storage-mobile.png' })
+  await page.getByRole('button', { name: /sample/ }).click()
+  await page.getByText('退出登录').click()
+  await expect(disk).toHaveCount(0)
+})
 
 test('失效后重签一次、Range、快捷键、翻图与返回位置', async ({ page }) => {
   const s = await fixture(page)

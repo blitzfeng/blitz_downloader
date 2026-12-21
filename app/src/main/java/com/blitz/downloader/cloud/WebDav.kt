@@ -1,5 +1,6 @@
 package com.blitz.downloader.cloud
 
+import com.google.gson.JsonParser
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -26,6 +27,7 @@ internal class Account(val address: String, val user: String, val password: Stri
 internal data class RemoteInfo(val size: Long, val strongTag: String?)
 internal data class RemoteDigest(val digest: Digest, val strongTag: String?)
 internal data class ChecksumStatus(val reason: String? = null, val retrySeconds: Int = 0)
+internal data class DiskSpace(val total: Long, val used: Long, val free: Long, val available: Long)
 
 // 仅允许单个强 ETag 与上次完整回读时的响应比对，弱标签不能证明字节未变。
 private val strongETag = Regex("\"[!#-~]{1,512}\"")
@@ -46,6 +48,40 @@ internal class WebDav(account: Account, builder: OkHttpClient.Builder = OkHttpCl
     private var retryAt = 0L
     var onChecksumStatus: (ChecksumStatus) -> Unit = {}
     private val endpoint = ".blitz-sha256-v1"
+
+    // 独立探测容量扩展，旧服务不发送认证请求，失败不改变校验模式或重试周期。
+    fun storage(library: String): DiskSpace? {
+        guard()
+        val client = http.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
+        return try {
+            val probe = Request.Builder().url(url(endpoint)).head().build()
+            client.newCall(probe).execute().use {
+                if (it.code != 204 || it.header("Blitz-Storage") != "1") return null
+            }
+            // 仅保存连接、尚未启用备份时没有库编号。只读发现库，避免重做写入测试。
+            val selected = library.ifEmpty {
+                list("v1", true, client).firstOrNull { safeId.matches(it) }.orEmpty()
+            }
+            val query = mapOf("op" to "storage", "library" to selected)
+            val body = json.toJson(query).toRequestBody("application/json".toMediaType())
+            request("POST",endpoint,body,client = client) { response ->
+                val raw = response.body!!.source().readByteStringAtMost(4096)
+                val obj = JsonParser.parseString(raw).asJsonObject
+                fun bytes(name: String): Long {
+                    val field = requireNotNull(obj.get(name)).asJsonPrimitive
+                    require(field.isNumber)
+                    return field.asString.toLong()
+                }
+                val space = DiskSpace(bytes("totalBytes"), bytes("usedBytes"), bytes("freeBytes"), bytes("availableBytes"))
+                space.takeIf { it.total > 0 && it.used in 0..it.total && it.free == it.total - it.used &&
+                    it.available in 0..it.free }
+            }
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     // 只记录固定阶段、状态码或异常类别。禁止记录异常消息、请求体、账号和响应正文。
     private fun fallback(reason: String): List<Digest?>? {
@@ -137,8 +173,10 @@ internal class WebDav(account: Account, builder: OkHttpClient.Builder = OkHttpCl
         }
     }
 
-    fun list(path: String, optional: Boolean = false): List<String> =
-        request("PROPFIND", path, ByteArray(0).toRequestBody(), if (optional) setOf(404) else emptySet()) { response ->
+    fun list(path: String, optional: Boolean = false): List<String> = list(path, optional, http)
+
+    private fun list(path: String, optional: Boolean, client: OkHttpClient): List<String> =
+        request("PROPFIND", path, ByteArray(0).toRequestBody(), if (optional) setOf(404) else emptySet(), client) { response ->
             if (response.code == 404) return@request emptyList()
             val parent = url(path).encodedPath.trimEnd('/') + "/"
             val children = linkedSetOf<String>()

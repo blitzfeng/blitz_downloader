@@ -65,7 +65,14 @@ class Checksums:
         self.extra_binding = extra_binding
         self.cache = OrderedDict()
 
-    def authorize(self, auth, paths):
+    def check_account(self, account, libraries):
+        if hmac.compare_digest(account, self.account_hash):
+            return
+        if not self.extra_binding or len(libraries) != 1 or not hmac.compare_digest(
+                library_binding(account, next(iter(libraries))), self.extra_binding):
+            raise PermissionError
+
+    def authorize(self, auth, libraries):
         if not auth.startswith("Basic ") or len(auth) > 4096:
             raise PermissionError
         try:
@@ -74,14 +81,49 @@ class Checksums:
             raise PermissionError from None
         if not sep or not password:
             raise PermissionError
-        account = hashlib.sha256(user).hexdigest()
-        if not hmac.compare_digest(account, self.account_hash):
-            # 在批量查询文件前核对整个请求，防止混入未授权库。原有账号的范围不变。
-            libraries = {p.split("/")[1] for p in paths}
-            if not self.extra_binding or len(libraries) != 1 or not hmac.compare_digest(
-                    library_binding(account, libraries.pop()), self.extra_binding):
-                raise PermissionError
+        self.check_account(hashlib.sha256(user).hexdigest(), libraries)
         self.dav(auth, "PROPFIND", "")
+
+    def web_account(self, token):
+        # 仅容量查询接受网页令牌。由 OpenList 校验当前登录状态，不自行解析令牌。
+        if not re.fullmatch(r"[!-~]{1,4096}", token):
+            raise PermissionError
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=6)
+        try:
+            conn.request("GET", "/api/me", headers={"Authorization": token})
+            response = conn.getresponse()
+            if response.status in (401, 403):
+                raise PermissionError
+            if response.status != 200:
+                raise OSError
+            result = json.loads(response.read(65537))
+            user = result.get("data") if isinstance(result, dict) else None
+            if (not isinstance(user, dict) or result.get("code") != 200
+                    or user.get("role") != 0 or user.get("disabled") is not False
+                    or user.get("base_path") not in ("/BlitzDownloader", "/BlitzDownloader/")
+                    or not isinstance(user.get("permission"), int) or not user["permission"] & 256
+                    or not isinstance(user.get("username"), str) or not user["username"]):
+                raise PermissionError
+            return hashlib.sha256(user["username"].encode()).hexdigest()
+        finally:
+            conn.close()
+
+    def storage(self, auth, query):
+        if set(query) != {"op", "library"} or query["op"] != "storage":
+            raise ValueError
+        library = query["library"]
+        if not isinstance(library, str) or (library and not re.fullmatch(ID, library)):
+            raise ValueError
+        libraries = {library} if library else set()
+        if auth.startswith("Bearer "):
+            self.check_account(self.web_account(auth[7:]), libraries)
+        else:
+            self.authorize(auth, libraries)
+        # OpenList Local 按整块文件系统统计空闲块，普通账号可写空间还要扣除保留块。
+        fs = os.statvfs(self.root)
+        unit = fs.f_frsize
+        return {"totalBytes": fs.f_blocks * unit, "usedBytes": (fs.f_blocks - fs.f_bfree) * unit,
+                "freeBytes": fs.f_bfree * unit, "availableBytes": max(0, fs.f_bavail) * unit}
 
     def dav(self, auth, method, path):
         # 固定回环目标，禁止跳转。密码仅在请求内交给原有 WebDAV 认证。
@@ -104,7 +146,7 @@ class Checksums:
                 or not all(isinstance(p, str) and OBJECT.fullmatch(p) for p in paths)
                 or len(set(paths)) != len(paths)):
             raise ValueError
-        self.authorize(auth, paths)
+        self.authorize(auth, {p.split("/")[1] for p in paths})
         return [self.one(auth, path) for path in paths]
 
     def one(self, auth, path):
@@ -139,6 +181,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.send_response_only(204 if self.path == ENDPOINT else 404)
         self.send_header("Blitz-Checksum", "1")
+        self.send_header("Blitz-Storage", "1")
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
 
     def do_POST(self):
@@ -148,8 +192,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= 16384 or self.headers.get_content_type() != "application/json":
                 return self.reply(400)
-            paths = json.loads(self.rfile.read(size))
-            rows = self.server.checksums.compute(self.headers.get("Authorization", ""), paths)
+            query = json.loads(self.rfile.read(size))
+            service = self.server.checksums
+            auth = self.headers.get("Authorization", "")
+            rows = service.storage(auth, query) if isinstance(query, dict) else service.compute(auth, query)
         except PermissionError:
             return self.reply(403)
         except (ValueError, RecursionError):

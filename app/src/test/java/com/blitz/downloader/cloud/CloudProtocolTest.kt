@@ -6,7 +6,17 @@ import okhttp3.tls.*
 import org.junit.*
 import org.junit.Assert.*
 import java.io.File
+import java.net.InetAddress
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
+
+// Windows 的 localhost 可能优先解析为 ::1，显式让测试端和服务端使用同一回环地址。
+internal const val TEST_LOOPBACK = "127.0.0.1"
+
+internal fun MockWebServer.startDav(): String {
+    start(InetAddress.getByName(TEST_LOOPBACK), 0)
+    return "https://$TEST_LOOPBACK:$port/dav/"
+}
 
 class CloudProtocolTest {
     @Test fun localRecoveryIdsAreNotLogFileTokens() {
@@ -77,13 +87,13 @@ class CloudProtocolTest {
     }
 
     @Test fun checksumFallbackReprobesWithoutRestartingTheTask() {
-        val cert = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+        val cert = HeldCertificate.Builder().addSubjectAlternativeName(TEST_LOOPBACK).build()
         val server = HandshakeCertificates.Builder().heldCertificate(cert).build()
         val client = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
         MockWebServer().use { s ->
             s.useHttps(server.sslSocketFactory(),false)
             var time = 0L
-            val account = Account(s.url("/dav/").toString(),"user","fixture-only")
+            val account = Account(s.startDav(),"user","fixture-only")
             val dav = WebDav(account,OkHttpClient.Builder().sslSocketFactory(client.sslSocketFactory(),client.trustManager),
                 clock = { time * 1_000_000_000L })
             val states = mutableListOf<ChecksumStatus>()
@@ -94,10 +104,10 @@ class CloudProtocolTest {
             s.enqueue(MockResponse().setResponseCode(403).setBody("private"))
             assertNull(dav.hashes(paths))
             assertEquals(ChecksumStatus("批量校验 HTTP 403",30),states.single())
-            val head = s.takeRequest()
+            val head = checkNotNull(s.takeRequest(5, TimeUnit.SECONDS)) { "未收到校验探测" }
             assertEquals("/dav/.blitz-sha256-v1",head.path)
             assertNull(head.getHeader("Authorization"))
-            assertNotNull(s.takeRequest().getHeader("Authorization"))
+            assertNotNull(s.takeRequest(5, TimeUnit.SECONDS)?.getHeader("Authorization"))
             time = 29
             assertNull(dav.hashes(paths))
             assertEquals(2,s.requestCount)
@@ -123,12 +133,12 @@ class CloudProtocolTest {
     }
 
     @Test fun isolatedTlsAndErrors() {
-        val cert = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+        val cert = HeldCertificate.Builder().addSubjectAlternativeName(TEST_LOOPBACK).build()
         val server = HandshakeCertificates.Builder().heldCertificate(cert).build()
         val client = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
         MockWebServer().use { s ->
             s.useHttps(server.sslSocketFactory(),false)
-            val account = Account(s.url("/dav/").toString(),"user","fixture-only")
+            val account = Account(s.startDav(),"user","fixture-only")
             val dav = WebDav(account,OkHttpClient.Builder().sslSocketFactory(client.sslSocketFactory(),client.trustManager))
             assertThrows(SSLException::class.java) { WebDav(account).size("a") }
             assertThrows(Exception::class.java) { Account("http://example.org/","a","b").root() }
@@ -138,7 +148,7 @@ class CloudProtocolTest {
                 s.enqueue(MockResponse().setResponseCode(code).addHeader("Location","https://example.invalid/secret"))
                 val e = assertThrows(java.io.IOException::class.java) { dav.size("a") }
                 assertFalse(e.display().contains("secret") || e.display().contains("fixture-only"))
-                val r = s.takeRequest()
+                val r = s.takeRequest(5, TimeUnit.SECONDS) ?: throw AssertionError("回环服务未收到请求", e)
                 assertNull(r.getHeader("Cookie"))
                 assertNull(r.getHeader("X-Api-Key"))
                 assertNotNull(r.getHeader("Authorization"))

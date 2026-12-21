@@ -31,6 +31,7 @@ class CloudUploadTest {
     private val paused = AtomicBoolean()
     private var corrupt = false
     private var offline = false
+    private var storageReply: String? = null
 
     private fun plan(count: Int): Plan {
         val sources = (1..count).associate { i ->
@@ -53,13 +54,24 @@ class CloudUploadTest {
         val response = MockResponse()
         return when (r.method) {
             "HEAD" -> when {
-                path == ".blitz-sha256-v1" && !offline -> response.setResponseCode(204).addHeader("Blitz-Checksum","1")
+                path == ".blitz-sha256-v1" && !offline -> {
+                    if (r.getHeader("Authorization") != null) return response.setResponseCode(400)
+                    if (storageReply != null) response.addHeader("Blitz-Storage", "1")
+                    response.setResponseCode(204).addHeader("Blitz-Checksum","1")
+                }
                 files.containsKey(path) -> response.setHeader("Content-Length",files.getValue(path).size)
                 else -> response.setResponseCode(404)
             }
             "POST" -> {
                 if (offline) return response.setResponseCode(503)
-                val paths = json.fromJson(r.body.readUtf8(),Array<String>::class.java)
+                val body = r.body.readUtf8()
+                if (body.startsWith("{")) {
+                    assertEquals(".blitz-sha256-v1", path)
+                    assertEquals(okhttp3.Credentials.basic("fixture","synthetic"), r.getHeader("Authorization"))
+                    assertEquals(mapOf("op" to "storage", "library" to "demo"), json.fromJson(body, Map::class.java))
+                    return response.setBody(checkNotNull(storageReply))
+                }
+                val paths = json.fromJson(body,Array<String>::class.java)
                 queries.add(paths.toList())
                 val rows = paths.map {
                     val d = files[it]?.inputStream()?.transfer()
@@ -86,7 +98,7 @@ class CloudUploadTest {
     }
 
     private fun withServer(configure: OkHttpClient.Builder.() -> Unit = {}, test: suspend (WebDav) -> Unit) {
-        val cert = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+        val cert = HeldCertificate.Builder().addSubjectAlternativeName(TEST_LOOPBACK).build()
         val server = HandshakeCertificates.Builder().heldCertificate(cert).build()
         val client = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
         MockWebServer().use { s ->
@@ -94,7 +106,7 @@ class CloudUploadTest {
             s.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest) = respond(request)
             }
-            val account = Account(s.url("/dav/").toString(),"fixture","synthetic")
+            val account = Account(s.startDav(),"fixture","synthetic")
             val builder = OkHttpClient.Builder().sslSocketFactory(client.sslSocketFactory(),client.trustManager)
             builder.configure()
             runBlocking {
@@ -109,6 +121,25 @@ class CloudUploadTest {
                                 report: (PublishProgress) -> Unit = {}) =
         Publication(dav,"demo").publish(plan,scope,null,History(emptyList(),emptyList()),temp.root,
             journal = journal,progress = report)
+
+    @Test fun storageIsOptionalAndIndependentOfChecksumState() {
+        withServer { dav ->
+            val statuses = mutableListOf<ChecksumStatus>()
+            dav.onChecksumStatus = { statuses.add(it) }
+            assertNull(dav.storage("demo"))
+            val valid = """{"totalBytes":9000000000,"usedBytes":3000000000,"freeBytes":6000000000,"availableBytes":5999999999}"""
+            storageReply = valid
+            assertEquals(DiskSpace(9000000000,3000000000,6000000000,5999999999),dav.storage("demo"))
+            for (bad in listOf("{}", "x".repeat(5000), valid.replace("5999999999", "6000000001"),
+                    valid.replace("3000000000", "0"), valid.replace("9000000000", "-1"))) {
+                storageReply = bad
+                assertNull(dav.storage("demo"))
+            }
+            assertTrue(statuses.isEmpty())
+            assertEquals(listOf(null), dav.hashes(listOf("v1/demo/commits/1-test.json")))
+            assertEquals(listOf(ChecksumStatus()), statuses)
+        }
+    }
 
     @Test fun nextBatchStartsWhileSlowFileStillUploadingOnThreeHttp2Connections() {
         val plan = plan(35)

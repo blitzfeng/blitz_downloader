@@ -238,6 +238,7 @@ function expandTags() {
           {{ allAuthors ? '收起' : '查看全部作者 ›' }}
         </button>
       </div>
+      <slot />
       <div class="account">
         <button @click="accountOpen = !accountOpen" :aria-expanded="accountOpen">
           <span class="avatar">{{ initial(account) }}</span

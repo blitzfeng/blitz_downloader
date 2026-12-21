@@ -1,0 +1,2 @@
+# 完成标记校验索引的原始字节数和 SHA-256，Windows 检出时也要保留 LF。
+docs/cloud-v1/catalog.json text eol=lf

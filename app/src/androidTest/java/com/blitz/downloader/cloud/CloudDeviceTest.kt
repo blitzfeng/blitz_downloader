@@ -32,9 +32,13 @@ class CloudPanelTest {
         }
         CloudStore.transfer.lock()
         try {
+            app.cloudFixture = MemoryDav()
             store.save(Config(account,"buttons",Scope(false,false,false),null,false,false,false))
             compose.activityRule.scenario.recreate()
             awaitAction("暂停")
+            compose.waitUntil(10000) {
+                compose.onAllNodesWithText("暂时无法获取容量", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
             val request = store.prefs.getLong("request",0)
             compose.onNodeWithText("暂停").performScrollTo().performClick()
             awaitAction("继续备份")
@@ -48,6 +52,7 @@ class CloudPanelTest {
             assertEquals(request+1,store.prefs.getLong("request",0))
         } finally {
             store.save(null)
+            app.cloudFixture = null
             CloudStore.transfer.unlock()
         }
     }
@@ -69,6 +74,7 @@ class CloudConnectionTest {
         val store = CloudStore(app)
         val remote = MemoryDav()
         val address = "https://example.invalid/dav/"
+        remote.storage = true
         val name = "connection-fixture"
         val password = "test-only-password"
         val probe = compose.onNodeWithText("测试读写连接")
@@ -86,6 +92,16 @@ class CloudConnectionTest {
             field("密码").performScrollTo().performTextReplacement(password)
             probe.performScrollTo().performClick()
             awaitText("连接成功，已加密保存到本机")
+            awaitText("40.00 GiB")
+            compose.onNodeWithText("已用").assertExists()
+            compose.onNodeWithText("11.00 GiB").assertExists()
+            compose.onNodeWithText("29.00 GiB").assertExists()
+            awaitText("28.50 GiB")
+            remote.outage = true
+            compose.onNodeWithText("刷新容量").performScrollTo().performClick()
+            awaitText("暂时无法获取容量")
+            compose.onNodeWithText("29.00 GiB").assertDoesNotExist()
+            remote.outage = false
             assertEquals(setOf("/dav/blitz-probe-v1.txt"),remote.data.keys)
             assertNull(store.config())
             assertFalse(store.prefs.contains("generation"))
@@ -94,17 +110,21 @@ class CloudConnectionTest {
             assertTrue(listOf(address,name,password).none { it in encrypted })
             compose.activityRule.scenario.recreate()
             awaitText("已回填上次保存的连接")
+            awaitText("29.00 GiB")
             field("HTTPS WebDAV 地址").assertTextContains(address)
             field("普通账号").assertTextContains(name)
             compose.onNodeWithText("备份范围").assertDoesNotExist()
             val authorization = Credentials.basic(name,password,Charsets.UTF_8)
             app.cloudFixture = Interceptor { chain ->
-                check(chain.request().header("Authorization") == authorization)
+                val request = chain.request()
+                val probeOnly = request.method == "HEAD" && request.url.encodedPath == "/dav/.blitz-sha256-v1"
+                check(request.header("Authorization") == if (probeOnly) null else authorization)
                 remote.intercept(chain)
             }
             probe.performScrollTo().performClick()
             awaitText("连接成功，已加密保存到本机")
             field("普通账号").performScrollTo().performTextReplacement("changed")
+            compose.onNodeWithText("网盘存储空间").assertDoesNotExist()
             probe.performScrollTo().performClick()
             awaitText("更改地址或账号后需重新输入密码")
             field("密码").performScrollTo().performTextReplacement("invalid")
@@ -190,6 +210,7 @@ class CloudPreviewTest {
 private class MemoryDav : Interceptor {
     val data: MutableMap<String,ByteArray> = java.util.concurrent.ConcurrentHashMap()
     var hashes = false
+    var storage = false
     var outage = false
     var mismatch = false
     var batchSize = 0
@@ -206,7 +227,14 @@ private class MemoryDav : Interceptor {
         if ("/media/" in path) mediaRequests += r.method + " " + path
         var status = 200
         var body = ByteArray(0)
-        if (hashes && path == "/dav/.blitz-sha256-v1") {
+        if (storage && path == "/dav/.blitz-sha256-v1") {
+            if (r.method == "HEAD") status = 204
+            else if (outage) status = 503
+            else {
+                check(r.method == "POST" && r.header("Authorization") != null)
+                body = """{"totalBytes":42949672960,"usedBytes":11811160064,"freeBytes":31138512896,"availableBytes":30601641984}""".toByteArray()
+            }
+        } else if (hashes && path == "/dav/.blitz-sha256-v1") {
             if (r.method == "HEAD") status = 204
             else if (outage) status = 503
             else {
@@ -249,6 +277,7 @@ private class MemoryDav : Interceptor {
         return Response.Builder().request(r).protocol(Protocol.HTTP_1_1).message("fixture").code(status)
             .apply {
                 if (status == 204) header("Blitz-Checksum","1")
+                if (status == 204 && storage) header("Blitz-Storage","1")
                 if (status == 200) header("ETag",(if (strongTags) "" else "W/") + "\"" + body.contentHashCode() + "\"")
             }
             .header("Content-Length",body.size.toString()).body(body.toResponseBody()).build()
