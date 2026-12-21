@@ -211,6 +211,29 @@ internal class WebDav(account: Account, builder: OkHttpClient.Builder = OkHttpCl
 
     fun size(path: String) = stat(path)?.size
 
+    fun range(path: String, offset: Long, length: Int, total: Long,
+              track: (Call?) -> Unit = {}): ByteArray {
+        guard()
+        require(length in 1..1048576 && offset >= 0 && offset <= total - length)
+        val end = offset + length - 1
+        val call = http.newCall(Request.Builder().url(url(path)).header("Authorization",auth)
+            .header("Accept-Encoding","identity").header("Range","bytes=$offset-$end").build())
+        call.timeout().timeout(25,TimeUnit.SECONDS)
+        track(call)
+        try {
+            call.execute().use { result ->
+                ensure(result.code == 206 && result.header("Content-Range") == "bytes $offset-$end/$total",
+                    "网盘不支持分段读取或视频已变化")
+                val body = result.body ?: throw Problem("视频分段为空")
+                val source = body.source()
+                val data = source.readByteArray(length.toLong())
+                ensure(source.exhausted(),"视频分段长度不符")
+                guard()
+                return data
+            }
+        } finally { track(null) }
+    }
+
     fun read(path: String, expected: Digest? = null, out: OutputStream? = null, limit: Long = LIMIT) =
         readObject(path,expected,out,limit).digest
 

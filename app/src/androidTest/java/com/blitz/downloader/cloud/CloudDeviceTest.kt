@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.core.view.drawToBitmap
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.blitz.downloader.RecoveryValidationApp
@@ -279,14 +280,417 @@ private class MemoryDav : Interceptor {
             }
             else -> error("禁止改写历史")
         }
+        var range: String? = null
+        if (status == 200 && r.method == "GET" && r.header("Range") != null) {
+            val (start,end) = r.header("Range")!!.removePrefix("bytes=").split("-").map { it.toInt() }
+            range = "bytes $start-$end/${body.size}"
+            body = body.copyOfRange(start,end+1)
+            status = 206
+        }
         if (r.method == "GET" && "/media/" in path) synchronized(this) { mediaRead += body.size }
         return Response.Builder().request(r).protocol(Protocol.HTTP_1_1).message("fixture").code(status)
             .apply {
+                if (range != null) header("Content-Range",range)
                 if (status == 204) header("Blitz-Checksum","1")
                 if (status == 204 && storage) header("Blitz-Storage","1")
                 if (status == 200) header("ETag",(if (strongTags) "" else "W/") + "\"" + body.contentHashCode() + "\"")
             }
             .header("Content-Length",body.size.toString()).body(body.toResponseBody()).build()
+    }
+}
+
+class CloudHistoryTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun existingCatalogBackfillsOnOpenAndOnlyOnce() = runBlocking<Unit> {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val app = instrument.targetContext.applicationContext as RecoveryValidationApp
+        check(app.packageName.endsWith(".recoveryvalidation"))
+        MediaPermissions.requiredPermissions().forEach { instrument.uiAutomation.grantRuntimePermission(app.packageName,it) }
+        val store = CloudStore(app)
+        val db = app.database
+        val remote = MemoryDav().apply { hashes = true }
+        val catalogReads = java.util.concurrent.atomic.AtomicInteger()
+        val offline = java.util.concurrent.atomic.AtomicBoolean(false)
+        app.cloudFixture = Interceptor { chain ->
+            if (chain.request().url.encodedPath.endsWith("/catalog.json")) {
+                catalogReads.incrementAndGet()
+                if (offline.get()) throw java.io.IOException("模拟断网")
+            }
+            remote.intercept(chain)
+        }
+        val folder = File(app.cacheDir,id()).apply { mkdirs() }
+        val paths = (1..4).map { "Download/bDouyin/videos/" + id() + ".mp4" }
+        val files = paths.map { app.mediaRecovery.access.local(it) }
+        val index = app.videoIndex
+        val config = Config(Account("https://example.invalid/dav/","fixture","synthetic"),"history",Scope(false,false,false),null,false,false,false)
+        val dao = db.downloadedVideoDao()
+        try {
+            db.clearAllTables()
+            val rows = paths.mapIndexed { n,path ->
+                val row = DownloadedVideoEntity(awemeId = if (n == 0) "" else id(),downloadType = "post",
+                    userName = "测试$n",filePath = path,createdAtMillis = 100L + n)
+                files[n].parentFile!!.mkdirs()
+                files[n].writeText("fixture-$n")
+                row.copy(id = dao.insert(row))
+            }
+            // 模拟安装旧版时完成的发布，既没有本机视频关联，也没有文件指纹。
+            val pub = Publication(app.cloudClient(config.account) {},config.library)
+            val plan = CloudSnapshot(app).scan(folder,config.library,config.scope,null)
+            val commit = pub.publish(plan,config.scope,null,pub.history(),folder)
+            val original = rows[0]
+            val altered = rows[1]
+            val released = rows[2]
+            val normal = rows[3]
+            files[1].writeText("fixture-X")
+            val link = VideoLink(released.videoKey,config.destination,commit.versionId,
+                plan.catalog.items.single { it.id == released.videoKey }.members.single(),released.videoPath,"",true)
+            index.save(link)
+            check(files[2].delete())
+            CloudStore.transfer.lock()
+            try {
+                store.save(config,commit.versionId)
+                store.pause()
+            } finally { CloudStore.transfer.unlock() }
+            val uploaded = remote.uploaded
+            remote.mediaRequests.clear()
+            assertEquals(VideoPlace.PENDING,index.place(original))
+            assertEquals(VideoPlace.CLOUD,index.place(released))
+            offline.set(true)
+            index.history.check()
+            assertEquals(VideoPlace.PENDING,index.place(original))
+            assertTrue(index.history.progress.value.message.contains("未完成"))
+            offline.set(false)
+            store.prefs.edit().putString("head","wrong").commit()
+            index.history.check()
+            assertEquals(VideoPlace.PENDING,index.place(original))
+            assertNull(index.link(original))
+            store.prefs.edit().putString("head",commit.versionId).commit()
+            val before = catalogReads.get()
+            ActivityScenario.launch<MainActivity>(MainActivity.intentFor(app, MainActivity.TAB_MANAGE)).use { screen ->
+                compose.waitUntil(25000) {
+                    index.place(normal) == VideoPlace.BACKED &&
+                        compose.onAllNodesWithContentDescription("已备份").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithContentDescription("仅云端").assertIsDisplayed()
+                compose.onNodeWithContentDescription("仅本地").assertIsDisplayed()
+                assertEquals(VideoPlace.BACKED,index.place(original))
+                assertEquals(VideoPlace.LOCAL,index.place(altered))
+                assertEquals(link,index.link(released))
+                assertEquals(before + 1,catalogReads.get())
+                index.history.check()
+                assertEquals(before + 1,catalogReads.get())
+                // 强制重核需反映文件变化，通过局部绑定刷新图标，不依赖刷新整页。
+                files[3].writeText("changed-size")
+                index.history.check(force = true)
+                assertEquals(VideoPlace.LOCAL,index.place(normal))
+                compose.waitUntil(12000) {
+                    compose.onAllNodesWithContentDescription("仅本地").fetchSemanticsNodes().size == 2
+                }
+                screen.onActivity { activity ->
+                    val grid = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(com.blitz.downloader.R.id.rvManageVideos)
+                    val card = grid.getChildAt(0)
+                    val badge = card.findViewById<android.view.View>(com.blitz.downloader.R.id.videoPlaceBadge)
+                    assertTrue(badge.isShown)
+                    val parent = badge.parent as android.view.View
+                    assertTrue(badge.left > parent.width / 2 && badge.top > parent.height / 2)
+                    val size = kotlin.math.round(24 * badge.resources.displayMetrics.density).toInt()
+                    assertEquals(size,badge.width)
+                    assertEquals(size,badge.height)
+                    // 验证整个 ComposeView 子树，避免应用主题在圆形角标外画出白色方角。
+                    val pixels = badge.drawToBitmap()
+                    for (x in listOf(0,size-1)) for (y in listOf(0,size-1)) {
+                        assertEquals(0,android.graphics.Color.alpha(pixels.getPixel(x,y)))
+                    }
+                    assertTrue(android.graphics.Color.alpha(pixels.getPixel(size/2,size/2)) > 0)
+                    pixels.recycle()
+                }
+                captureStorageBadges(screen,app)
+            }
+            assertEquals(uploaded,remote.uploaded)
+            assertTrue(remote.mediaRequests.isEmpty())
+            assertTrue(files[0].isFile)
+            assertFalse(files[2].exists())
+            assertEquals(4,dao.getAll().size)
+            assertTrue(store.prefs.getBoolean("paused",false))
+        } finally {
+            store.save(null)
+            app.cloudFixture = null
+            files.forEach { it.delete() }
+            folder.deleteRecursively()
+            db.clearAllTables()
+        }
+    }
+
+    // 可选的视觉回归样张。使用实际卡片和合成封面，按顺序展示全部存储状态。
+    private fun captureStorageBadges(screen: ActivityScenario<MainActivity>, app: RecoveryValidationApp) {
+        if (InstrumentationRegistry.getArguments().getString("captureStorageUi") != "true") return
+        screen.onActivity { activity ->
+            val grid = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(com.blitz.downloader.R.id.rvManageVideos)
+            val colors = listOf(0xff539b9b,0xffc38471,0xff7080bf,0xffb79362)
+            for ((i,place) in VideoPlace.values().withIndex()) {
+                val card = grid.getChildAt(i)
+                val holder = grid.getChildViewHolder(card) as com.blitz.downloader.adapter.ManageGridAdapter.ViewHolder
+                val row = DownloadedVideoEntity(awemeId="preview$i",userName=place.label,downloadType="post",watched=true)
+                holder.bind(com.blitz.downloader.model.ManageGridItem(row,place=place),false,false)
+                val cover = card.findViewById<android.widget.ImageView>(com.blitz.downloader.R.id.ivCover)
+                cover.setImageDrawable(android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(colors[i].toInt(),0xff28334a.toInt())))
+                cover.scaleType = android.widget.ImageView.ScaleType.FIT_XY
+            }
+        }
+        compose.waitForIdle()
+        screen.onActivity { activity ->
+            val grid = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(com.blitz.downloader.R.id.rvManageVideos)
+            val image = grid.drawToBitmap()
+            File(app.cacheDir,"storage-badges.png").outputStream().use {
+                image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)
+            }
+            image.recycle()
+        }
+    }
+}
+
+class CloudReleaseTest {
+    @get:Rule val compose = createAndroidComposeRule<CloudActivity>()
+
+    @Test fun blankLegacyRowsAndIdenticalContentAreIndependent() = runBlocking<Unit> {
+        val app = compose.activity.application as RecoveryValidationApp
+        check(app.packageName.endsWith(".recoveryvalidation"))
+        val db = app.database
+        val remote = MemoryDav().apply { hashes = true }
+        app.cloudFixture = remote
+        val store = CloudStore(app)
+        val path = "Download/bDouyin/videos/" + id() + ".mp4"
+        val cover = path.replace("/videos/","/covers/").replace(".mp4",".jpg")
+        val other = path.replace(".mp4","_other.mp4")
+        val access = app.mediaRecovery.access
+        val video = access.local(path)
+        val image = access.local(cover)
+        val duplicate = access.local(other)
+        val directory = File(app.cacheDir,id()).apply { mkdirs() }
+        try {
+            db.clearAllTables()
+            video.parentFile!!.mkdirs()
+            video.writeBytes(InstrumentationRegistry.getInstrumentation().context.assets.open("recovery-one-second.mp4").use { it.readBytes() })
+            video.copyTo(duplicate)
+            image.parentFile!!.mkdirs()
+            image.outputStream().use {
+                android.graphics.Bitmap.createBitmap(8,8,android.graphics.Bitmap.Config.ARGB_8888)
+                    .compress(android.graphics.Bitmap.CompressFormat.JPEG,90,it)
+            }
+            val dao = db.downloadedVideoDao()
+            val first = dao.insert(DownloadedVideoEntity(awemeId="",downloadType="recovered",userName="合成",
+                restoredFromFiles=true,filePath=path,coverPath=cover))
+            val second = dao.insert(DownloadedVideoEntity(awemeId="independent",downloadType="like",userName="合成",
+                filePath=other,coverPath=cover))
+            val config = Config(Account("https://example.invalid/dav/","fixture","synthetic"),"other",Scope(false,false,false),null,false,true,false)
+            val pub = Publication(app.cloudClient(config.account) {},config.library)
+            val plan = CloudSnapshot(app,target=config.destination).scan(directory,config.library,config.scope,null)
+            val published = pub.publish(plan,config.scope,null,pub.history(),directory)
+            assertEquals(2,plan.catalog.items.size)
+            assertEquals(2,plan.unique.size)
+            assertTrue(dao.getByRowId(first)!!.videoKey.startsWith("local-row-"))
+            CloudStore.transfer.lock()
+            try {
+                store.save(config,published.versionId)
+                store.pause()
+            } finally { CloudStore.transfer.unlock() }
+            val actions = VideoStorage(app)
+            val selected = listOf(first)
+            val preview = actions.run(selected,false)
+            assertEquals(preview.skipped.toString(),1,preview.ready.size)
+            val shared = dao.insert(DownloadedVideoEntity(awemeId="shared",downloadType="like",userName="合成",
+                filePath=path,coverPath=cover))
+            assertTrue(actions.run(selected,false,preview.ready).ready.isEmpty())
+            assertTrue(video.exists())
+            dao.deleteByRowId(shared)
+            check(image.delete())
+            val repair = actions.run(selected,false)
+            assertTrue(repair.ready.single().repair)
+            val done = actions.run(selected,false,repair.ready)
+            assertEquals(done.skipped.toString(),1,done.ready.size)
+            assertTrue(access.readableCover(cover))
+            assertFalse(video.exists())
+            assertTrue(duplicate.exists())
+            assertNull(app.videoIndex.link(dao.getByRowId(second)!!))
+            assertEquals("",dao.getByRowId(first)!!.awemeId)
+            store.save(null)
+            assertTrue(runCatching { CloudVideo.open(app,dao.getByRowId(first)!!.videoKey,true) }.isFailure)
+            assertTrue(app.videoIndex.link(dao.getByRowId(first)!!)!!.released)
+        } finally {
+            store.save(null)
+            video.delete()
+            image.delete()
+            duplicate.delete()
+            directory.deleteRecursively()
+            app.cloudFixture = null
+            db.clearAllTables()
+        }
+    }
+
+    @Test fun recoveredSelectionRetainsMetadataAndRoundTrips() = runBlocking<Unit> {
+        val app = compose.activity.application as RecoveryValidationApp
+        check(app.packageName.endsWith(".recoveryvalidation"))
+        val db = app.database
+        val remote = MemoryDav().apply { hashes = true }
+        app.cloudFixture = remote
+        val path = "Download/bDouyin/videos/" + id() + ".mp4"
+        val work = localFileId(path)
+        val cover = path.replace("/videos/","/covers/").replace(".mp4",".jpg")
+        val video = app.mediaRecovery.access.local(path)
+        val image = app.mediaRecovery.access.local(cover)
+        val bytes = InstrumentationRegistry.getInstrumentation().context.assets.open("recovery-one-second.mp4").use { it.readBytes() }
+        val store = CloudStore(app)
+        val folder = File(app.cacheDir,id()).apply { mkdirs() }
+        fun dir() = File(folder,id()).apply { mkdirs() }
+        try {
+            db.clearAllTables()
+            video.parentFile!!.mkdirs()
+            video.writeBytes(bytes)
+            image.parentFile!!.mkdirs()
+            image.outputStream().use {
+                android.graphics.Bitmap.createBitmap(8,8,android.graphics.Bitmap.Config.ARGB_8888)
+                    .compress(android.graphics.Bitmap.CompressFormat.JPEG,90,it)
+            }
+            val photo = image.readBytes()
+            val row = db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId=work,downloadType="recovered",
+                userName="合成",filePath=path,coverPath=cover,restoredFromFiles=true,exportCount=4,watched=true))
+            val dao = db.mediaRecoveryDao()
+            dao.insert(RecoverySession("session",1,1))
+            dao.insert(RecoveryBatch("batch","operation","session",1,"[]","test",1))
+            val input = com.blitz.downloader.model.RecoveryInputs(path,listOf(path),cover)
+            dao.insert(RecoveryRecord(work,row,"batch",1,json.toJson(input)))
+            db.videoTagDao().insert(VideoTagEntity(work,"旧标签"))
+            val scope = Scope(false,false,false)
+            val config = Config(Account("https://example.invalid/dav/","fixture","synthetic"),"test",scope,null,false,true,false)
+            val pub = Publication(app.cloudClient(config.account) {},config.library)
+            val target = config.destination
+            Thread.sleep(1100)
+            val plan = CloudSnapshot(app,target=target).scan(dir(),"test",scope,null)
+            val first = pub.publish(plan,scope,null,pub.history(),dir())
+            val catalog = checkNotNull(pub.committedCatalog)
+            app.videoIndex.published(target,catalog,plan)
+            val fast = CloudSnapshot(app,target=target,incremental=true)
+            fast.scan(dir(),"test",scope,catalog)
+            assertEquals(2,fast.reused)
+            val forced = CloudSnapshot(app,target=target)
+            forced.scan(dir(),"test",scope,catalog)
+            assertEquals(0,forced.reused)
+            CloudStore.transfer.lock()
+            try {
+                store.save(config,first.versionId)
+                store.pause()
+            } finally { CloudStore.transfer.unlock() }
+            val actions = VideoStorage(app)
+            val ids = listOf(row)
+            val preview = actions.run(ids,false)
+            assertEquals(preview.skipped.toString(),1,preview.ready.size)
+            assertArrayEquals(bytes,video.readBytes())
+            VideoUse.acquire(path).use { assertTrue(actions.run(ids,false,preview.ready).ready.isEmpty()) }
+            remote.mismatch = true
+            assertTrue(actions.run(ids,false,preview.ready).ready.isEmpty())
+            remote.mismatch = false
+            video.writeBytes(bytes.clone().apply { this[0] = (this[0]+1).toByte() })
+            assertTrue(actions.run(ids,false,preview.ready).ready.isEmpty())
+            assertTrue(video.isFile)
+            video.writeBytes(bytes)
+            val result = actions.run(ids,false,preview.ready)
+            assertEquals(result.skipped.toString(),bytes.size.toLong(),result.bytes)
+            assertFalse(video.exists())
+            assertArrayEquals(photo,image.readBytes())
+            val saved = db.downloadedVideoDao().getByRowId(row)!!
+            assertEquals(4,saved.exportCount)
+            assertTrue(saved.watched)
+            assertEquals(work,saved.awemeId)
+            assertEquals(path,saved.filePath)
+            assertEquals(json.toJson(input),dao.provenance(work)!!.inputsJson)
+            assertEquals(listOf("旧标签"),db.videoTagDao().getTagsForVideo(work))
+            db.videoTagDao().insert(VideoTagEntity(work,"新增标签"))
+            val next = CloudSnapshot(app,target=target,incremental=true).scan(dir(),"test",scope,catalog)
+            assertTrue(next.catalog.items.single().cloudOnly)
+            assertEquals(2,next.catalog.items.single().tagKeys.size)
+            assertTrue(next.sources.isEmpty())
+            assertEquals(listOf(path,cover),next.cloudPaths[work])
+            val reads = remote.mediaRead
+            remote.outage = true
+            assertTrue(runCatching { pub.publish(next,scope,null,pub.history(),dir(),requireCloudHashes=true) }.isFailure)
+            remote.outage = false
+            assertEquals(reads,remote.mediaRead)
+            val second = Publication(app.cloudClient(config.account) {},"test").publish(next,scope,null,pub.history(),dir(),requireCloudHashes=true)
+            store.prefs.edit().putString("head",second.versionId).commit()
+            assertEquals(reads,remote.mediaRead)
+            VideoCache.clear(app)
+            CloudVideo.open(app,work,true).use { source ->
+                val block = ByteArray(12)
+                assertEquals(12,source.readAt(5,block,0,12))
+                assertArrayEquals(bytes.copyOfRange(5,17),block)
+                assertEquals(-1,source.readAt(bytes.size.toLong(),block,0,1))
+                val player = android.media.MediaPlayer()
+                val texture = android.graphics.SurfaceTexture(false)
+                val surface = android.view.Surface(texture)
+                val rendered = java.util.concurrent.CountDownLatch(1)
+                texture.setOnFrameAvailableListener { rendered.countDown() }
+                try {
+                    player.setSurface(surface)
+                    player.setDataSource(source)
+                    player.prepare()
+                    assertTrue(player.duration > 0)
+                    player.start()
+                    assertTrue("没有解码出首帧",rendered.await(10,java.util.concurrent.TimeUnit.SECONDS))
+                } finally { player.release(); surface.release(); texture.release() }
+            }
+            val cached = remote.mediaRead
+            val files = com.blitz.downloader.download.MediaExportManager.resolveExportFiles(listOf(saved),cloudSelection=setOf(row))
+            val cloud = files.single()
+            assertTrue(cloud.cloud)
+            assertArrayEquals(bytes,cloud.open().use { it.readBytes() })
+            assertEquals(cached,remote.mediaRead)
+            val local = File(folder,"local.mp4").apply { writeBytes(bytes) }
+            val mixed = listOf(cloud,cloud.copy(file=local,entryName="local.mp4",awemeId="other",documentSource=null,cloud=false))
+            val events = java.util.concurrent.atomic.AtomicInteger()
+            val server = com.blitz.downloader.net.LanFileServer(mixed,true) { events.incrementAndGet() }
+            try {
+                val port = server.start(0)
+                val base = "http://127.0.0.1:$port"
+                val root = base + server.entryPath
+                fun get(url: String): ByteArray = java.net.Socket("127.0.0.1",port).use { socket ->
+                    socket.soTimeout = 5000
+                    socket.getOutputStream().write("GET ${url.removePrefix(base)} HTTP/1.0\r\nHost: localhost\r\n\r\n".toByteArray())
+                    val response = socket.getInputStream().readBytes()
+                    val index = response.toString(Charsets.ISO_8859_1).indexOf("\r\n\r\n")
+                    response.copyOfRange(index+4,response.size)
+                }
+                assertFalse(get("$base/").decodeToString().contains("all.zip"))
+                assertTrue(get(root).decodeToString().contains(server.entryPath + "all.zip"))
+                assertArrayEquals(bytes,get(root+"f?i=0"))
+                java.util.zip.ZipInputStream(get(root+"all.zip").inputStream()).use { zip ->
+                    repeat(2) { assertNotNull(zip.nextEntry); assertArrayEquals(bytes,zip.readBytes()) }
+                    assertNull(zip.nextEntry)
+                }
+                assertEquals(2,events.get())
+            } finally { server.stop() }
+            VideoCache.clear(app)
+            assertEquals(0L,VideoCache.size(app))
+            val back = actions.run(ids,true)
+            assertEquals(back.skipped.toString(),1,back.ready.size)
+            video.writeText("同名文件")
+            assertTrue(actions.run(ids,true,back.ready).ready.isEmpty())
+            assertEquals("同名文件",video.readText())
+            check(video.delete())
+            val done = actions.run(ids,true,back.ready)
+            assertEquals(done.skipped.toString(),1,done.ready.size)
+            assertArrayEquals(bytes,video.readBytes())
+            assertFalse(app.videoIndex.link(saved)!!.released)
+        } finally {
+            store.save(null)
+            video.delete()
+            image.delete()
+            folder.deleteRecursively()
+            app.cloudFixture = null
+            db.clearAllTables()
+        }
     }
 }
 

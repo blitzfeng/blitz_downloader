@@ -28,6 +28,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updateLayoutParams
 import com.blitz.downloader.BlitzApp
+import com.blitz.downloader.cloud.*
+import com.blitz.downloader.dialog.VideoNetworkDialog
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.withContext
 import com.blitz.downloader.R
 import com.blitz.downloader.databinding.ActivityVideoPlayerBinding
 import kotlinx.coroutines.CoroutineScope
@@ -61,7 +65,21 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var document: Uri? = null
     private val mediaReads by lazy { com.blitz.downloader.data.DownloadedMediaReadResolver(this) }
 
+    private var cloudWork: String? = null
+    private var cloudData: CloudVideo? = null
+    private var localLease: java.io.Closeable? = null
+    private var localPath: String? = null
+    private var mobileApproved = false
+
     private fun selectLocal(path: String) {
+        cloudWork = path.takeIf { it.startsWith(CLOUD_SOURCE) }?.removePrefix(CLOUD_SOURCE)
+        localPath = path
+        mobileApproved = false
+        if (cloudWork != null) {
+            document = null
+            videoFile = null
+            return
+        }
         val model = mediaReads.model(path)
         document = model as? Uri
         videoFile = model as? File
@@ -139,6 +157,11 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        supportFragmentManager.setFragmentResultListener("cloudPlay",this) { _, args ->
+            if (cloudWork == null || args.getString("work") != cloudWork) return@setFragmentResultListener
+            if (args.getBoolean("mobile")) mobileApproved = true
+            binding.textureView.surfaceTexture?.let { initPlayer(Surface(it)) }
+        }
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         @Suppress("DEPRECATION")
@@ -281,8 +304,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         super.onDestroy()
         stopProgressUpdates()
         hideHandler.removeCallbacksAndMessages(null)
-        mediaPlayer?.release()
-        mediaPlayer = null
+        releasePlayer()
         isPlayerPrepared = false
     }
 
@@ -423,8 +445,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 loadItemAtIndex(newIndex, updateUi = true)
 
                 // 释放旧播放器
-                mediaPlayer?.release()
-                mediaPlayer = null
+                releasePlayer()
                 isPlayerPrepared = false
 
                 // TextureView 移到对侧（屏幕外），开始新播放器
@@ -475,7 +496,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             updatePositionBadge()
         }
 
-        markWatched(index)
+        if (cloudWork == null) markWatched(index)
     }
 
     /**
@@ -503,13 +524,42 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     // ── MediaPlayer ───────────────────────────────────────────────────────────
 
+    private fun releasePlayer() {
+        cloudData?.close()
+        cloudData = null
+        localLease?.close()
+        localLease = null
+        val previous = mediaPlayer
+        mediaPlayer = null
+        previous?.release()
+        isPlayerPrepared = false
+    }
+
+    private fun promptCloud(mobile: Boolean, message: String? = null) {
+        if (isFinishing || supportFragmentManager.isStateSaved ||
+            supportFragmentManager.findFragmentByTag("cloudPlay") != null) return
+        binding.vSwitchOverlay.visibility = View.GONE
+        VideoNetworkDialog.create("cloudPlay",if (mobile) "当前未连接 Wi-Fi" else "云端播放失败",
+            if (mobile) "在线播放可能消耗移动流量，仅对当前视频允许。" else
+                message ?: "请检查网盘连接和分段读取权限，然后重试。",
+            if (mobile) "继续播放" else "重试").apply {
+            requireArguments().putString("work",cloudWork)
+            requireArguments().putBoolean("mobile",mobile)
+        }.show(supportFragmentManager,"cloudPlay")
+    }
+
     private fun initPlayer(surface: Surface) {
         val url = networkUrl
         val file = videoFile
-        if (url == null && file == null && document == null) return
-
-        mediaPlayer?.release()
-        isPlayerPrepared = false
+        val work = cloudWork
+        if (url == null && file == null && document == null && work == null) return
+        releasePlayer()
+        val app = application as BlitzApp
+        if (work != null && !mobileApproved && !onWifi(app)) {
+            surface.release()
+            promptCloud(true)
+            return
+        }
         mediaPlayer = MediaPlayer().apply {
             setSurface(surface)
             setAudioAttributes(
@@ -518,7 +568,9 @@ class VideoPlayerActivity : AppCompatActivity() {
                     .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
                     .build()
             )
-            if (url != null) {
+            if (work != null) {
+                // 数据源在后台打开，只有播放器请求当前分段时才联网。
+            } else if (url != null) {
                 setDataSource(
                     this@VideoPlayerActivity,
                     Uri.parse(url),
@@ -529,6 +581,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 )
             } else {
                 try {
+                    localLease = localPath?.let { VideoUse.acquire(it) }
                     val uri = document
                     if (uri != null) setDataSource(this@VideoPlayerActivity,uri) else setDataSource(file!!.absolutePath)
                 } catch (_: Exception) {
@@ -543,6 +596,8 @@ class VideoPlayerActivity : AppCompatActivity() {
                 if (w > 0 && h > 0) binding.textureView.post { fitVideoInContainer(w, h) }
             }
             setOnPreparedListener { mp ->
+                if (mp !== mediaPlayer) return@setOnPreparedListener
+                if (work != null) markWatched(currentIndex)
                 isPlayerPrepared = true
                 videoDuration = mp.duration
                 binding.tvTotalTime.text = formatMs(videoDuration)
@@ -563,15 +618,43 @@ class VideoPlayerActivity : AppCompatActivity() {
                 }
             }
             setOnSeekCompleteListener { updateProgress() }
-            setOnErrorListener { _, _, _ ->
+            setOnErrorListener { failed, _, _ ->
+                if (failed !== mediaPlayer) return@setOnErrorListener true
                 isPlayerPrepared = false
                 stopProgressUpdates()
+                if (work != null) {
+                    releasePlayer()
+                    promptCloud(!mobileApproved && !onWifi(app))
+                    return@setOnErrorListener true
+                }
                 Toast.makeText(this@VideoPlayerActivity, R.string.player_play_error, Toast.LENGTH_SHORT).show()
                 if (previewSources.isEmpty()) finish()
                 else { isSwitchingVideo = false }
                 true
             }
-            prepareAsync()
+            if (work == null) prepareAsync()
+        }
+        if (work != null) {
+            val player = checkNotNull(mediaPlayer)
+            val approved = mobileApproved
+            lifecycleScope.launch {
+                var opened: CloudVideo? = null
+                try {
+                    withContext(Dispatchers.IO) { opened = CloudVideo.open(app,work,approved) }
+                    if (mediaPlayer !== player) return@launch
+                    cloudData = opened
+                    player.setDataSource(checkNotNull(opened))
+                    player.prepareAsync()
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    if (mediaPlayer === player) {
+                        releasePlayer()
+                        promptCloud(false,(e as? Problem)?.reason)
+                    }
+                } finally {
+                    if (opened !== cloudData) opened?.close()
+                }
+            }
         }
     }
 

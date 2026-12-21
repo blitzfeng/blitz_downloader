@@ -1,5 +1,8 @@
 package com.blitz.downloader.viewmodel
 
+import com.blitz.downloader.cloud.videoKey
+import com.blitz.downloader.cloud.CLOUD_SOURCE
+
 import android.app.Application
 import androidx.room.withTransaction
 import com.blitz.downloader.model.PreferenceJudgment
@@ -224,7 +227,8 @@ class ManageVideoViewModel(app: Application) : ManageTabViewModel(app) {
         viewModelScope.launch {
             val invalidIds = withContext(Dispatchers.IO) {
                 repo.getAllByMediaType(mediaType)
-                    .filter { readResolver.status(it.filePath) == com.blitz.downloader.data.DownloadedMediaReadResolver.Status.MISSING }
+                    .filter { readResolver.status(it.filePath) == com.blitz.downloader.data.DownloadedMediaReadResolver.Status.MISSING &&
+                        getApplication<com.blitz.downloader.BlitzApp>().videoIndex.link(it)?.released != true }
                     .map { it.awemeId }
             }
             if (invalidIds.isEmpty()) {
@@ -248,16 +252,26 @@ class ManageVideoViewModel(app: Application) : ManageTabViewModel(app) {
     fun openVideoPlayer(entity: DownloadedVideoEntity) {
         viewModelScope.launch {
             val playable = uiState.value.items.filter { it.entity.filePath.isNotBlank() }
-            val status = withContext(Dispatchers.IO) { readResolver.status(entity.filePath) }
-            if (status != com.blitz.downloader.data.DownloadedMediaReadResolver.Status.READABLE) {
+            val paths = withContext(Dispatchers.IO) {
+                val index = getApplication<com.blitz.downloader.BlitzApp>().videoIndex
+                playable.map { item ->
+                    val row = item.entity
+                    if (index.link(row)?.released == true) CLOUD_SOURCE + row.videoKey else row.filePath
+                }
+            }
+            val position = playable.indexOfFirst { it.entity.id == entity.id }
+            if (position < 0) return@launch
+            val cloud = paths[position].startsWith(CLOUD_SOURCE)
+            val status = withContext(Dispatchers.IO) { if (cloud) null else readResolver.status(entity.filePath) }
+            if (!cloud && status != com.blitz.downloader.data.DownloadedMediaReadResolver.Status.READABLE) {
                 emit(if (status == com.blitz.downloader.data.DownloadedMediaReadResolver.Status.MISSING)
                     ManageTabEvent.FileNotFound else ManageTabEvent.PermissionNeeded)
                 return@launch
             }
-            val position = playable.indexOfFirst { it.entity.awemeId == entity.awemeId }
+
             emit(
                 ManageTabEvent.OpenVideoPlayer(
-                    filePaths = playable.map { it.entity.filePath },
+                    filePaths = paths,
                     titles = playable.map { item ->
                         item.entity.desc.trim().ifBlank {
                             item.entity.userName.ifBlank { item.entity.awemeId }
@@ -270,7 +284,7 @@ class ManageVideoViewModel(app: Application) : ManageTabViewModel(app) {
                 ),
             )
             // 点开这条立刻去掉「未看过」标记，不等回到列表
-            markWatched(setOf(entity.awemeId))
+            if (!cloud) markWatched(setOf(entity.awemeId))
         }
     }
 

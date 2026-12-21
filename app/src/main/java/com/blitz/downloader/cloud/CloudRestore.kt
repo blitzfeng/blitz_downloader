@@ -165,8 +165,10 @@ internal class CloudRestore(private val app: BlitzApp, private val access: Recov
                 SQLiteDatabase.openDatabase(db.path,null,SQLiteDatabase.OPEN_READWRITE).use { sql ->
                     sql.beginTransaction()
                     try {
-                        for (work in sql.rows("SELECT awemeId FROM downloaded_videos") { getString(0) }) {
-                            val input = relocated[work]
+                        for ((work,key) in sql.rows("SELECT awemeId,id,createdAtMillis FROM downloaded_videos") {
+                            getString(0) to videoKey(getString(0), getLong(1), getLong(2))
+                        }) {
+                            val input = relocated[key]
                             if (input == null) missing++
                             sql.execSQL("UPDATE downloaded_videos SET filePath=?,coverPath=? WHERE awemeId=?",
                                 arrayOf(input?.main.orEmpty(),input?.cover.orEmpty(),work))

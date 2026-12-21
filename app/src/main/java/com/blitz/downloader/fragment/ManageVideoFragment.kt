@@ -94,6 +94,7 @@ class ManageVideoFragment : Fragment(R.layout.fragment_manage_video) {
     override fun onResume() {
         super.onResume()
         viewModel.refreshWatchedFlags()
+        (requireActivity().application as com.blitz.downloader.BlitzApp).checkVideoHistory()
     }
 
     private fun setupTagFilterBar(view: View) {
@@ -126,7 +127,10 @@ class ManageVideoFragment : Fragment(R.layout.fragment_manage_video) {
         tvEmptyRef = view.findViewById(R.id.tvEmptyManageVideo)
         swipeRefreshRef = view.findViewById<SwipeRefreshLayout>(R.id.swipeRefreshManageVideo).apply {
             setColorSchemeResources(R.color.color_primary)
-            setOnRefreshListener { viewModel.pullToRefresh() }
+            setOnRefreshListener {
+                viewModel.pullToRefresh()
+                (requireActivity().application as com.blitz.downloader.BlitzApp).checkVideoHistory()
+            }
         }
 
         adapter = ManageGridAdapter(

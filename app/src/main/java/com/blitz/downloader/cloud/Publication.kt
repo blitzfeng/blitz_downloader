@@ -28,6 +28,8 @@ internal data class History(val names: List<String>, val versions: List<Version>
 }
 
 internal class Publication(val dav: WebDav, val library: String) {
+    var committedCatalog: Catalog? = null
+        private set
     init { require(safeId.matches(library)) }
     val base = "v1/$library/"
     private fun names() = dav.list(base + "commits",true).filter { it.endsWith(".json") }.sorted()
@@ -70,6 +72,7 @@ internal class Publication(val dav: WebDav, val library: String) {
 
     suspend fun publish(plan: Plan, scope: Scope, key: RecoveryKey?, before: History, dir: File,
                 approvedGaps: Set<String> = emptySet(), journal: TransferJournal? = null,
+                requireCloudHashes: Boolean = false,
                 version: String = plan.catalog.versionId,
                 progress: (PublishProgress) -> Unit = {}): Commit {
         ensure(!scope.needsRecoveryKey || key != null, "请先导入或回读恢复密钥")
@@ -163,13 +166,17 @@ internal class Publication(val dav: WebDav, val library: String) {
         val cloudOnly = catalog.items.filter { it.cloudOnly }.flatMap { it.files() }.map { it.ref }.distinct() - verified
         for (batch in cloudOnly.chunked(32)) {
             val hashes = dav.hashes(batch.map { base + it.path })
+            ensure(!requireCloudHashes || hashes != null, "仅云端原件需要服务端校验，请稍后重试")
             for ((i,ref) in batch.withIndex()) {
                 if (hashes == null) dav.read(base + ref.path,ref.digest)
                 else ensure(hashes[i] == ref.digest,"仅云端原件校验失败，保留旧版")
             }
         }
+        val publishedItems = catalog.items.associateBy { it.id }
         val mappings = plan.sources.map { (work, sources) ->
             Mapping(work,sources.map { it.original },sources.map { resolve(it.member) })
+        } + plan.cloudPaths.map { (work, paths) ->
+            Mapping(work,paths,publishedItems.getValue(work).files())
         }
         val catalogBytes = json.toJson(catalog).toByteArray()
         ensure(catalogBytes.size <= 16777216, "索引超过 16 MiB")
@@ -294,6 +301,7 @@ internal class Publication(val dav: WebDav, val library: String) {
             "发布设备已更改，请检查版本再接管")
         write("commits/" + commit.name,json.toJson(commit).toByteArray())
         ensure(names() == (before.names + commit.name).sorted(), "检测到同时发布，请停止并检查版本")
+        committedCatalog = catalog
         return commit
     }
 }

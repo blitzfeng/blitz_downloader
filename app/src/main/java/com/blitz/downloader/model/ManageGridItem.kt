@@ -14,4 +14,5 @@ data class ManageGridItem(
     val fileExists: Boolean = true,
     /** 用户在管理页手动打的自定义标签列表（来自 video_tags 表）。 */
     val userTags: List<String> = emptyList(),
+    val place: com.blitz.downloader.cloud.VideoPlace? = null,
 )

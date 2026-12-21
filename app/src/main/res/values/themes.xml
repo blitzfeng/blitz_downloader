@@ -53,6 +53,11 @@
         <item name="android:background">@android:color/transparent</item>
     </style>
 
+    <!-- 封面上的 ComposeView 和内部视图都需要透明底，避免圆形角标外露出浅色方角。 -->
+    <style name="ThemeOverlay.BlitzDownloader.MediaBadge" parent="">
+        <item name="android:background">@android:color/transparent</item>
+    </style>
+
     <!--
         Compose 弹窗（DialogFragment 承载 ComposeView）专用主题。
 

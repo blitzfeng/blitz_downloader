@@ -140,6 +140,15 @@
                 android:background="#552196F3"
                 android:visibility="gone" />
 
+            <androidx.compose.ui.platform.ComposeView
+                android:id="@+id/videoPlaceBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:theme="@style/ThemeOverlay.BlitzDownloader.MediaBadge"
+                android:layout_gravity="bottom|end"
+                android:layout_margin="6dp"
+                android:visibility="gone" />
+
             <!-- 多选时的复选框（右上角） -->
             <CheckBox
                 android:id="@+id/cbManageSelect"

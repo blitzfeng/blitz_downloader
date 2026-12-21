@@ -79,12 +79,13 @@ internal data class MediaGap(val work: String, val type: String, val reason: Str
         if (keepPrevious) "（保留云端旧版）" else ""
 }
 internal data class Plan(val catalog: Catalog, val sources: Map<String,List<Source>>, val database: File?,
-    val diagnostics: List<Diagnostic>, val review: List<String>, val gaps: List<MediaGap>) {
+    val diagnostics: List<Diagnostic>, val review: List<String>, val gaps: List<MediaGap>,
+    val cloudPaths: Map<String,List<String>> = emptyMap()) {
     fun requireApproved(approved: Set<String>) {
         gaps.firstOrNull { it.signature !in approved }?.let {
             throw Problem(it.description + "，请重新预览并确认范围")
         }
-        ensure(gaps.isEmpty() || sources.isNotEmpty() || database != null, "没有可备份的本机作品，请先补齐原件")
+        ensure(gaps.isEmpty() || sources.isNotEmpty() || cloudPaths.isNotEmpty() || database != null, "没有可备份的本机作品，请先补齐原件")
     }
 
     val texts = diagnostics.withIndex().filter { it.value.image == null }
@@ -95,7 +96,10 @@ internal data class Plan(val catalog: Catalog, val sources: Map<String,List<Sour
     val count = unique.size + texts.size + if (database == null) 0 else 1
 }
 
-internal class CloudSnapshot(private val app: BlitzApp, private val access: RecoveryMediaAccess = app.mediaRecovery.access) {
+internal class CloudSnapshot(private val app: BlitzApp, private val access: RecoveryMediaAccess = app.mediaRecovery.access,
+    private val target: String? = null, private val incremental: Boolean = false) {
+    internal var reused = 0
+        private set
     private val images by lazy { access.list("Download/bDouyin/images").filterNot { it.directory }.groupBy {
         it.name.substringBeforeLast('.').substringBeforeLast('_')
     } }
@@ -126,7 +130,7 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
         return entries.map { it.third }
     }
 
-    private fun checkedSource(path: String, n: Int, role: String, guard: () -> Unit): Source {
+    private fun checkedSource(path: String, n: Int, role: String, guard: () -> Unit, video: Boolean = false): Source {
         val label = when (role) {
             "live" -> "第 ${n} 张的实况视频"
             "image" -> "第 ${n} 张图片"
@@ -135,7 +139,7 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
         }
         if (!validSource(path)) throw IncompleteMedia(label + "路径无效", path)
         return try {
-            source(path,n,role,guard)
+            source(path,n,role,guard,video)
         } catch (e: IOException) {
             // 超长历史文件名可能在打开前就失败。目录可读且查无此名时才能认定为缺件。
             if (e !is Problem && access.list(path.substringBeforeLast('/')).none { it.name == path.substringAfterLast('/') })
@@ -144,10 +148,18 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
         }
     }
 
-    internal fun source(path: String, n: Int, role: String, guard: () -> Unit = {}): Source {
+    internal fun source(path: String, n: Int, role: String, guard: () -> Unit = {}, video: Boolean = false): Source {
         require(validSource(path))
-        val digest = access.stream(path).use { it.transfer { guard() } }
+        guard()
+        val stamp = if (video && target != null) fileIdentity(access,path) else null
+        val slot = hash("$target\n$path")
+        val cached = if (incremental && stamp != null) app.videoIndex.digest(slot,stamp) else null
+        val digest = cached ?: access.stream(path).use { it.transfer { guard() } }
         ensure(digest.size > 0, "文件为空")
+        if (stamp != null) {
+            ensure(stamp == fileIdentity(access,path), "文件在扫描中发生变化，请重试")
+            if (cached == null) app.videoIndex.remember(slot,stamp,digest) else reused++
+        }
         val ext = path.substringAfterLast('.').lowercase()
         val remote = "media/" + digest.sha256.take(2) + "/" + digest.sha256 + "." + ext
         return Source(path, Member(n, role, remote, digest.size, digest.sha256)) { access.stream(path) }
@@ -190,6 +202,8 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
         val tags = linkedMapOf<String,Label>()
         val items = linkedMapOf<String,Item>()
         val sources = linkedMapOf<String,List<Source>>()
+        val cloudPaths = mutableMapOf<String,List<String>>()
+        val seen = mutableSetOf<String>()
         val review = mutableListOf<String>()
         val gaps = mutableListOf<MediaGap>()
         parent?.authors?.associateByTo(authors) { it.key }
@@ -212,7 +226,9 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
             db.rows("SELECT d.*,r.inputsJson FROM downloaded_videos d LEFT JOIN media_recovery_record r ON r.videoRowId=d.id ORDER BY d.createdAtMillis") {
                 guard()
                 scanning(position+1,count)
-                val work = str("awemeId")
+                val raw = str("awemeId")
+                val work = if (str("mediaType") == "video") videoKey(raw,num("id"),num("createdAtMillis")) else raw
+                ensure(seen.add(work), "作品编号重复，请核对记录")
                 val old = items[work]
                 val main = RecoveryNames.logical(str("filePath"))
                 val type = str("mediaType")
@@ -223,10 +239,23 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
                 val rel = str("userRelation").split('|')
                 val label = checkedWorkId(work,restored,num("id"),::clean)
                 val selected = mutableListOf<Source>()
+                val released = if (type == "video") app.videoIndex.get(work)?.takeIf { it.released && it.path == main } else null
+                if (released != null) {
+                    ensure(access.releasedVideoMissing(main), "仅云端视频原路径被占用或无法核对，请检查目录或回存")
+                    ensure(target == released.target && old?.members?.singleOrNull()?.ref?.digest == released.video.ref.digest,
+                        "仅云端视频与当前库不匹配，请先连接原备份库或回存")
+                    cloudPaths[work] = listOf(main) + listOfNotNull(old?.cover?.let { released.cover })
+                    items[work] = checkNotNull(old).copy(authorKey = a, tagKeys = keys[raw].orEmpty(),
+                        title = clean(str("desc")), cloudOnly = true, summary = summaries[raw],
+                        liked = "like" in rel, collected = rel.any { it.isNotBlank() && it != "like" })
+                    return@rows
+                }
                 try {
                     if (!validSource(main)) throw IncompleteMedia("缺少有效的原件路径",main)
                     val inputs = if (restored) json.fromJson(str("inputsJson"),RecoveryInputs::class.java) else null
-                    if (restored && inputs == null) throw IncompleteMedia("缺少已确认成员",main)
+                    // 早期空编号行可能没有恢复清单，仅允许普通视频按原路径参与扫描。
+                    if (restored && inputs == null && !(raw.isBlank() && type == "video" && str("inputsJson").isBlank()))
+                        throw IncompleteMedia("缺少已确认成员",main)
                     val paths = inputs?.members ?: if (type == "video") listOf(main)
                         else album(main,work,num("hasLivePhoto") != 0L)
                     require(main in paths && paths.distinct().size == paths.size)
@@ -234,10 +263,10 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
                     for (path in paths) {
                         val role = if (type == "video") "video" else if (path.endsWith(".mp4",true)) "live" else "image"
                         if (role != "live") n++
-                        selected += checkedSource(path,n,role,guard)
+                        selected += checkedSource(path,n,role,guard,type == "video")
                     }
                     val cover = RecoveryNames.logical(inputs?.cover ?: str("coverPath"))
-                    if (cover.isNotEmpty()) selected += checkedSource(cover,1,"cover",guard)
+                    if (cover.isNotEmpty()) selected += checkedSource(cover,1,"cover",guard,type == "video")
                     if (old != null && !old.files().all { before ->
                         selected.any { it.member.ordinal == before.ordinal && it.member.role == before.role }
                     }) throw IncompleteMedia("缺少上版成员",main)
@@ -257,14 +286,14 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
                 }
                 if (selected.isNotEmpty()) sources[work] = selected
                 val files = selected.map { it.member }.ifEmpty { old!!.files() }
-                items[work] = Item(work,a,keys[work].orEmpty(),type,clean(str("desc")),
+                items[work] = Item(work,a,keys[raw].orEmpty(),type,clean(str("desc")),
                     num("createdAtMillis").takeIf { !restored && it > 0 },num("createTime").takeIf { it > 0 },
                     num("diggCount").takeIf { it > 0 }, "like" in rel, rel.any { it.isNotBlank() && it != "like" },
-                    selected.isEmpty(),files.find { it.role == "cover" },files.filterNot { it.role == "cover" },summaries[work])
+                    selected.isEmpty(),files.find { it.role == "cover" },files.filterNot { it.role == "cover" },summaries[raw])
             }
             val catalog = Catalog(1,library,id(),authors.values.toList(),tags.values.toList(),items.values.toList())
             catalog.check()
-            return Plan(catalog,sources,file.takeIf { scope.database },if (scope.attachments) diagnostics(db,guard) else emptyList(),review,gaps)
+            return Plan(catalog,sources,file.takeIf { scope.database },if (scope.attachments) diagnostics(db,guard) else emptyList(),review,gaps,cloudPaths)
         }
     }
 }

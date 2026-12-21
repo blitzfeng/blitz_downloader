@@ -1,5 +1,11 @@
 package com.blitz.downloader.adapter
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.ComposeView
+import com.blitz.downloader.cloud.VideoPlace
+import com.blitz.downloader.ui.VideoPlaceBadge
+import com.blitz.downloader.ui.theme.BlitzTheme
+
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Environment
@@ -127,7 +133,7 @@ class ManageGridAdapter(
         }
         val item = items[position]
         val isSelected = item.entity.awemeId in selectedIds
-        if (PAYLOAD_FILE_EXISTS in payloads) holder.bindInvalidState(item.fileExists, item.entity.hasLivePhoto)
+        if (PAYLOAD_FILE_EXISTS in payloads) holder.bindMediaState(item)
         if (PAYLOAD_SELECTION_STATE in payloads) {
             holder.bindSelectionState(inSelectionMode, isSelected)
             // 「已导出」标记只在多选态显示，故随多选状态一起重绑
@@ -144,6 +150,12 @@ class ManageGridAdapter(
 
     inner class ViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         private val cover: ImageView = itemView.findViewById(R.id.ivCover)
+        private val storageState = mutableStateOf<VideoPlace?>(null)
+        private val storageBadge = itemView.findViewById<ComposeView>(R.id.videoPlaceBadge).apply {
+            if (showWatchedBadge) setContent {
+                BlitzTheme { storageState.value?.let { VideoPlaceBadge(it) } }
+            }
+        }
         private val liveBadge: ImageView = itemView.findViewById(R.id.ivLiveBadge)
         private val invalidOverlay: View = itemView.findViewById(R.id.viewInvalidOverlay)
         private val invalidBadge: TextView = itemView.findViewById(R.id.tvInvalidBadge)
@@ -212,7 +224,7 @@ class ManageGridAdapter(
                 )
             }
 
-            bindInvalidState(item.fileExists, entity.hasLivePhoto)
+            bindMediaState(item)
             bindSelectionState(selectionMode, isSelected)
             bindExportedState(selectionMode, entity.exportCount)
             bindWatchedState(entity.knownUnwatched)
@@ -323,7 +335,11 @@ class ManageGridAdapter(
             rows.forEach { userTagContainer.addView(it) }
         }
 
-        fun bindInvalidState(fileExists: Boolean, hasLivePhoto: Boolean) {
+        fun bindMediaState(item: ManageGridItem) {
+            val fileExists = item.fileExists
+            val hasLivePhoto = item.entity.hasLivePhoto
+            storageState.value = item.place.takeIf { showWatchedBadge && fileExists }
+            storageBadge.visibility = if (storageState.value == null) View.GONE else View.VISIBLE
             invalidOverlay.visibility = if (fileExists) View.GONE else View.VISIBLE
             invalidBadge.visibility = if (fileExists) View.GONE else View.VISIBLE
             // 动图角标：含实况图且文件存在时显示；文件失效时隐藏，避免与失效标叠在封面中央
@@ -506,13 +522,14 @@ class ManageGridAdapter(
             val o = old[oldPos]
             val n = new[newPos]
             val changed = mutableListOf<String>()
-            if (o.fileExists != n.fileExists) changed += PAYLOAD_FILE_EXISTS
+            if (o.fileExists != n.fileExists || o.place != n.place) changed += PAYLOAD_FILE_EXISTS
             if (o.userTags != n.userTags) changed += PAYLOAD_TAGS
             if (o.entity.exportCount != n.entity.exportCount) changed += PAYLOAD_EXPORTED
             if (o.entity.watched != n.entity.watched) changed += PAYLOAD_WATCHED
             // 其余字段（封面、描述、点赞数……）变了就整条重绑
             val onlyKnownFieldsChanged = o.copy(
                 fileExists = n.fileExists,
+                place = n.place,
                 userTags = n.userTags,
                 entity = o.entity.copy(
                     exportCount = n.entity.exportCount,

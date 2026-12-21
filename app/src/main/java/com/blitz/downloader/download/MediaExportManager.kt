@@ -1,6 +1,8 @@
 package com.blitz.downloader.download
 
 import com.blitz.downloader.model.hasUnknownHistory
+import com.blitz.downloader.cloud.*
+import com.blitz.downloader.BlitzApp
 import android.content.Context
 import android.media.MediaScannerConnection
 import android.os.Environment
@@ -62,10 +64,19 @@ object MediaExportManager {
         val orientation: MediaOrientation,
         val documentSource: (() -> java.io.InputStream)? = null,
         val documentSize: Long = 0,
+        val cloud: Boolean = false,
     ) {
         fun length() = if (documentSource == null) file.length() else documentSize
         fun available() = documentSource != null || file.isFile
-        fun open(): java.io.InputStream = documentSource?.invoke() ?: file.inputStream()
+        fun open(): java.io.InputStream {
+            val lease = VideoUse.acquire(file.path)
+            try {
+                val input = documentSource?.invoke() ?: file.inputStream()
+                return object : java.io.FilterInputStream(input) {
+                    override fun close() { try { super.close() } finally { lease.close() } }
+                }
+            } catch (e: Exception) { lease.close(); throw e }
+        }
     }
 
     /** ZIP 导出结果。 */
@@ -87,6 +98,7 @@ object MediaExportManager {
      */
     suspend fun resolveExportFiles(entities: List<DownloadedVideoEntity>,
         recovery: com.blitz.downloader.data.MediaRecoveryRepository = com.blitz.downloader.BlitzApp.instance.mediaRecovery,
+        cloudSelection: Set<Long>? = null,
     ): List<ExportFile> {
         @Suppress("DEPRECATION")
         val root = Environment.getExternalStorageDirectory()
@@ -94,6 +106,19 @@ object MediaExportManager {
         val out = ArrayList<ExportFile>()
         for (e in entities) {
             if (e.filePath.isBlank()) continue
+            val app = BlitzApp.instance
+            val link = if (e.mediaType == "video") app.videoIndex.link(e)?.takeIf { it.released } else null
+            if (link != null) {
+                ensure(cloudSelection?.contains(e.id) == true,"仅云端视频请使用 Wi-Fi 导出，或先回存到手机")
+                val config = CloudStore(app).config() ?: throw Problem("请连接原网盘和备份库")
+                val dav = app.cloudClient(config.account) {}
+                ensure(dav.size(link.remote(config)) == link.video.size,"云端视频不可用")
+                val file = recovery.access.local(link.path)
+                out.add(ExportFile(file,uniqueName(file.name,usedNames),e.awemeId,
+                    MediaOrientation.of(e.mediaWidth,e.mediaHeight),
+                    { CloudVideo.open(app,link.work,false,link).stream() },link.video.size,cloud = true))
+                continue
+            }
             if (e.hasUnknownHistory) {
                 val record = checkNotNull(recovery.dao.provenance(e.awemeId)) { "缺少已确认文件清单" }
                 val inputs = recovery.gson.fromJson(record.inputsJson,com.blitz.downloader.model.RecoveryInputs::class.java)

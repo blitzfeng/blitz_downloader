@@ -1,5 +1,7 @@
 package com.blitz.downloader.viewmodel
 
+import com.blitz.downloader.cloud.VideoPlace
+
 import android.app.Application
 import android.os.Environment
 import androidx.lifecycle.AndroidViewModel
@@ -83,7 +85,15 @@ abstract class ManageTabViewModel(app: Application) : AndroidViewModel(app) {
     private var pendingRecoveryRefresh = false
 
     private val recoveryObserver = viewModelScope.launch(start = CoroutineStart.LAZY) {
-        (app as BlitzApp).mediaRecovery.downloadChanges.drop(1).collect {
+        val blitz = app as BlitzApp
+        if (checksFileExistence) launch {
+            blitz.videoIndex.revision.drop(1).collect {
+                if (isLoading) pendingRecoveryRefresh = true
+                else if (filters.place != null) pullToRefresh()
+                else checkFileExistence(items.map { it.entity })
+            }
+        }
+        blitz.mediaRecovery.downloadChanges.drop(1).collect {
             if (isLoading) pendingRecoveryRefresh = true else pullToRefresh()
         }
     }
@@ -291,8 +301,14 @@ abstract class ManageTabViewModel(app: Application) : AndroidViewModel(app) {
      *
      * 新增取数入口一律经过这里，否则筛选会「漏一层」。
      */
-    protected suspend fun postProcess(list: List<DownloadedVideoEntity>): List<DownloadedVideoEntity> =
-        sortEntities(filterByTagEditCount(filterByTagCount(filters.relation.apply(list))))
+    protected suspend fun postProcess(list: List<DownloadedVideoEntity>): List<DownloadedVideoEntity> {
+        val filtered = filterByTagEditCount(filterByTagCount(filters.relation.apply(list)))
+        val place = filters.place ?: return sortEntities(filtered)
+        return withContext(Dispatchers.IO) { sortEntities(filtered.filter { storage(it) == place }) }
+    }
+
+    private fun storage(row: DownloadedVideoEntity): VideoPlace =
+        getApplication<BlitzApp>().videoIndex.place(row)
 
     /**
      * 「标签数量」「标签修改次数」两层筛选共用的归属收窄。
@@ -467,16 +483,21 @@ abstract class ManageTabViewModel(app: Application) : AndroidViewModel(app) {
     private fun checkFileExistence(entities: List<DownloadedVideoEntity>) {
         if (entities.isEmpty()) return
         viewModelScope.launch {
-            val missing = withContext(Dispatchers.IO) {
-                entities.filter { readResolver.status(it.filePath) == com.blitz.downloader.data.DownloadedMediaReadResolver.Status.MISSING }
-                    .map { it.awemeId }
-                    .toSet()
+            val revision = getApplication<BlitzApp>().videoIndex.revision.value
+            val states = withContext(Dispatchers.IO) {
+                entities.associate { row ->
+                    val place = storage(row)
+                    val valid = place == VideoPlace.CLOUD ||
+                        readResolver.status(row.filePath) != com.blitz.downloader.data.DownloadedMediaReadResolver.Status.MISSING
+                    row.id to (place to valid)
+                }
             }
-            if (missing.isEmpty()) return@launch
+            if (revision != getApplication<BlitzApp>().videoIndex.revision.value) return@launch
             var changed = false
             for (i in items.indices) {
-                if (items[i].entity.awemeId !in missing || !items[i].fileExists) continue
-                items[i] = items[i].copy(fileExists = false)
+                val (place, valid) = states[items[i].entity.id] ?: continue
+                if (items[i].place == place && items[i].fileExists == valid) continue
+                items[i] = items[i].copy(fileExists = valid, place = place)
                 changed = true
             }
             if (changed) publish()

@@ -14,6 +14,11 @@ import com.blitz.downloader.data.VideoTagRepository
 import com.blitz.downloader.data.db.AppDatabase
 
 open class BlitzApp : Application() {
+    internal val videoIndex by lazy { com.blitz.downloader.cloud.VideoIndex(this) }
+
+    internal fun checkVideoHistory(force: Boolean = false) {
+        appScope.launch { videoIndex.history.check(force) }
+    }
 
     val cameraVideoOrganizer by lazy { com.blitz.downloader.data.CameraVideoOrganizer(this) }
 

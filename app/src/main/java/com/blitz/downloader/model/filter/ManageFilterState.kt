@@ -28,6 +28,7 @@ data class ManageFilterState(
     /** 标签数量档位，**空集合 = 不筛选**，多个档位取并集。 */
     val tagCounts: Set<ManageTagCountFilter> = ManageTagCountFilter.DEFAULT,
     val tagEditCount: ManageTagEditCountFilter = ManageTagEditCountFilter.DEFAULT,
+    val place: com.blitz.downloader.cloud.VideoPlace? = null,
 ) {
 
     val hasAuthorFilter: Boolean get() = authorSecId.isNotBlank() || authorName.isNotBlank()
@@ -38,7 +39,7 @@ data class ManageFilterState(
      * 「标签数量」「标签修改次数」都没有 SQL 实现，任一激活就必须切成全量加载——
      * 否则「一页 20 条筛剩 2 条、列表撑不满不触发滚动加载」看起来就像数据丢了。
      */
-    val hasMemoryOnlyFilter: Boolean get() = tagCounts.isNotEmpty() || tagEditCount.isActive
+    val hasMemoryOnlyFilter: Boolean get() = place != null || tagCounts.isNotEmpty() || tagEditCount.isActive
 
     /** 作者筛选的分组键（`secUserId` 优先，无则昵称）；未按作者筛选时为 null。 */
     val authorKey: String? get() = authorSecId.ifBlank { authorName }.ifBlank { null }

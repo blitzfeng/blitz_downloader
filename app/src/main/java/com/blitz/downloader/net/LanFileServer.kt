@@ -98,6 +98,8 @@ class LanFileServer(
         if (splitByMediaKind) files.filter { it.isLiveVideo } else emptyList()
     }
 
+    val entryPath = if (files.any { it.cloud }) "/${java.util.UUID.randomUUID()}/" else "/"
+    private val connections = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
     @Volatile private var running = false
     private var serverSocket: ServerSocket? = null
 
@@ -124,10 +126,12 @@ class LanFileServer(
                 }
                 thread(isDaemon = true) {
                     try {
-                        handle(socket)
+                        connections.add(socket)
+                        if (running) handle(socket)
                     } catch (e: Exception) {
                         Log.w(TAG, "connection error", e)
                     } finally {
+                        connections.remove(socket)
                         runCatching { socket.close() }
                     }
                 }
@@ -139,6 +143,7 @@ class LanFileServer(
     fun stop() {
         running = false
         runCatching { serverSocket?.close() }
+        connections.forEach { socket -> runCatching { socket.close() } }
         serverSocket = null
     }
 
@@ -181,7 +186,11 @@ class LanFileServer(
         // HEAD 只回响应头、不写 body，也不算一次传输（否则浏览器/下载器的探测请求会虚增导出计数）
         val writeBody = method == "GET"
 
-        val path = target.substringBefore("?")
+        if (!target.startsWith(entryPath)) {
+            writeText(out,"404 Not Found","not found")
+            return
+        }
+        val path = "/" + target.removePrefix(entryPath).substringBefore("?")
         val query = target.substringAfter("?", "")
         when {
             path == "/" -> serveIndex(out, writeBody)
@@ -268,7 +277,7 @@ class LanFileServer(
         }
         sb.append("</div></body></html>")
 
-        val body = sb.toString().toByteArray(Charsets.UTF_8)
+        val body = sb.toString().replace("href=\"/","href=\"$entryPath").toByteArray(Charsets.UTF_8)
         writeHeader(
             out, "200 OK",
             linkedMapOf(
@@ -341,11 +350,12 @@ class LanFileServer(
             return
         }
         try {
-            ef.open().use { it.copyTo(out, STREAM_BUFFER) }
+            val length = ef.length()
+            ef.open().use { check(it.copyTo(out, STREAM_BUFFER) == length) }
             out.flush()
         } catch (e: Exception) {
             // 对端取消 / 断网：字节没发完，不算一次成功传输
-            Log.w(TAG, "transfer aborted: ${ef.entryName}", e)
+            Log.w(TAG, "transfer aborted: ${e.javaClass.simpleName}")
             return
         }
         notifyTransfer(TransferEvent(setOf(ef.awemeId), ef.entryName, isZip = false))
@@ -403,23 +413,28 @@ class LanFileServer(
         val sentIds = LinkedHashSet<String>()
         var aborted = false
         for (ef in subset) {
-            if (!ef.available()) continue
+            if (!ef.available()) { aborted = true; break }
             try {
                 zos.putNextEntry(ZipEntry(ef.entryName))
-                ef.open().use { it.copyTo(zos, STREAM_BUFFER) }
+                val length = ef.length()
+                ef.open().use { check(it.copyTo(zos, STREAM_BUFFER) == length) }
                 zos.closeEntry()
                 sentIds.add(ef.awemeId)
             } catch (e: Exception) {
-                Log.w(TAG, "zip entry failed: ${ef.entryName}", e)
+                Log.w(TAG, "zip entry failed: ${e.javaClass.simpleName}")
                 aborted = true
                 break // 客户端断开等：停止即可
             }
+        }
+        if (aborted) {
+            // 不向客户端发出一个看似完整但实际缺件的 ZIP。
+            return
         }
         val finished = runCatching {
             zos.finish()
             out.flush()
         }.isSuccess
-        if (!aborted && finished && sentIds.isNotEmpty()) {
+        if (finished && sentIds.isNotEmpty()) {
             notifyTransfer(TransferEvent(sentIds, label, isZip = true))
         }
     }

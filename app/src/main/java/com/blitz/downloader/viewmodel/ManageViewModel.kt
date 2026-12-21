@@ -74,6 +74,8 @@ class ManageViewModel(app: Application) : AndroidViewModel(app) {
     )
     val filters: StateFlow<Map<Int, ManageFilterState>> = _filters.asStateFlow()
 
+    fun filterStorage(place: com.blitz.downloader.cloud.VideoPlace?) = updateFilters(TAB_VIDEO) { it.copy(place = place) }
+
     fun filtersOf(tab: Int): ManageFilterState = _filters.value[tab] ?: ManageFilterState()
 
     private fun updateFilters(tab: Int, transform: (ManageFilterState) -> ManageFilterState) {
@@ -464,7 +466,7 @@ class ManageViewModel(app: Application) : AndroidViewModel(app) {
         loaded[tab] = snapshot.copy(entities = merged)
     }
 
-    fun startLanExport(tab: Int, entities: List<DownloadedVideoEntity>) {
+    fun startLanExport(tab: Int, entities: List<DownloadedVideoEntity>, cloudSelection: Set<Long> = emptySet()) {
         val ip = LanFileServer.localIpv4()
         if (ip == null) {
             _lanError.tryEmit(LanStartFailure.NoWifi)
@@ -487,10 +489,10 @@ class ManageViewModel(app: Application) : AndroidViewModel(app) {
                 entities
             }
             val files = try {
-                withContext(Dispatchers.IO) { MediaExportManager.resolveExportFiles(resolved) }
+                withContext(Dispatchers.IO) { MediaExportManager.resolveExportFiles(resolved,cloudSelection = cloudSelection) }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _lanError.tryEmit(LanStartFailure.StartFailed("媒体不可读取，请检查目录授权"))
+                _lanError.tryEmit(LanStartFailure.StartFailed((e as? com.blitz.downloader.cloud.Problem)?.reason ?: "媒体不可读取，请检查网络或目录授权"))
                 return@launch
             }
             if (files.isEmpty()) {
@@ -507,7 +509,7 @@ class ManageViewModel(app: Application) : AndroidViewModel(app) {
             }
             lanServer = server
             _lanState.value = LanExportState(
-                url = "http://$ip:$port/",
+                url = "http://$ip:$port${server.entryPath}",
                 fileCount = files.size,
                 splitByOrientation = split,
                 landscapeCount = if (split) files.count { it.orientation == MediaOrientation.LANDSCAPE } else 0,

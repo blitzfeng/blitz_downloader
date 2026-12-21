@@ -543,6 +543,15 @@ class ManageFragment : Fragment() {
      * 折叠、清空、丢焦点，根本没法输入。
      */
     private fun setupMenu() {
+        childFragmentManager.setFragmentResultListener("videoStorage",viewLifecycleOwner) { _, result ->
+            if (result.containsKey("filter")) {
+                viewModel.filterStorage(com.blitz.downloader.cloud.VideoPlace.values().getOrNull(result.getInt("filter")))
+                refreshMenu()
+            } else {
+                viewModel.exitSelectionMode(ManageViewModel.TAB_VIDEO)
+                viewModel.requestReload(ManageViewModel.TAB_VIDEO)
+            }
+        }
         val toolbar = binding.toolbarManage
         toolbar.menu.clear()
         toolbar.inflateMenu(R.menu.menu_manage)
@@ -586,6 +595,12 @@ class ManageFragment : Fragment() {
 
         // 标签相关的能力只有视频 Tab 具备，直接按 Tab 判定
         val onVideoTab = currentTab == ManageViewModel.TAB_VIDEO
+        menu.findItem(R.id.action_storage_filter)?.apply {
+            isVisible = onVideoTab && !isInSelectionMode
+            title = "存储位置 · " + (viewModel.filtersOf(currentTab).place?.label ?: "全部")
+        }
+        menu.findItem(R.id.action_release_video)?.isVisible = onVideoTab && isInSelectionMode && currentSelectionCount > 0
+        menu.findItem(R.id.action_restore_video)?.isVisible = onVideoTab && isInSelectionMode && currentSelectionCount > 0
         menu.findItem(R.id.action_tag_threshold)?.isVisible = onVideoTab && isInSelectionMode && currentSelectionCount > 0
 
         if (isInSelectionMode) {
@@ -689,6 +704,15 @@ class ManageFragment : Fragment() {
     /** 取代 `onOptionsItemSelected`；返回箭头那一支由 `setNavigationOnClickListener` 承接。 */
     private fun onMenuItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
+            R.id.action_storage_filter, R.id.action_release_video, R.id.action_restore_video -> {
+                val filter = item.itemId == R.id.action_storage_filter
+                val ids = if (filter) longArrayOf() else viewModel.selectedEntities(currentTab).map { it.id }.toLongArray()
+                if (filter || ids.isNotEmpty()) com.blitz.downloader.dialog.VideoStorageDialog().apply {
+                    arguments = androidx.core.os.bundleOf("ids" to ids,"restore" to (item.itemId == R.id.action_restore_video),
+                        "selected" to (viewModel.filtersOf(currentTab).place?.ordinal ?: -1))
+                }.show(childFragmentManager,"videoStorage")
+                true
+            }
             R.id.action_set_tags_selected -> {
                 viewModel.requestSetTagsSelected(currentTab)
                 true
@@ -916,7 +940,25 @@ class ManageFragment : Fragment() {
     }
 
     private fun startLanExport(tab: Int, entities: List<DownloadedVideoEntity>) {
-        viewModel.startLanExport(tab, entities)
+        viewLifecycleOwner.lifecycleScope.launch {
+            val app = requireActivity().application as com.blitz.downloader.BlitzApp
+            val cloud = withContext(Dispatchers.IO) {
+                entities.mapNotNull { row ->
+                    app.videoIndex.link(row)?.takeIf { it.released }?.let { row.id to it.video.size }
+                }.toMap()
+            }
+            if (cloud.isEmpty()) {
+                viewModel.startLanExport(tab,entities)
+                return@launch
+            }
+            val size = android.text.format.Formatter.formatFileSize(app,cloud.values.sum())
+            childFragmentManager.setFragmentResultListener("cloudLan",viewLifecycleOwner) { _,_ ->
+                viewModel.startLanExport(tab,entities,cloud.keys)
+            }
+            com.blitz.downloader.dialog.VideoNetworkDialog.create("cloudLan","Wi-Fi 导出",
+                "包含 ${cloud.size} 条仅云端视频，共 $size。手机将从网盘读取未缓存的部分并转发，请保持 Wi-Fi 连接，仅向可信设备分享临时地址。","开始导出")
+                .show(childFragmentManager,"cloudLan")
+        }
     }
 
     private fun onLanStartFailed(failure: LanStartFailure) {

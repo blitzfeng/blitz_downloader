@@ -122,6 +122,8 @@ internal class CloudStore(val app: BlitzApp) {
             }
             enqueue()
         }
+        app.videoIndex.history.progress.value = HistoryProgress()
+        app.videoIndex.revision.value++
     }
 
     fun action() = synchronized(lock) {
@@ -269,13 +271,16 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                     if (request == prefs.getLong("publishing",-1)) {
                         update(completed.putLong("done",request).putBoolean("manual",false)
                             .putString("state","备份完成" + prefs.getString("skipped","").orEmpty()),true)
+                        app.checkVideoHistory()
                         return@withLock Result.success()
                     }
                     update(completed,true)
                 }
                 ensure(head?.versionId == prefs.getString("head",null),"远端版本已变化，请重新测试并确认接管")
                 var last = 0L
-                val plan = CloudSnapshot(app).scan(dir,config.library,config.scope,history.latest?.catalog,
+                val incremental = !prefs.getBoolean("manual",false)
+                val plan = CloudSnapshot(app,target = config.destination,incremental = incremental)
+                    .scan(dir,config.library,config.scope,history.latest?.catalog,
                     scanning = { n,total ->
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (n == 1 || now-last > 400 || n == total) {
@@ -290,10 +295,11 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                 val key = config.recovery?.let(RecoveryKey::parse)
                 val fingerprint = hash(json.toJson(plan.catalog.copy(versionId = "pending")) +
                     json.toJson(config.scope) + json.toJson(plan.gaps) + plan.database?.digest()?.sha256 +
-                    json.toJson(plan.sources.mapValues { it.value.map(Source::original) }) +
+                    json.toJson(plan.sources.mapValues { it.value.map(Source::original) }) + json.toJson(plan.cloudPaths) +
                     json.toJson(plan.diagnostics.map { listOf(it.uuid,it.work,it.name,it.digest.sha256) }) +
                     config.generation + key?.keyId)
-                if (!prefs.getBoolean("manual",false) && head != null && prefs.getString("fingerprint",null) == fingerprint) {
+                if (incremental && head != null && prefs.getString("fingerprint",null) == fingerprint) {
+                    app.videoIndex.published(config.destination, checkNotNull(history.latest).catalog, plan)
                     update(prefs.edit().putLong("done",request).putString("state","扫描完成，没有新变化" + skipped),true)
                     return@withLock Result.success()
                 }
@@ -301,7 +307,7 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                 update(prefs.edit().putLong("publishing",request).putString("skipped",skipped),true)
                 var phase = ""
                 val result = pub.publish(plan,config.scope,key,history,dir,
-                    approvedGaps = approved,journal = journal,version = version) { snapshot ->
+                    approvedGaps = approved,journal = journal,version = version,requireCloudHashes = incremental) { snapshot ->
                     val now = android.os.SystemClock.elapsedRealtime()
                     val (state,n,b) = snapshot
                     val next = state.substringBefore(' ')
@@ -317,9 +323,12 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                     }
                 }
                 guard()
+                app.videoIndex.published(config.destination, checkNotNull(pub.committedCatalog), plan)
                 update(journal.clearPrivate().putString("fingerprint",fingerprint).putBoolean("manual",false)
                     .putString("head",result.versionId).putLong("success",result.completedAt)
                     .putLong("done",request).putString("state","备份完成" + skipped),true)
+                app.videoIndex.history.progress.value = HistoryProgress()
+                app.videoIndex.revision.value++
                 Result.success()
             } catch (_: Waiting) {
                 update(prefs.edit().putString("state","等待 Wi-Fi 或充电"))

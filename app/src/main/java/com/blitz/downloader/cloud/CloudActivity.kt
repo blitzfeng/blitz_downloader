@@ -256,6 +256,32 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
         }
         StoragePanel(space, loading) { storageRefresh++ }
     }
+    var cacheSize by remember { mutableStateOf(0L) }
+    var limit by remember { mutableStateOf(VideoCache.limit(app)) }
+    var chooseLimit by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { cacheSize = withContext(Dispatchers.IO) { VideoCache.size(app) } }
+    Text("视频播放缓存 · ${size(cacheSize)}",style = MaterialTheme.typography.titleMedium)
+    Row {
+        Box {
+            TextButton(enabled = !busy,onClick = { chooseLimit = true }) { Text("上限 $limit MiB") }
+            DropdownMenu(expanded = chooseLimit,onDismissRequest = { chooseLimit = false }) {
+                VideoCache.limits.forEach { value ->
+                    DropdownMenuItem(text = { Text("$value MiB") },onClick = {
+                        chooseLimit = false
+                        runJob {
+                            cacheSize = withContext(Dispatchers.IO) { VideoCache.resize(app,value); VideoCache.size(app) }
+                            limit = value
+                        }
+                    })
+                }
+            }
+        }
+        TextButton(enabled = !busy,onClick = {
+            runJob {
+                cacheSize = withContext(Dispatchers.IO) { VideoCache.clear(app); VideoCache.size(app) }
+            }
+        }) { Text("清空播放缓存") }
+    }
     if (saved || remembered) {
         TextButton(enabled = !busy,onClick = {
             runJob {
@@ -366,7 +392,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
                         try {
                             val history = pub.history(latestOnly = true)
                             history.writable()
-                            val plan = CloudSnapshot(app).scan(dir,library,selection,history.latest?.catalog,
+                            val plan = CloudSnapshot(app,target = hash(account.destination()+library)).scan(dir,library,selection,history.latest?.catalog,
                                 scanning = { n,total ->
                                     if (n % 50 == 0) scope.launch { message = "正在核对作品 $n/$total…" }
                                 }) { context.ensureActive() }
@@ -377,7 +403,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
                             }.sumOf { it.member.size }
                             Preview("本机可备份 ${plan.sources.size} 部作品，共 " + plan.count + " 个文件（图片已去重），" + size(plan.bytes) + "。预计新增 " + size(delta) +
                                 "，另计索引和加密开销。",delta,history.latest?.commit?.versionId,
-                                plan.review, plan.gaps, plan.gaps.isEmpty() || plan.sources.isNotEmpty() || database)
+                                plan.review, plan.gaps, plan.gaps.isEmpty() || plan.sources.isNotEmpty() || plan.cloudPaths.isNotEmpty() || database)
                         } finally { dir.deleteRecursively() }
                     }
                     storageRefresh++
