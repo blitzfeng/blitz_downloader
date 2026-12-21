@@ -122,6 +122,27 @@ class CloudUploadTest {
         Publication(dav,"demo").publish(plan,scope,null,History(emptyList(),emptyList()),temp.root,
             journal = journal,progress = report)
 
+    @Test fun notificationCountsInFlightBytesOnceAndWaitsForVerification() {
+        val updates = mutableListOf<PublishProgress>()
+        val meter = TransferMeter(100, 1, 20) { updates.add(it) }
+        meter.emit("上传与校验中", true)
+        assertEquals(20, updates.last().transferPercent(100))
+        meter.sent(30)
+        meter.emit(force = true)
+        assertEquals(50, updates.last().transferPercent(100))
+        assertEquals(1, updates.last().files)
+        meter.verified(30)
+        meter.finish(30)
+        assertEquals(50, updates.last().transferPercent(100))
+        assertEquals(2, updates.last().files)
+        meter.sent(60)
+        meter.emit(force = true)
+        assertEquals(99, updates.last().transferPercent(100))
+        assertNull(updates.last().transferPercent(0))
+        meter.emit("发布前检查 1/3", true)
+        assertNull(updates.last().transferPercent(100))
+    }
+
     @Test fun storageIsOptionalAndIndependentOfChecksumState() {
         withServer { dav ->
             val statuses = mutableListOf<ChecksumStatus>()

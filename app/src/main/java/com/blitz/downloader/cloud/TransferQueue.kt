@@ -9,7 +9,7 @@ internal const val UPLOAD_WORKERS = 3
 
 internal data class PublishProgress(
     val state: String, val files: Int, val bytes: Long, val uploaded: Int,
-    val sent: Long, val bytesPerSecond: Long, val secondsLeft: Long?
+    val sent: Long, val bytesPerSecond: Long, val secondsLeft: Long?, val inFlight: Long
 )
 
 // 当前轮的网络字节与已核验的原文件字节分别统计，重试和密文开销不计入已完成量。
@@ -44,7 +44,7 @@ internal class TransferMeter(private val total: Long, private var files: Int, pr
         val remaining = total - bytes - inFlight
         val left = if (speed > 0 && remaining > 0 && label.startsWith("上传"))
             (remaining+speed-1)/speed else null
-        report(PublishProgress(label,files,bytes,uploaded,sent,speed,left))
+        report(PublishProgress(label,files,bytes,uploaded,sent,speed,left,inFlight))
     }
 
     @Synchronized fun sent(delta: Long) {

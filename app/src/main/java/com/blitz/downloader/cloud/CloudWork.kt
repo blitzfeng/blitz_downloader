@@ -1,15 +1,11 @@
 package com.blitz.downloader.cloud
 
-import android.app.*
 import android.content.Context
-import android.content.pm.ServiceInfo
 import android.net.*
-import android.os.Build
 import android.os.BatteryManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
-import androidx.core.app.NotificationCompat
 import androidx.room.InvalidationTracker
 import androidx.work.*
 import com.blitz.downloader.BlitzApp
@@ -48,6 +44,8 @@ internal fun Throwable.display(): String = when (this) {
 internal enum class BackupAction(val label: String) {
     START("立即备份"), PAUSE("暂停"), RESUME("继续备份")
 }
+
+internal enum class QuickBackup { SETUP, QUEUED, RESUMED, BUSY }
 
 internal class CloudStore(val app: BlitzApp) {
     val prefs = app.getSharedPreferences("cloud_queue",0)
@@ -142,6 +140,22 @@ internal class CloudStore(val app: BlitzApp) {
         action()
     }
 
+    // 检查和入队必须原子执行。管理页只会启动或继续，不会把已在执行的备份暂停。
+    fun backupChanges(): QuickBackup = synchronized(lock) {
+        if (!prefs.contains("generation")) return QuickBackup.SETUP
+        when (action()) {
+            BackupAction.PAUSE -> QuickBackup.BUSY
+            BackupAction.RESUME -> {
+                enqueue()
+                QuickBackup.RESUMED
+            }
+            BackupAction.START -> {
+                enqueue(onlyChanges = true)
+                QuickBackup.QUEUED
+            }
+        }
+    }
+
     fun pause() = synchronized(lock) {
         prefs.edit().putBoolean("paused",true).putString("state","已暂停")
             .putLong("epoch",prefs.getLong("epoch",0)+1).commit()
@@ -149,13 +163,14 @@ internal class CloudStore(val app: BlitzApp) {
         Unit
     }
 
-    fun enqueue(manual: Boolean = true) = synchronized(lock) {
+    fun enqueue(manual: Boolean = true, onlyChanges: Boolean = false) = synchronized(lock) {
         val generation = prefs.getString("generation",null) ?: return
         if (!manual && (!prefs.getBoolean("auto",false) || prefs.getBoolean("paused",true))) return
         val current = prefs.getLong("request",0)
         val continuing = manual && prefs.getBoolean("paused",false) && current > prefs.getLong("done",0)
         val edit = prefs.edit().putLong("request",if (continuing) current else current+1)
-        if (manual) edit.putBoolean("paused",false).putBoolean("manual",true).putString("state","等待网络或充电条件")
+        // 沿用既有 manual 字段控制是否强制发布。快捷备份即使关闭自动备份也能执行。
+        if (manual) edit.putBoolean("paused",false).putBoolean("manual",!onlyChanges).putString("state","等待网络或充电条件")
         edit.commit()
         val request = OneTimeWorkRequestBuilder<PublishWorker>()
             .setInputData(workDataOf("generation" to generation,"epoch" to prefs.getLong("epoch",0)))
@@ -201,14 +216,9 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
         if (sync) check(edit.commit()) else edit.apply()
     }
 
-    override suspend fun getForegroundInfo(): ForegroundInfo {
-        val manager = app.getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel("cloud","云备份",NotificationManager.IMPORTANCE_LOW))
-        val notification = NotificationCompat.Builder(app,"cloud").setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("正在备份到网盘").setContentText("可在设置中暂停").setOngoing(true).build()
-        return if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(28741,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            else ForegroundInfo(28741,notification)
-    }
+    private val notification by lazy { BackupNotification(app) }
+
+    override suspend fun getForegroundInfo(): ForegroundInfo = notification.foreground()
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         CloudStore.transfer.withLock {
@@ -270,6 +280,7 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (n == 1 || now-last > 400 || n == total) {
                             update(prefs.edit().putString("state","扫描本机作品 $n/$total"))
+                            notification.scan(n, total, now)
                             last = now
                         }
                     },guard = ::guard)
@@ -283,7 +294,7 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                     json.toJson(plan.diagnostics.map { listOf(it.uuid,it.work,it.name,it.digest.sha256) }) +
                     config.generation + key?.keyId)
                 if (!prefs.getBoolean("manual",false) && head != null && prefs.getString("fingerprint",null) == fingerprint) {
-                    update(prefs.edit().putLong("done",request).putString("state","补扫完成，没有新变化" + skipped),true)
+                    update(prefs.edit().putLong("done",request).putString("state","扫描完成，没有新变化" + skipped),true)
                     return@withLock Result.success()
                 }
                 val version = journal.begin(fingerprint,plan,head?.versionId)
@@ -300,6 +311,7 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                             .putLong("sent",snapshot.sent).putInt("uploaded",snapshot.uploaded)
                             .putLong("speed",snapshot.bytesPerSecond).putLong("eta",snapshot.secondsLeft ?: -1)
                             .putLong("measured",now))
+                        notification.transfer(snapshot, plan.count, plan.bytes, now)
                         last = now
                         phase = next
                     }

@@ -20,6 +20,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.SearchView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.view.GravityCompat
 import androidx.core.view.MenuItemCompat
 import androidx.core.view.ViewCompat
@@ -35,6 +36,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.viewpager2.adapter.FragmentStateAdapter
 import androidx.viewpager2.widget.ViewPager2
 import com.blitz.downloader.R
+import com.blitz.downloader.cloud.BackupShortcut
+import com.blitz.downloader.ui.theme.BlitzTheme
 import com.blitz.downloader.activity.BatchTagReviewActivity
 import com.blitz.downloader.activity.BatchTagReviewResultState
 import com.blitz.downloader.activity.TagManageActivity
@@ -543,6 +546,9 @@ class ManageFragment : Fragment() {
         val toolbar = binding.toolbarManage
         toolbar.menu.clear()
         toolbar.inflateMenu(R.menu.menu_manage)
+        // 菜单会在挂载前预先测量 actionView，Compose 入口直接挂在 Toolbar 上。
+        binding.actionCloudBackup.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        binding.actionCloudBackup.setContent { BlitzTheme { BackupShortcut() } }
         searchMenuItem = toolbar.menu.findItem(R.id.action_search)
         setupSearchView(searchMenuItem)
         toolbar.setOnMenuItemClickListener { onMenuItemSelected(it) }
@@ -558,6 +564,7 @@ class ManageFragment : Fragment() {
     /** 取代 `onPrepareOptionsMenu`。 */
     private fun applyMenuState(menu: Menu) {
         val search = menu.findItem(R.id.action_search)
+        binding.actionCloudBackup.visibility = if (isInSelectionMode) View.GONE else View.VISIBLE
         val clearInvalid = menu.findItem(R.id.action_clear_invalid)
         val cleanOrphanedFiles = menu.findItem(R.id.action_clean_orphaned_files)
         val deleteSelected = menu.findItem(R.id.action_delete_selected)

@@ -129,6 +129,7 @@ private data class Preview(val text: String, val delta: Long, val head: String?,
 @Composable
 private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
     val store = remember { CloudStore(app) }
+    val requestNotifications = rememberBackupNotificationRequest()
     val prefs = store.prefs
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(true) }
@@ -236,6 +237,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
         if (!usingActive) Hint("下方连接与当前备份配置不同。后台任务和立即备份仍使用原配置，确认开始备份后才会切换。")
         TextButton(enabled = !busy,onClick = {
             val expected = action
+            if (expected != BackupAction.PAUSE) requestNotifications()
             runJob { action = withContext(Dispatchers.IO) { store.perform(expected) } }
         }) { Text(action.label) }
     }
@@ -412,6 +414,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
                             store.save(Config(account,library,selection,secret?.export(),auto,wifi,charging,
                                 approvedGaps = p.gaps.map { it.signature }.toSet()),p.head)
                         }
+                        requestNotifications()
                         saved = true
                         action = store.action()
                         activeAccount = account

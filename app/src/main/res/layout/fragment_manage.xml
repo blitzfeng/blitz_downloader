@@ -26,7 +26,14 @@
             android:background="@color/color_primary_dark"
             android:theme="@style/ThemeOverlay.BlitzDownloader.Toolbar"
             app:popupTheme="@style/ThemeOverlay.MaterialComponents.Light"
-            app:title="@string/manage_title" />
+            app:title="@string/manage_title">
+
+            <androidx.compose.ui.platform.ComposeView
+                android:id="@+id/actionCloudBackup"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="end|center_vertical" />
+        </com.google.android.material.appbar.MaterialToolbar>
 
         <com.google.android.material.tabs.TabLayout
             android:id="@+id/tabLayoutManage"

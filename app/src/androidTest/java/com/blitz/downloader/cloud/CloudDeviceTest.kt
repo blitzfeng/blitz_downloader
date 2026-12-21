@@ -1,12 +1,18 @@
 package com.blitz.downloader.cloud
 
+import android.app.Notification
+import android.app.NotificationManager
 import android.database.sqlite.SQLiteDatabase
 import android.media.MediaMetadataRetriever
 import android.util.Log
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.blitz.downloader.RecoveryValidationApp
+import com.blitz.downloader.activity.MainActivity
+import com.blitz.downloader.util.MediaPermissions
 import com.blitz.downloader.data.*
 import com.blitz.downloader.data.db.*
 import kotlinx.coroutines.runBlocking
@@ -613,6 +619,94 @@ class CloudReceiverTest {
             assertTrue(access.videoSize(path)!!.width > 0)
         }
         assertEquals(0L,memory.uploaded)
+    }
+}
+
+class CloudShortcutTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun manageBacksUpNewFilesAndShowsForegroundProgress() = runBlocking<Unit> {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val app = instrument.targetContext.applicationContext as RecoveryValidationApp
+        check(app.packageName.endsWith(".recoveryvalidation"))
+        val permissions = MediaPermissions.requiredPermissions().toMutableList()
+        if (android.os.Build.VERSION.SDK_INT >= 33) permissions.add(android.Manifest.permission.POST_NOTIFICATIONS)
+        permissions.forEach { instrument.uiAutomation.grantRuntimePermission(app.packageName, it) }
+        val store = CloudStore(app)
+        val account = Account("https://example.invalid/dav/", "fixture", "synthetic")
+        val remote = MemoryDav()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val db = app.database
+        val path = "Download/bDouyin/videos/shortcut.mp4"
+        val file = app.mediaRecovery.access.local(path)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        fun notice() = manager.activeNotifications.firstOrNull { it.id == BackupNotification.ID }?.notification
+        fun awaitDone(request: Long) = compose.waitUntil(30000) {
+            check(!store.prefs.getBoolean("paused", false)) { store.prefs.getString("state","").orEmpty() }
+            store.prefs.getLong("done", 0) >= request && notice() == null
+        }
+        val button = compose.onNodeWithContentDescription("备份新文件到网盘")
+        app.cloudFixture = remote
+        try {
+            db.clearAllTables()
+            store.save(null)
+            store.testAndRemember(account)
+            assertEquals(QuickBackup.SETUP, store.backupChanges())
+            assertFalse(store.prefs.contains("request"))
+            ActivityScenario.launch<MainActivity>(MainActivity.intentFor(app, MainActivity.TAB_MANAGE)).use { screen ->
+                button.assertIsDisplayed()
+                screen.onActivity { activity ->
+                    val toolbar = activity.findViewById<androidx.appcompat.widget.Toolbar>(com.blitz.downloader.R.id.toolbarManage)
+                    val action = toolbar.findViewById<android.view.View>(com.blitz.downloader.R.id.actionCloudBackup)
+                    val search = toolbar.menu.findItem(com.blitz.downloader.R.id.action_search)
+                    assertTrue(search.expandActionView())
+                    assertFalse(action.isShown)
+                    assertTrue(search.collapseActionView())
+                }
+                button.assertIsDisplayed().performClick()
+                compose.waitUntil(10000) { compose.onAllNodesWithText("云备份已关闭").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("关闭").performClick()
+                store.save(Config(account, "shortcut", Scope(false,false,false), null, false, false, false))
+                awaitDone(1)
+                val before = store.prefs.getLong("request", 0)
+                file.parentFile!!.mkdirs()
+                file.writeBytes(instrument.context.assets.open("recovery-one-second.mp4").use { it.readBytes() })
+                db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId="shortcut", userName="合成作者",
+                    downloadType="post", filePath=path))
+                remote.beforeWrite = { check(release.await(30, java.util.concurrent.TimeUnit.SECONDS)) }
+                button.assertIsDisplayed().performClick()
+                compose.waitUntil(20000) {
+                    notice()?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.contains("上传") == true
+                }
+                val progress = checkNotNull(notice())
+                assertEquals(100, progress.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+                assertTrue(progress.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("已核验 0/1"))
+                assertFalse(progress.extras.toString().contains("合成作者"))
+                assertEquals(QuickBackup.BUSY, store.backupChanges())
+                assertEquals(before + 1, store.prefs.getLong("request",0))
+                progress.contentIntent.send()
+                compose.waitUntil(10000) { compose.onAllNodesWithText("暂停").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("关闭").performClick()
+                release.countDown()
+                awaitDone(before + 1)
+                assertEquals(file.length(), remote.media)
+                val pub = Publication(app.cloudClient(account) {}, "shortcut")
+                assertEquals(2, pub.history().versions.size)
+                button.performClick()
+                awaitDone(before + 2)
+                assertEquals(2, pub.history().versions.size)
+                assertEquals(file.length(), remote.media)
+                store.pause()
+                assertEquals(QuickBackup.RESUMED, store.backupChanges())
+                awaitDone(before + 3)
+            }
+        } finally {
+            release.countDown()
+            store.save(null)
+            app.cloudFixture = null
+            db.clearAllTables()
+            file.delete()
+        }
     }
 }
 
