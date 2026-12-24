@@ -2,7 +2,7 @@
 
 东看看是面向比亚迪汉 EV 竖屏中控和 Android 手机的网盘短视频播放器。OpenList 提供视频，独立的 BlitzWatch Server 同步自建播放列表。**观看进度只保存在本机**，各端独立续播。首页恢复最近一次播放，每张自建列表独立续播。播放历史可在本机查看和清除。
 
-**P0.1 可离线使用首页和设置。** 桌面名称“东看看”，应用 ID 为 `com.blitzfeng.blitzwatch`，可与下载器同时安装。两款应用各自依赖 `:core:designsystem`。上文描述的是产品目标，本阶段尚未接入网盘、视频库、播放、同步、媒体键或物理旋转。
+**当前可离线使用首页和设置。** 桌面名称“东看看”，应用 ID 为 `com.blitzfeng.blitzwatch`，可与下载器同时安装。两款应用各自依赖 `:core:designsystem` 和 `:core:cloud-contract`。P0.2 已实现接收本地 v1 原始字节、校验索引和筛出视频的接口。界面尚未接入网盘、视频库、播放、同步、媒体键或物理旋转。
 
 ## 运行与试用
 
@@ -13,7 +13,7 @@
 
 ## 实施入口
 
-P0.1 已通过 Android 14 模拟器验收并归档，查看[实际运行截图、测试证据与限制](docs/verification/p0.1/README.md)。[P0.2 公共 v1 协议](../openspec/changes/blitzwatch-cloud-contract/proposal.md)负责两款应用共享展示索引模型和读取校验，保留下载器的私有恢复流程。
+P0.1 已通过 Android 14 模拟器验收并归档，查看[实际运行截图、测试证据与限制](docs/verification/p0.1/README.md)。[P0.2 公共 v1 协议](../openspec/changes/blitzwatch-cloud-contract/proposal.md)已通过[本地兼容与构建验收](docs/verification/p0.2/README.md)，两款应用共享展示索引模型和读取校验，下载器保留私有恢复流程。
 
 先查[实施进度](docs/progress.md)和[分期计划](docs/implementation-plan.md)，接手任务时阅读[模块协作约定](AGENTS.md)、[开发与交接指南](docs/development-guide.md)和[接口约定](docs/api-contract.md)。首个变更为 [P0.1 工程初始化与公共设计系统](../openspec/changes/archive/2026-12-24-blitzwatch-foundation/proposal.md)，已按[任务清单](../openspec/changes/archive/2026-12-24-blitzwatch-foundation/tasks.md)验收。最终首页深浅色与展开状态见[双端设计基准](docs/ui.md#home)。
 

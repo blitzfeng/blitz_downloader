@@ -2,7 +2,13 @@
 
 [总体架构](architecture.md) · [数据库与增量更新](data-model.md) · [缓存与断网](playback-cache.md) · [列表同步](sync.md) · [分期](implementation-plan.md)
 
-本页约定跨工作包传递的数据、成功条件和失败处理。下列类型和操作名用于设计讨论，具体 Kotlin 签名、服务路径和报文字段由对应变更细化。P0.1 仅落实布局与外观相关的设置能力。现有 v1 对外格式以[发布样例](../../docs/cloud-v1/commit.json)和[展示样例](../../docs/cloud-v1/catalog.json)为准。
+本页约定跨工作包传递的数据、成功条件和失败处理。下列类型和操作名用于设计讨论，具体 Kotlin 签名、服务路径和报文字段由对应变更细化。现有 v1 对外格式以[发布样例](../../docs/cloud-v1/commit.json)和[展示样例](../../docs/cloud-v1/catalog.json)为准。
+
+## 已落地的 v1 读取入口
+
+P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.readCommit` 和 `CloudV1.readCatalog`。东看看的 [readVideoCatalog](../src/main/java/com/blitzfeng/blitzwatch/data/VideoCatalog.kt) 接收预期库 ID、标记文件名、标记与索引两份原始字节，返回 `VideoCatalog`。结果包含公开标记及按原序排列的视频，每条视频按稳定键关联作者和标签。结果可以为空。
+
+读取失败抛出 `InvalidPublication`，区分标记、字节完整性、目录内容三个阶段。调用方不得把失败当作空库。后续网络层在下载前先校验完成标记并限制接收长度，入库层在整版验证成功后才可更新快照。下载器的私有恢复判断仍由下载器独立承担。
 
 ## 标识与版本
 

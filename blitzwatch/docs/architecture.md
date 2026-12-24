@@ -2,7 +2,7 @@
 
 [模块概览](../README.md) · [产品需求](requirements.md) · [双端 UI](ui.md) · [网盘与同步](sync.md) · [播放与缓存](playback-cache.md) · [验收场景](decisions.md)
 
-本文记录已确认的架构边界。当前[工程配置](../../settings.gradle.kts)只包含应用模块 `:app` 和 `:blitzwatch`。下文的公共模块和列表服务是后续实施目标。首版采用本机优先、检查版本、下载完整索引后差量写入 Room 的方案，详见[数据模型和更新流程](data-model.md)。
+当前[工程配置](../../settings.gradle.kts)包含两个应用 `:app` 与 `:blitzwatch`，以及两个公共模块 `:core:designsystem` 与 `:core:cloud-contract`。P0.2 已覆盖本地 v1 字节读取。网络连接、索引入库、配对模块和列表服务按[实施计划](implementation-plan.md)逐步接入。视频库采用本机优先、检查版本、下载完整索引后差量写入 Room 的方案，详见[数据模型和更新流程](data-model.md)。
 
 ## 1. 四项架构决定
 
@@ -17,7 +17,7 @@
 
 两个应用分别依赖公共库，应用之间没有 Gradle 依赖。手机可以同时安装两个 App，车机只需安装东看看。卸载或清理一个应用不影响另一个应用的本机数据。
 
-| 规划模块 | 抽取内容 | 继续由各应用负责 |
+| 模块 | 抽取内容 | 继续由各应用负责 |
 | --- | --- | --- |
 | `:core:designsystem` · Android Library | 主题、颜色角色、字阶、圆角、间距、通用按钮、输入框、设置行和纯 Compose 弹窗。按页面需求逐步抽取 | 原应用的 XML、Fragment 和业务操作。东看看的车机侧栏、视频卡片、播放控件、列表及离线管理页面 |
 | `:core:cloud-contract` · Kotlin Library | v1 展示索引的 `Catalog`、`Item`、`Label`、`Member`、`Ref`、`Digest`，公开完成标记的读取字段和通用校验 | 发布与恢复、私有备份加解密、备份增量依赖留在下载器。东看看自行处理只读连接、索引落库、媒体取址 |
@@ -25,7 +25,7 @@
 
 **抽取主题。** 从 [BlitzTheme](../../app/src/main/java/com/blitz/downloader/ui/theme/BlitzTheme.kt)、[通用弹窗](../../app/src/main/java/com/blitz/downloader/dialog/ComposeDialogFragment.kt)和[设置行](../../app/src/main/java/com/blitz/downloader/ui/SettingsRow.kt)中提取无业务依赖的部分。保留原应用主题入口和默认配色，避免原有 XML 页面与弹窗出现明暗差异。开发公共组件时同步维护[项目 UI 规范](../../docs/ui-design.md)。
 
-**抽取媒体库协议。** [Protocol.kt](../../app/src/main/java/com/blitz/downloader/cloud/Protocol.kt) 同时包含展示和恢复模型。共享库只包含读写展示数据需要的公共部分，避免引入 `BlitzApp`、Room 实体或恢复密钥。下载器继续完整校验备份依赖。使用同一组[完成标记](../../docs/cloud-v1/commit.json)和[索引样例](../../docs/cloud-v1/catalog.json)验证发布端、东看看与网页的兼容性，既有有效视频库无需为抽取模块重新备份。
+**共享媒体库协议。** [公共协议库](../../core/cloud-contract/README.md)提供展示模型和 `CloudV1` 读取入口。`PublicCommit` 仅包含展示所需的发布信息。下载器在 [Protocol.kt](../../app/src/main/java/com/blitz/downloader/cloud/Protocol.kt) 保留完整发布和恢复模型、密钥与私有依赖校验。东看看在整版校验后按原序选取视频。使用同一组[完成标记](../../docs/cloud-v1/commit.json)和[索引样例](../../docs/cloud-v1/catalog.json)验证下载器、东看看与网页的兼容性，既有有效视频库无需重新备份。
 
 **沿用规则，分别实现客户端。** 下载器保留 [WebDAV](../../app/src/main/java/com/blitz/downloader/cloud/WebDav.kt) 写入和恢复能力。东看看参考网页的 [OpenList 登录与取址](../../web/src/openlist.ts)和[筛选排序](../../web/src/catalog.ts)，使用 Kotlin 实现只读客户端。抽取公共模型时不把上传、恢复或文件管理权限带入东看看。依赖版本集中管理，暂不额外拆出网络、数据库或播放器公共模块。
 
