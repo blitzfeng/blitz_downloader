@@ -143,8 +143,16 @@ object MediaVisibilityManager {
     /** 诊断图在 analyses/分析编号/images/ 下。跳过 JSON、标记和链接，不扫描其他下载目录。 */
     internal fun scanPaths(dir: File, diagnostics: Boolean): List<String> {
         val entries = if (diagnostics) {
-            dir.walkTopDown().onEnter { it.canonicalFile == it.absoluteFile }.onFail { _, error -> throw error }
-                .filter { it.extension.lowercase() in pictureTypes && it.canonicalFile == it.absoluteFile }
+            // 部分文件系统保留链接本身的规范路径，目录和文件都要单独排除符号链接。
+            fun direct(file: File): Boolean {
+                if (file.canonicalFile != file.absoluteFile) return false
+                if (Build.VERSION.SDK_INT >= 26 || File.separatorChar == '\\') {
+                    return !java.nio.file.Files.isSymbolicLink(file.toPath())
+                }
+                return true
+            }
+            dir.walkTopDown().onEnter(::direct).onFail { _, error -> throw error }
+                .filter { it.extension.lowercase() in pictureTypes && direct(it) }
         } else {
             dir.listFiles().orEmpty().asSequence()
         }
