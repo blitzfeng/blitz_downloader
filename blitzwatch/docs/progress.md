@@ -4,7 +4,8 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1、P0.2、P0.3 已归档并集成本地 `master`。P1.1 尚未派发。
+- **阶段**　P0.1、P0.2、P0.3 已归档并集成本地 `master`。P1.1 待实施。
+- **P1.1**　[提案](../../openspec/changes/blitzwatch-openlist-connection/proposal.md) · [连接规范](../../openspec/changes/blitzwatch-openlist-connection/specs/blitzwatch-openlist-connection/spec.md) · [技术设计](../../openspec/changes/blitzwatch-openlist-connection/design.md) · [任务](../../openspec/changes/blitzwatch-openlist-connection/tasks.md)。按 A17、A25 的连接部分验收，Room、列表服务和扫码配对分别留给 P1.2、P7、P8。
 - **P0.3 基线**　`d84c70e`。实施会话 `01a2a7a0-873e-7663-9fad-12d4c1e30e4b` 使用独立工作树 `37b3/BlitzDownloader` 和分支 `bw/p0-3-vehicle-playback`。
 - **P0.3**　[提案](../../openspec/changes/archive/2026-12-24-blitzwatch-vehicle-playback-probe/proposal.md) · [车机播放规范](../../openspec/changes/archive/2026-12-24-blitzwatch-vehicle-playback-probe/specs/blitzwatch-vehicle-playback/spec.md) · [技术设计](../../openspec/changes/archive/2026-12-24-blitzwatch-vehicle-playback-probe/design.md) · [任务](../../openspec/changes/archive/2026-12-24-blitzwatch-vehicle-playback-probe/tasks.md)。实施任务 **15 / 15**。交付 `93b6ba3`，详见[验收报告与截图](verification/p0.3/README.md)。覆盖 A01、A15 部分场景。前台媒体键与直接控制器通过，全局分发未送达。物理旋转与真实按键待上车验证。
 - **P0.2 基线**　`b2dd806`。实施会话 `01a2a782-dd7c-7362-a11a-863220c028b0` 使用独立工作树 `a3c7/BlitzDownloader` 和分支 `bw/p0-2-cloud-contract`。
@@ -22,7 +23,7 @@
 | P0.1 | 工程与设计系统 | 已归档 | `blitzwatch-foundation` | `01a2a757` / `bw/p0-1-foundation` | `8ff442a` · [验收通过](verification/p0.1/README.md) |
 | P0.2 | 公共 v1 协议 | 已归档 | `blitzwatch-cloud-contract` | `01a2a782` / `bw/p0-2-cloud-contract` | `657c8d2` · [验收通过](verification/p0.2/README.md) |
 | P0.3 | 旋转、按键、样片验证 | 已归档 | `blitzwatch-vehicle-playback-probe` | `01a2a7a0` / `bw/p0-3-vehicle-playback` | `93b6ba3` · [工程验收](verification/p0.3/README.md) |
-| P1.1 | OpenList 手动配置 | 待规划 | — | — | — |
+| P1.1 | OpenList 手动配置 | 待实施 | `blitzwatch-openlist-connection` | — | — |
 | P1.2 | Room 视频库 | 待规划 | — | — | — |
 | P2.1 | 双端首页 | 待规划 | — | — | — |
 | P2.2 | 筛选、搜索与排序 | 待规划 | — | — | — |
