@@ -16,6 +16,9 @@ internal fun WatchNavigation(
     display: DisplayMode,
     onLayout: (LayoutMode) -> Unit,
     onAppearance: (Appearance) -> Unit,
+    portrait: Boolean,
+    onPortrait: (Boolean) -> Unit,
+    onSteering: (Boolean) -> Unit,
     retryRead: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -32,10 +35,12 @@ internal fun WatchNavigation(
                 controller.navigate("settings") { launchSingleTop = true }
             }
         }
-        composable("settings") {
+        settingsRoutes(controller, state.settings?.steeringEnabled == true && !state.readFailed) { titleModifier ->
             SettingsScreen(
                 state, display, onLayout, onAppearance, retryRead,
+                portrait, onPortrait, onSteering,
                 onBack = { controller.popBackStack() },
+                titleModifier = titleModifier,
             )
         }
     }

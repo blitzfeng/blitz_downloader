@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,12 +29,54 @@ fun SettingsRow(
     selected: Boolean? = null,
     onClick: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     val action = if (selected == null) {
         Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     } else {
         Modifier.selectable(selected, enabled, Role.RadioButton, onClick = onClick)
     }
+    SettingsRowContent(title, summary, enabled, modifier, action) {
+        if (selected != null) {
+            RadioButton(
+                selected = selected,
+                enabled = enabled,
+                onClick = null,
+                modifier = Modifier.padding(start = BlitzSpacing.inline),
+            )
+        }
+    }
+}
+
+/** 整行提供唯一的开关语义，右侧开关只显示已保存的状态。 */
+@Composable
+fun SettingsSwitchRow(
+    title: String,
+    summary: String,
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val action = Modifier.toggleable(checked, enabled, Role.Switch, onValueChange = onCheckedChange)
+    SettingsRowContent(title, summary, enabled, modifier, action) {
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = null,
+            modifier = Modifier.padding(start = BlitzSpacing.inline),
+        )
+    }
+}
+
+@Composable
+private fun SettingsRowContent(
+    title: String,
+    summary: String,
+    enabled: Boolean,
+    modifier: Modifier,
+    action: Modifier,
+    trailing: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
     val disabledColor = colors.onSurface.copy(alpha = 0.38f)
     Row(
         modifier.fillMaxWidth()
@@ -52,13 +96,6 @@ fun SettingsRow(
                 color = if (enabled) colors.onSurfaceVariant else disabledColor,
             )
         }
-        if (selected != null) {
-            RadioButton(
-                selected = selected,
-                enabled = enabled,
-                onClick = null,
-                modifier = Modifier.padding(start = BlitzSpacing.inline),
-            )
-        }
+        trailing()
     }
 }

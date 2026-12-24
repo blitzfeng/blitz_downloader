@@ -28,6 +28,7 @@
 - **下载器**保留[原主题入口](../app/src/main/java/com/blitz/downloader/ui/theme/BlitzTheme.kt)，始终传入 `BlitzLightColorScheme`。主色 `#667EEA`，弹窗 `surfaceContainerHigh` 为 `#F1F3FC`。设置内容与 Compose 弹窗固定浅色，XML 外层沿用原有日夜资源，深色系统下保留 `values-night` 的 `DarkActionBar` 标题栏。
 - **东看看**由 [WatchTheme](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/WatchTheme.kt) 传入日夜色表，默认跟随系统。本机可固定深色或浅色。`background` 为页面底色，`surface` 为卡片和浮层，`onSurface`、`onSurfaceVariant` 为主次文字，`secondary`、`secondaryContainer` 为导航强调和选中底色，`primary` 为主操作，详见[双端基准](../blitzwatch/docs/ui.md#home)。
 - **通用设置行**使用 [SettingsRow](../core/designsystem/src/main/java/com/blitzfeng/core/designsystem/SettingsRow.kt)，下载器仍可调用原包封装。标题 `bodyLarge`，说明 `bodySmall` 13 sp，间隔 2 dp。行内左右 16 dp、上下 14 dp。普通入口整行点击，传 `selected` 切换为整行单选，同组外层使用 `selectableGroup`。禁用传 `enabled = false`，装饰图标不另设点击和语义。分组外框统一使用内容卡片圆角。
+- **开关设置行**使用同文件的 `SettingsSwitchRow`，与普通设置行共享字阶、间距、触控范围和禁用样式。整行提供唯一的开关语义，右侧 `Switch` 只显示已保存状态。独立开关不放入单选组。
 - **东看看导航**通过同一个导航项组件呈现车机左栏和手机底栏。选中图标使用胶囊底，标签加粗，预留项降低对比并标记禁用。车机常规图标 28 dp、手机 24 dp，窄屏左栏允许滚动。
 
 | 组件 | 圆角 | 背景与前景 | 布局 |

@@ -1,5 +1,7 @@
 package com.blitzfeng.blitzwatch
 
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,9 +18,12 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.blitzfeng.blitzwatch.car.prefersPortrait
 import com.blitzfeng.blitzwatch.ui.WatchNavigation
 import com.blitzfeng.blitzwatch.ui.WatchSystemBars
 import com.blitzfeng.blitzwatch.ui.WatchTheme
@@ -35,6 +40,18 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
             val settings = state.settings ?: return@setContent
+            val config = LocalConfiguration.current
+            val portrait = settings.prefersPortrait(
+                carMode = config.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_CAR,
+                smallestWidthDp = config.smallestScreenWidthDp,
+            )
+            LaunchedEffect(portrait, state.readFailed) {
+                if (!state.readFailed) model.orientation.apply(portrait) { enabled ->
+                    val target = if (enabled) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    if (requestedOrientation != target) requestedOrientation = target
+                }
+            }
             val systemDark = isSystemInDarkTheme()
             val dark = settings.isDark(systemDark)
             WatchSystemBars(dark)
@@ -51,6 +68,9 @@ class MainActivity : ComponentActivity() {
                             display = display,
                             onLayout = model::selectLayout,
                             onAppearance = model::selectAppearance,
+                            portrait = portrait,
+                            onPortrait = model::setPortrait,
+                            onSteering = model::setSteering,
                             retryRead = model::retryRead,
                             modifier = Modifier.imePadding(),
                         )

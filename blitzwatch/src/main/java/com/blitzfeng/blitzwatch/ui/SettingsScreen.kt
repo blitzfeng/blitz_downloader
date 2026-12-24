@@ -1,6 +1,7 @@
 package com.blitzfeng.blitzwatch.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -32,6 +34,7 @@ import com.blitzfeng.blitzwatch.data.Appearance
 import com.blitzfeng.blitzwatch.data.LayoutMode
 import com.blitzfeng.core.designsystem.BlitzSpacing
 import com.blitzfeng.core.designsystem.SettingsRow
+import com.blitzfeng.core.designsystem.SettingsSwitchRow
 
 @Composable
 internal fun SettingsScreen(
@@ -40,11 +43,16 @@ internal fun SettingsScreen(
     onLayout: (LayoutMode) -> Unit,
     onAppearance: (Appearance) -> Unit,
     retryRead: () -> Unit,
+    portrait: Boolean,
+    onPortrait: (Boolean) -> Unit,
+    onSteering: (Boolean) -> Unit,
     onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    titleModifier: Modifier = Modifier,
 ) {
     val settings = state.settings ?: return
     val gap = BlitzSpacing.content
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(
             Modifier.widthIn(max = 960.dp).fillMaxWidth().padding(BlitzSpacing.inline),
             verticalAlignment = Alignment.CenterVertically,
@@ -52,10 +60,13 @@ internal fun SettingsScreen(
             IconButton(onClick = onBack, modifier = Modifier.size(BlitzSpacing.touchTarget)) {
                 Icon(painterResource(R.drawable.ic_back), contentDescription = "返回首页")
             }
-            Text(
-                "设置", style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() },
-            )
+            Box(
+                titleModifier.sizeIn(BlitzSpacing.touchTarget, BlitzSpacing.touchTarget)
+                    .semantics(mergeDescendants = true) { heading() },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text("设置", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
         }
 
         Column(
@@ -112,6 +123,16 @@ internal fun SettingsScreen(
                     }
                 }
             }
+            SettingsGroup("车机控制", Modifier, singleChoice = false) {
+                SettingsSwitchRow(
+                    "启动竖屏", "向系统请求竖屏，关闭后跟随系统",
+                    portrait, enabled = !state.readFailed, onCheckedChange = onPortrait,
+                )
+                SettingsSwitchRow(
+                    "方向盘切换", "允许在播放页用媒体键切换上一条和下一条",
+                    settings.steeringEnabled, enabled = !state.readFailed, onCheckedChange = onSteering,
+                )
+            }
             val layout = if (display.car) "车机" else "手机"
             val color = if (display.dark) "深色" else "浅色"
             Text(
@@ -124,7 +145,12 @@ internal fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsGroup(title: String, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+private fun SettingsGroup(
+    title: String,
+    modifier: Modifier,
+    singleChoice: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(BlitzSpacing.inline)) {
         Text(
             title, color = MaterialTheme.colorScheme.secondary,
@@ -132,7 +158,7 @@ private fun SettingsGroup(title: String, modifier: Modifier, content: @Composabl
             modifier = Modifier.semantics { heading() },
         )
         Surface(shape = MaterialTheme.shapes.medium) {
-            Column(Modifier.selectableGroup(), content = content)
+            Column(if (singleChoice) Modifier.selectableGroup() else Modifier, content = content)
         }
     }
 }

@@ -3,12 +3,14 @@ package com.blitzfeng.blitzwatch.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.blitzfeng.blitzwatch.car.OrientationPolicy
 import com.blitzfeng.blitzwatch.data.Appearance
 import com.blitzfeng.blitzwatch.data.LayoutMode
 import com.blitzfeng.blitzwatch.data.SettingsRepository
 import com.blitzfeng.blitzwatch.data.WatchSettings
 import com.blitzfeng.blitzwatch.data.watchStore
 import java.io.IOException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
@@ -24,28 +26,25 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
     private val repository = SettingsRepository(application.watchStore)
     private val current = MutableStateFlow(WatchState())
     val state = current.asStateFlow()
+    val orientation = OrientationPolicy()
 
-    init {
-        observeSettings()
-    }
+    private var observation: Job = observeSettings()
 
-    private fun observeSettings() {
-        viewModelScope.launch {
-            repository.settings.catch { error ->
-                if (error !is IOException) throw error
-                current.value = WatchState(current.value.settings ?: WatchSettings(), readFailed = true)
-            }.collect { current.value = WatchState(it) }
-        }
+    private fun observeSettings() = viewModelScope.launch {
+        repository.settings.catch { error ->
+            if (error !is IOException) throw error
+            current.value = WatchState(current.value.settings ?: WatchSettings(), readFailed = true)
+        }.collect { current.value = WatchState(it) }
     }
 
     fun retryRead() {
-        if (!current.value.readFailed) return
-        current.value = current.value.copy(readFailed = false)
-        observeSettings()
+        if (current.value.readFailed && !observation.isActive) observation = observeSettings()
     }
 
     fun selectLayout(mode: LayoutMode) = save { repository.setLayout(mode) }
     fun selectAppearance(mode: Appearance) = save { repository.setAppearance(mode) }
+    fun setPortrait(enabled: Boolean) = save { repository.setStartupPortrait(enabled) }
+    fun setSteering(enabled: Boolean) = save { repository.setSteering(enabled) }
 
     private fun save(write: suspend () -> Unit) {
         viewModelScope.launch {

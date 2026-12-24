@@ -12,6 +12,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -21,6 +24,7 @@ import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -36,6 +40,8 @@ import com.blitzfeng.blitzwatch.ui.WatchNavigation
 import com.blitzfeng.blitzwatch.ui.WatchState
 import com.blitzfeng.blitzwatch.ui.WatchTheme
 import com.blitzfeng.blitzwatch.ui.resolve
+import com.blitzfeng.core.designsystem.SettingsSwitchRow
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
@@ -90,6 +96,30 @@ class WatchShellTest {
     }
 
     @Test
+    fun switchUsesOneToggleTargetAndHonorsDisabledState() {
+        var checked by mutableStateOf(true)
+        var enabled by mutableStateOf(true)
+        var clicks = 0
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                WatchTheme(false) {
+                    SettingsSwitchRow("方向盘切换", "测试", checked, enabled = enabled) {
+                        clicks++
+                        checked = it
+                    }
+                }
+            }
+        }
+        compose.onAllNodes(isToggleable(), useUnmergedTree = true).assertCountEquals(1)
+        val row = compose.onNodeWithText("方向盘切换")
+        row.assertIsOn().assertHeightIsAtLeast(48.dp).performClick()
+        row.assertIsOff()
+        compose.runOnIdle { enabled = false }
+        row.assertIsNotEnabled()
+        assertEquals(1, clicks)
+    }
+
+    @Test
     fun rotationAndLargeTextKeepSettingsReachableInNarrowCarPreview() {
         var size by mutableStateOf(DpSize(320.dp, 640.dp))
         var dark by mutableStateOf(false)
@@ -108,6 +138,9 @@ class WatchShellTest {
                                 display = display,
                                 onLayout = { preferences = preferences.copy(layout = it) },
                                 onAppearance = { preferences = preferences.copy(appearance = it) },
+                                portrait = preferences.startupPortrait ?: false,
+                                onPortrait = { preferences = preferences.copy(startupPortrait = it) },
+                                onSteering = { preferences = preferences.copy(steeringEnabled = it) },
                                 retryRead = {},
                             )
                         }
@@ -116,12 +149,16 @@ class WatchShellTest {
             }
         }
         openSettings()
+        compose.onNodeWithText("方向盘切换").performScrollTo().assertIsOn().performClick()
+        compose.onNodeWithText("启动竖屏").performScrollTo().assertIsOff().performClick()
         choose("跟随系统")
         compose.runOnIdle {
             size = DpSize(640.dp, 320.dp)
             dark = true
         }
         compose.onNodeWithText("车机").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("方向盘切换").performScrollTo().assertIsOff()
+        compose.onNodeWithText("启动竖屏").performScrollTo().assertIsOn()
         compose.onNodeWithText("当前为车机布局 · 深色。设置仅保存在本机。").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { size = DpSize(320.dp, 640.dp) }
         choose("自动")

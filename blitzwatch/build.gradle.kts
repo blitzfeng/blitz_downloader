@@ -39,6 +39,28 @@ android {
     buildFeatures { compose = true }
 }
 
+// 只复制仓库已有的无声合成样片，不引入下载器模块或其余测试资源。
+abstract class PrepareSample : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val sample: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun prepare() {
+        sample.get().asFile.copyTo(assets.file("video-tap.mp4").get().asFile, overwrite = true)
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+    val prepare = tasks.register<PrepareSample>("preparePlaybackSample") {
+        sample.set(rootProject.layout.projectDirectory.file("app/src/androidTest/assets/video-tap.mp4"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(prepare, PrepareSample::assets)
+}
+
 dependencies {
     implementation(project(":core:designsystem"))
     implementation(project(":core:cloud-contract"))
@@ -47,6 +69,8 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.androidx.media3.exoplayer)
+    debugImplementation(libs.androidx.media3.session)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.navigation.compose)

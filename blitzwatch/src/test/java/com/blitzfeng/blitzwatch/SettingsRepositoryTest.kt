@@ -62,6 +62,26 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun legacyDisplayValuesAndExplicitCarSwitchesSurviveReopen() {
+        withStore { store ->
+            val repository = SettingsRepository(store)
+            repository.setLayout(LayoutMode.CAR)
+            repository.setAppearance(Appearance.LIGHT)
+            assertEquals(WatchSettings(LayoutMode.CAR, Appearance.LIGHT, null, true), repository.settings.first())
+            repository.setStartupPortrait(false)
+            repository.setSteering(false)
+        }
+        withStore {
+            val repository = SettingsRepository(it)
+            assertEquals(WatchSettings(LayoutMode.CAR, Appearance.LIGHT, false, false), repository.settings.first())
+            repository.setStartupPortrait(true)
+        }
+        withStore {
+            assertEquals(WatchSettings(LayoutMode.CAR, Appearance.LIGHT, true, false), SettingsRepository(it).settings.first())
+        }
+    }
+
+    @Test
     fun unknownValueOnlyResetsTheAffectedField() = withStore { store ->
         val repository = SettingsRepository(store)
         repository.setLayout(LayoutMode.CAR)
