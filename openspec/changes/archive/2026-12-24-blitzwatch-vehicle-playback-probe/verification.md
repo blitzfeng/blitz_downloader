@@ -5,7 +5,7 @@
 独立工作树 `37b3`，分支 `bw/p0-3-vehicle-playback`，基线 `d84c70e0ee0a1571d426a77b377a941ab92f83c4`。本机仅配置 SDK 路径。
 
 - `./gradlew.bat :blitzwatch:dependencyInsight --configuration debugRuntimeClasspath --dependency androidx.media3 :blitzwatch:mergeDebugAssets` 通过。初次离线解析缺少当前仓库的依赖元数据，联网解析后 ExoPlayer、Session 与传递的 Media3 组件均为 1.8.0。
-- 只在 Debug 通过 `preparePlaybackSample` 从 [video-tap.mp4](../../../app/src/androidTest/assets/video-tap.mp4) 生成单文件 assets。三个媒体 ID 复用同一段 3 秒无声 H.264 合成素材，各自单片循环。未依赖下载器应用、个人媒体或网盘。
+- 只在 Debug 通过 `preparePlaybackSample` 从 [video-tap.mp4](../../../../app/src/androidTest/assets/video-tap.mp4) 生成单文件 assets。三个媒体 ID 复用同一段 3 秒无声 H.264 合成素材，各自单片循环。未依赖下载器应用、个人媒体或网盘。
 
 ## 主机验证
 
@@ -58,6 +58,6 @@ adb -s emulator-5574 shell am instrument -w com.blitzfeng.blitzwatch.test/androi
 ### 交付范围和限制
 
 - 仅东看看设置、方向策略、Debug 样片检测、相关测试与版本目录，另按主会话授权在公共 SettingsRow 文件共享开关行布局并更新 UI 规范。原设置行调用保持不变。未修改下载器、其他变更、正式媒体库和服务端。下载器整包回归由主会话另验。
-- 未连接实体手机、实车或真实网盘。DiLink 物理转屏、方向盘转发、原车音源竞争、导航播报、通话和休眠未验证。按[实车验证表](../../../blitzwatch/docs/steering-wheel.md)停车复测。未验证 API 24–25 的旧焦点接口、系统回收进程、分屏、输入法弹出或正式队列规则。本包不将 A01、A15 标记为整体验收通过。
+- 未连接实体手机、实车或真实网盘。DiLink 物理转屏、方向盘转发、原车音源竞争、导航播报、通话和休眠未验证。按[实车验证表](../../../../blitzwatch/docs/steering-wheel.md)停车复测。未验证 API 24–25 的旧焦点接口、系统回收进程、分屏、输入法弹出或正式队列规则。本包不将 A01、A15 标记为整体验收通过。
 - 设备还原值为 720 × 1600、320 dpi、旋转自由、user_rotation 0、忽略方向请求关闭、夜间模式关闭、飞行模式开启。模拟器留给主会话。
 - `openspec validate blitzwatch-vehicle-playback-probe --strict` 与 `git diff --check` 通过。交接分支仅提交本变更，集成与归档由主会话负责。

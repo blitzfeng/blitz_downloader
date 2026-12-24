@@ -23,4 +23,4 @@
 
 ## Impact
 
-仅涉及 `:blitzwatch`、必要的版本目录与构建设置、测试及文档。复用仓库授权的合成测试视频，不依赖安装下载器，不读取个人媒体。无新网盘、数据库、后台服务或车辆私有接口。P3.1、P3.2 仍负责正式播放器与业务队列。参见[分期](../../../blitzwatch/docs/implementation-plan.md)、[方控方案](../../../blitzwatch/docs/steering-wheel.md)和[验收清单](../../../blitzwatch/docs/decisions.md)。
+仅涉及 `:blitzwatch`、必要的版本目录与构建设置、测试及文档。复用仓库授权的合成测试视频，不依赖安装下载器，不读取个人媒体。无新网盘、数据库、后台服务或车辆私有接口。P3.1、P3.2 仍负责正式播放器与业务队列。参见[分期](../../../../blitzwatch/docs/implementation-plan.md)、[方控方案](../../../../blitzwatch/docs/steering-wheel.md)和[验收清单](../../../../blitzwatch/docs/decisions.md)。

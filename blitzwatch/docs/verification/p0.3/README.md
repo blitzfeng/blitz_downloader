@@ -1,6 +1,6 @@
 # 东看看 P0.3 车机播放验证与验收
 
-[进度](../../progress.md) · [提案](../../../../openspec/changes/blitzwatch-vehicle-playback-probe/proposal.md) · [规范](../../../../openspec/changes/blitzwatch-vehicle-playback-probe/specs/blitzwatch-vehicle-playback/spec.md) · [设计](../../../../openspec/changes/blitzwatch-vehicle-playback-probe/design.md) · [任务](../../../../openspec/changes/blitzwatch-vehicle-playback-probe/tasks.md) · [独立实施记录](../../../../openspec/changes/blitzwatch-vehicle-playback-probe/verification.md)
+[进度](../../progress.md) · [提案](../../../../openspec/changes/archive/2026-12-24-blitzwatch-vehicle-playback-probe/proposal.md) · [规范](../../../../openspec/changes/archive/2026-12-24-blitzwatch-vehicle-playback-probe/specs/blitzwatch-vehicle-playback/spec.md) · [设计](../../../../openspec/changes/archive/2026-12-24-blitzwatch-vehicle-playback-probe/design.md) · [任务](../../../../openspec/changes/archive/2026-12-24-blitzwatch-vehicle-playback-probe/tasks.md) · [独立实施记录](../../../../openspec/changes/archive/2026-12-24-blitzwatch-vehicle-playback-probe/verification.md)
 
 **本地工程验收通过，实车待测。** 以 `d84c70e` 为基线，实施会话 `01a2a7a0-873e-7663-9fad-12d4c1e30e4b` 在工作树 `37b3/BlitzDownloader`、分支 `bw/p0-3-vehicle-playback` 完成 `93b6ba3`。主会话审查 28 个文件后快进集成本地 `master` 并独立复测。P0.3 覆盖 A01、A15 的部分场景。全局媒体键分发未送达，真实 DiLink 方向盘兼容性仍未确认。
 
@@ -49,7 +49,8 @@ Windows、JBR 17。主目录使用以下命令，设备测试前只向已核对�
 .\gradlew.bat :blitzwatch:testDebugUnitTest :blitzwatch:assembleDebug :blitzwatch:assembleRelease :blitzwatch:assembleDebugAndroidTest :blitzwatch:lintDebug :core:designsystem:assembleDebugAndroidTest :core:designsystem:testDebugUnitTest :core:designsystem:lintDebug :core:cloud-contract:test :app:assembleDebug :app:testDebugUnitTest --console=plain --continue --max-workers=3
 adb -s emulator-5574 shell am instrument -w com.blitzfeng.core.designsystem.test/androidx.test.runner.AndroidJUnitRunner
 adb -s emulator-5574 shell am instrument -w com.blitzfeng.blitzwatch.test/androidx.test.runner.AndroidJUnitRunner
-openspec.cmd validate blitzwatch-vehicle-playback-probe --strict
+# 归档前使用 openspec.cmd validate blitzwatch-vehicle-playback-probe --strict
+openspec.cmd validate blitzwatch-vehicle-playback --type spec --strict
 git diff --check d84c70e 93b6ba3
 ```
 

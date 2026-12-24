@@ -14,7 +14,7 @@
 
 ## 实施入口
 
-[P0.3 车机验证](../openspec/changes/blitzwatch-vehicle-playback-probe/proposal.md)已通过[工程验收](docs/verification/p0.3/README.md)。Android 14 模拟器的前台按键和直接控制器均可切片，系统全局分发未送达。
+[P0.3 车机验证](../openspec/changes/archive/2026-12-24-blitzwatch-vehicle-playback-probe/proposal.md)已通过[工程验收](docs/verification/p0.3/README.md)。Android 14 模拟器的前台按键和直接控制器均可切片，系统全局分发未送达。
 
 P0.1 已通过 Android 14 模拟器验收并归档，查看[实际运行截图、测试证据与限制](docs/verification/p0.1/README.md)。[P0.2 公共 v1 协议](../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/proposal.md)已通过[本地兼容与构建验收](docs/verification/p0.2/README.md)，两款应用共享展示索引模型和读取校验，下载器保留私有恢复流程。
 
