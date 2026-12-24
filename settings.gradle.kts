@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 rootProject.name = "Blitz Downloader"
 include(":app")
 include(":blitzwatch")
+include(":core:designsystem")

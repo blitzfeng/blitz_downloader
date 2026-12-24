@@ -1,0 +1,60 @@
+package com.blitzfeng.blitzwatch.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.blitzfeng.blitzwatch.data.Appearance
+import com.blitzfeng.blitzwatch.data.LayoutMode
+import com.blitzfeng.blitzwatch.data.SettingsRepository
+import com.blitzfeng.blitzwatch.data.WatchSettings
+import com.blitzfeng.blitzwatch.data.watchStore
+import java.io.IOException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
+
+internal data class WatchState(
+    val settings: WatchSettings? = null,
+    val readFailed: Boolean = false,
+    val writeFailed: Boolean = false,
+)
+
+internal class WatchViewModel(application: Application) : AndroidViewModel(application) {
+    private val repository = SettingsRepository(application.watchStore)
+    private val current = MutableStateFlow(WatchState())
+    val state = current.asStateFlow()
+
+    init {
+        observeSettings()
+    }
+
+    private fun observeSettings() {
+        viewModelScope.launch {
+            repository.settings.catch { error ->
+                if (error !is IOException) throw error
+                current.value = WatchState(current.value.settings ?: WatchSettings(), readFailed = true)
+            }.collect { current.value = WatchState(it) }
+        }
+    }
+
+    fun retryRead() {
+        if (!current.value.readFailed) return
+        current.value = current.value.copy(readFailed = false)
+        observeSettings()
+    }
+
+    fun selectLayout(mode: LayoutMode) = save { repository.setLayout(mode) }
+    fun selectAppearance(mode: Appearance) = save { repository.setAppearance(mode) }
+
+    private fun save(write: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                write()
+                current.value = current.value.copy(writeFailed = false)
+            } catch (_: IOException) {
+                current.value = current.value.copy(writeFailed = true)
+            }
+        }
+    }
+}

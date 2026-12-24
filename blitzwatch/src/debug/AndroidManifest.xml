@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <!-- 保留 IDE 预览支持，调试包同样只导出主界面。 -->
+        <activity android:name="androidx.compose.ui.tooling.PreviewActivity" tools:node="remove" />
+    </application>
+</manifest>
