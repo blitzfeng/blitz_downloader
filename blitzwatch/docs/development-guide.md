@@ -51,6 +51,10 @@ P0.1 交给 `blitzwatch-foundation` 实施会话。允许修改东看看外壳�
 
 `blitzwatch-cloud-contract` 按[任务清单](../../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/tasks.md)实施。可修改必要的 Gradle 配置、公共协议模块、下载器云端协议适配、东看看只读入口及对应测试和本变更交接材料。三方复用原始 v1 样例，网页只做回归。主会话复核格式兼容、损坏数据拒绝、私有边界和两端构建。本阶段无需设备或真实网盘。后续连接、入库和播放另行派发。
 
+## P0.3 派发内容
+
+`blitzwatch-vehicle-playback-probe` 按[任务清单](../../openspec/changes/blitzwatch-vehicle-playback-probe/tasks.md)实施。可修改东看看及必要版本目录、测试与[实车验证表](steering-wheel.md)，公共样式如需调整先协调。测试版样片只读取仓库现有合成素材。测试仅定向到主会话指定的专用模拟器，实车验证单独记录。主会话复核标准媒体键、控制器、前后台、方向与正式包隔离情况。
+
 ## 交接记录格式
 
 | 字段 | 内容 |

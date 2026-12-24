@@ -4,7 +4,8 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1、P0.2 已归档并集成本地 `master`。P0.3 尚未派发。
+- **阶段**　P0.1、P0.2 已归档并集成本地 `master`。P0.3 已完成规划，待派发。
+- **P0.3**　[提案](../../openspec/changes/blitzwatch-vehicle-playback-probe/proposal.md) · [车机播放规范](../../openspec/changes/blitzwatch-vehicle-playback-probe/specs/blitzwatch-vehicle-playback/spec.md) · [技术设计](../../openspec/changes/blitzwatch-vehicle-playback-probe/design.md) · [任务](../../openspec/changes/blitzwatch-vehicle-playback-probe/tasks.md)。覆盖 A01、A15 的部分场景，物理旋转与真实按键待上车验证。
 - **P0.2 基线**　`b2dd806`。实施会话 `01a2a782-dd7c-7362-a11a-863220c028b0` 使用独立工作树 `a3c7/BlitzDownloader` 和分支 `bw/p0-2-cloud-contract`。
 - **P0.2**　[提案](../../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/proposal.md) · [公开协议规范](../../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/specs/cloud-catalog-v1/spec.md) · [技术设计](../../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/design.md) · [任务](../../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/tasks.md)。实施任务 **14 / 14**。交付 `657c8d2`，详见[验收报告](verification/p0.2/README.md)。本地字节校验及视频候选读取已验证，实际网盘连接与入库仍待后续实施。
 - **P0.1 基线**　`3ba3920`。实施会话 `01a2a757-8a23-7c82-a822-518db4684cda` 使用独立工作树 `6c2a/BlitzDownloader` 和分支 `bw/p0-1-foundation`。
@@ -19,7 +20,7 @@
 | --- | --- | --- | --- | --- | --- |
 | P0.1 | 工程与设计系统 | 已归档 | `blitzwatch-foundation` | `01a2a757` / `bw/p0-1-foundation` | `8ff442a` · [验收通过](verification/p0.1/README.md) |
 | P0.2 | 公共 v1 协议 | 已归档 | `blitzwatch-cloud-contract` | `01a2a782` / `bw/p0-2-cloud-contract` | `657c8d2` · [验收通过](verification/p0.2/README.md) |
-| P0.3 | 旋转、按键、样片验证 | 待规划 | — | — | — |
+| P0.3 | 旋转、按键、样片验证 | 待实施 | `blitzwatch-vehicle-playback-probe` | — | — |
 | P1.1 | OpenList 手动配置 | 待规划 | — | — | — |
 | P1.2 | Room 视频库 | 待规划 | — | — | — |
 | P2.1 | 双端首页 | 待规划 | — | — | — |
