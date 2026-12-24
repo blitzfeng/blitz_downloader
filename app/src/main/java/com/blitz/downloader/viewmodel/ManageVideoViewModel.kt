@@ -1,10 +1,12 @@
 package com.blitz.downloader.viewmodel
 
+import com.blitz.downloader.data.applyUniform
+import com.blitz.downloader.model.AttributionEdit
+
 import com.blitz.downloader.cloud.videoKey
 import com.blitz.downloader.cloud.CLOUD_SOURCE
 
 import android.app.Application
-import androidx.room.withTransaction
 import com.blitz.downloader.model.PreferenceJudgment
 import com.blitz.downloader.model.PreferenceSource
 import androidx.lifecycle.viewModelScope
@@ -146,6 +148,7 @@ class ManageVideoViewModel(app: Application) : ManageTabViewModel(app) {
         evaluated: List<String> = emptyList(), replacements: List<String> = emptyList(),
         thresholdBelowTags: List<String> = emptyList(),
         thresholdPositiveTag: String? = null,
+        attribution:AttributionEdit?=null,
     ) {
         viewModelScope.launch {
             tagRepo.withTagEdits {
@@ -173,7 +176,7 @@ class ManageVideoViewModel(app: Application) : ManageTabViewModel(app) {
                     }
                 }
                 tagRepo.setTagsAsUserEdit(awemeId, tags, decisions, aiAnalysisId,
-                    thresholdBelowTags = thresholdBelowTags, thresholdPositiveTag = thresholdPositiveTag)
+                    thresholdBelowTags = thresholdBelowTags, thresholdPositiveTag = thresholdPositiveTag, attribution=attribution)
                 if (aiAnalysisId != null) {
                     val confirmedTagIds = tagRepo.getAvailableTagEntities()
                         .filter { it.tagName in tags }
@@ -182,6 +185,7 @@ class ManageVideoViewModel(app: Application) : ManageTabViewModel(app) {
                 }
             }
             applyTagsToItem(awemeId, tags)
+            if(filters.attribution!=null) refresh()
         }
     }
 
@@ -190,14 +194,17 @@ class ManageVideoViewModel(app: Application) : ManageTabViewModel(app) {
      *
      * 同样走用户编辑入口 `addTagsAsUserEdit`，理由见 [applyTagsToVideo]。
      */
-    fun addTagsToVideos(awemeIds: List<String>, tags: List<String>) {
-        if (awemeIds.isEmpty() || tags.isEmpty()) return
+    fun addTagsToVideos(awemeIds: List<String>, tags: List<String>,edit:AttributionEdit?=null) {
+        if (awemeIds.isEmpty() || tags.isEmpty() && edit==null) return
         viewModelScope.launch {
             val tagsMap = withContext(Dispatchers.IO) {
-                tagRepo.addTagsAsUserEdit(awemeIds, tags)
-                tagRepo.getTagsMapForVideos(awemeIds)
+                com.blitz.downloader.BlitzApp.instance.database.applyUniform(awemeIds,tags,edit,tagRepo)
+                val rows=mutableMapOf<String,List<String>>()
+                awemeIds.chunked(400).forEach { rows.putAll(tagRepo.getTagsMapForVideos(it)) }
+                awemeIds.associateWith { rows[it].orEmpty() }
             }
             applyTagsToItems(tagsMap)
+            if(filters.attribution!=null) refresh()
             emit(ManageTabEvent.TagsApplied(awemeIds.size))
         }
     }

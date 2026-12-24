@@ -42,7 +42,7 @@ internal class RuleUpdates(private val repo: AiPreferenceRepository) {
             .map { "${it.title} · ${it.clip.id.takeLast(6)}" }
         val ready = row != null && option?.plan != null && plan.pictureModel != null &&
             videos.roles.containsAll(listOf("upper","lower"))
-        val key = PreferenceJson.hash(PreferenceJson.encode(listOf(tag,row?.hash,row?.reference,plan.pictureModel,
+        val key = PreferenceJson.hash(PreferenceJson.encode(listOf("contrast-v1",tag,row?.hash,row?.reference,plan.pictureModel,
             row?.owner,plan.common,sources.map { listOf(it.node,it.edit,it.plan.clips) })))
         val previous = if (ready) existing(key) else null
         // 只复用真正看过同一批静态画面的节点，避免连续重写时把模型推测反复当成观察。
@@ -74,7 +74,7 @@ internal class RuleUpdates(private val repo: AiPreferenceRepository) {
         if (!synthesis.valid(plan,tag,false) || synthesis.results(plan) == null) return null
         val pair = repo.videos.pair(tag,false)
         val threshold = db.tagThresholdDao()
-        val hash = thresholdReferenceHash(threshold.examples(tag),threshold.references(tag))
+        val hash = db.referenceHash(threshold.examples(tag),threshold.references(tag))
         if (repo.manifest(p.manifestJson)?.thresholdReferenceHashes?.get(tag) != hash) return null
         fun body(profile: AiPreferenceRuleProfileEntity): String? {
             val rule = repo.rules(profile).singleOrNull() ?: return null

@@ -59,11 +59,13 @@ internal object ThresholdReviewQueue {
         val group = sent.thresholds.first { it.ordinaryTagId==first.tagId }
         val question = items.joinToString("\n") { item ->
             val name = sent.thresholds.first { it.ordinaryTagId==item.tagId }.ordinaryTagName
-            "$name · ${item.reason} · 待核实：${item.missing} · 当前帧 ${item.frames.joinToString()}"
+            val issue = item.missing.takeIf { it.isNotBlank() }?.let { " · 待核实：$it" }.orEmpty()
+            "$name · ${relativeScore(item.score)} · ${item.reason}$issue · 当前帧 ${item.frames.joinToString()}"
         }
-        val validMode = mode.auto && VideoSettings.mode(c).token==mode.token
+        val useVideo = first.kind=="dynamic" && mode.auto
+        val validMode = useVideo && VideoSettings.mode(c).token==mode.token
         val row = ThresholdVideoCheck(id,video,batch,group.ordinaryTagId,group.ordinaryTagName,source,
-            mode.auto,false,if (validMode) "排队中" else "请人工判断",question)
+            useVideo,false,if (validMode) "排队中" else "请人工判断",question)
         if (!reserve(db,row,mode.limit)) return
         val dao = db.thresholdVideoDao()
         val videos = ThresholdVideos(c,db)

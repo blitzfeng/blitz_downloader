@@ -49,7 +49,7 @@ internal object DiagnosticStorage {
         require(wire.isNotEmpty())
         val history = request.multimodalEvidenceSamples.mapNotNull { it.evidenceImage }
         val openAi = provider == "openai"
-        val threshold = (if (openAi) request.thresholds.sortedBy { it.ordinaryTagId } else request.thresholds)
+        val threshold = (if (openAi) request.thresholds.sortedBy { if (it.ordinaryTagId>0) it.ordinaryTagId else Long.MAX_VALUE } else request.thresholds)
             .flatMap { t -> t.labelledFrames().map { it.second } }
         val images = (if (openAi) threshold + history else history + threshold) + request.coverImage + request.keyFrames
         val refs = history.size + threshold.size

@@ -77,6 +77,7 @@ data class TagSuggestionRequest(
     val categoryOnlyGroups: List<TagWordEntry> = emptyList(),
     val thresholds: List<TagThresholdSuggestion> = emptyList(),
     val commonThresholdRules: String? = null,
+    val compositeMode: Int = 0,
     val focusIds: List<Long> = emptyList(),
     @Transient val onOpenAiUsage: ((OpenAiUsage) -> Unit)? = null,
     @Transient val capture: ((List<WirePart>, String) -> Unit)? = null,
@@ -112,6 +113,7 @@ data class TagCandidate(
     val changeReason: String = "",
     val coexistingTagIds: List<Long> = emptyList(),
     val thresholdTagId: Long? = null,
+    val compositeDecision: Boolean = false,
 )
 
 /** 一次 AI 建议标签请求的完整输出。 */
@@ -119,10 +121,12 @@ data class TagSuggestionResponse(
     val visualFeatureProfile: VisualFeatureProfile,
     val candidates: List<TagCandidate>,
     val diagnostics: LlmResponseDiagnostics? = null,
+    val composite: com.blitz.downloader.llm.providers.CompositeResult? = null,
     val borderlineThresholds: List<Borderline> = emptyList(),
 )
 
-data class Borderline(val tagId: Long, val reason: String, val missing: String, val frames: List<Int>)
+data class Borderline(val tagId: Long, val reason: String, val missing: String, val frames: List<Int>,
+    val score: Int? = null, val kind: String = "legacy")
 
 /** 生成个人偏好摘要的输入：最近一批已确认的反馈样例（纯文本，不带图片）。 */
 data class PreferenceSummaryRequest(val recentSamples: List<FewShotExample>)

@@ -4,14 +4,21 @@
     android:layout_height="match_parent"
     android:orientation="vertical">
 
-    <!-- 标签过滤栏（水平横向 RecyclerView） -->
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/rvTagFilter"
-        android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:background="?android:attr/colorBackground"
-        android:clipToPadding="false"
-        android:paddingHorizontal="4dp" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvTagFilter"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="48dp"
+            android:background="?android:attr/colorBackground"
+            android:clipToPadding="false"
+            android:paddingHorizontal="4dp" />
+        <androidx.compose.ui.platform.ComposeView
+            android:id="@+id/attributionFilter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+    </LinearLayout>
 
     <!--
         作者筛选后的「高频标签」快捷筛选块，默认隐藏；只在有作者筛选且该作者有高频标签时显示

@@ -941,8 +941,8 @@ class CloudDeviceTest {
             assertTrue(runCatching { fullDisk.prepare(pub,latest,false,null) }.exceptionOrNull() is Problem)
             val wrong = File(dir,"wrong.db")
             plan.database!!.copyTo(wrong)
-            SQLiteDatabase.openDatabase(wrong.path,null,SQLiteDatabase.OPEN_READWRITE).use { it.version = 44 }
-            assertTrue(runCatching { wrong.verifyV43() }.exceptionOrNull() is Problem)
+            SQLiteDatabase.openDatabase(wrong.path,null,SQLiteDatabase.OPEN_READWRITE).use { it.version = 47 }
+            assertTrue(runCatching { wrong.verifyCloudDatabase() }.exceptionOrNull() is Problem)
             val remote = "/dav/" + pub.base + latest.commit.restore!!.path
             val original = memory.data.getValue(remote)
             memory.data[remote] = original.copyOf(original.size-1)
@@ -971,15 +971,15 @@ class CloudDeviceTest {
             val prepared = restore.prepare(pub,latest,true,RecoveryKey.parse(key.export()))
             assertEquals(1,prepared.conflicts)
             assertFalse(prepared.database!!.readBytes().decodeToString().contains("fixture-secret"))
-            val info = prepared.database.verifyV43()
+            val info = prepared.database.verifyCloudDatabase()
             assertEquals(3L,info.counts["downloaded_videos"])
             db.videoTagDao().deleteAllForVideo("v")
             restore.apply(prepared)
             assertEquals("existing",target.local(video).readText())
             assertTrue(DiagnosticStorage.archive(app).open(uuid,"v").issues.isEmpty())
-            assertTrue(restore.rollback.verifyV43().counts["video_tags"] == 0L)
+            assertTrue(restore.rollback.verifyCloudDatabase().counts["video_tags"] == 0L)
             val installed = app.getDatabasePath(AppDatabase.DB_NAME)
-            installed.verifyV43()
+            installed.verifyCloudDatabase()
             SQLiteDatabase.openDatabase(installed.path,null,SQLiteDatabase.OPEN_READONLY).use { sql ->
                 assertEquals("旅行",sql.rows("SELECT tagName FROM video_tags") { getString(0) }.single())
                 val path = sql.rows("SELECT filePath FROM downloaded_videos WHERE watched=1 AND exportCount=2") { getString(0) }.single()
@@ -1018,7 +1018,7 @@ class CloudReceiverTest {
         assertEquals(0,plan.missing)
         restore.apply(plan)
         val installed = app.getDatabasePath(AppDatabase.DB_NAME)
-        assertEquals(3L,installed.verifyV43().counts["downloaded_videos"])
+        assertEquals(3L,installed.verifyCloudDatabase().counts["downloaded_videos"])
         SQLiteDatabase.openDatabase(installed.path,null,SQLiteDatabase.OPEN_READONLY).use { sql ->
             val uuid = sql.rows("SELECT analysisUuid FROM video_ai_analysis") { getString(0) }.single()
             assertTrue(DiagnosticStorage.archive(app).open(uuid,"v").issues.isEmpty())

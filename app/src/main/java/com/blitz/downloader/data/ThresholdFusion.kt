@@ -18,11 +18,14 @@ internal data class FusionInput(
     val scope get() = listOf(tag,modifier).sorted()
     val sources get() = listOf("pictures:$pictures","video:$video")
     val hash get() = PreferenceJson.hash(PreferenceJson.encode(this))
-    fun request() = PreferenceLearningRequest(PreferenceJson.encode(linkedMapOf(
+    fun request(reports: Map<String,AestheticAnalysis> = emptyMap()) = PreferenceLearningRequest(PreferenceJson.encode(linkedMapOf(
         "ordinaryTagId" to tag, "modifierTagId" to modifier, "definition" to definition,
         "commonRules" to common, "刚达标" to ThresholdBasis.describe(upper), "略低" to ThresholdBasis.describe(lower),
-        "P" to pictureText, "V" to videoText
-    )),merging=true,thresholdFusion=true)
+        "P" to pictureText, "V" to videoText, "sourceAnalysis" to reports.takeIf { it.isNotEmpty() }
+    )),merging=true,thresholdFusion=true,commonRules=common,
+        evidenceLabels=mapOf("P" to "图文","V" to "视频综合"),
+        explicitSources=if (listOf(upper,lower).any { ThresholdBasis.mode(it) == ThresholdBasis.SPECIFIC }) setOf("P","V")
+            else reports.filterValues { report -> report.inferences.any { it.level == "explicit" } }.keys)
 
     fun checked(rules: List<PreferenceRule>): PreferenceRule? {
         val rule = rules.singleOrNull() ?: return null
@@ -105,7 +108,7 @@ internal class ThresholdFusion(private val repo: AiPreferenceRepository) {
                 repo.manifest(it.manifestJson)?.unit?.kind == StudyKind.FUSION && load(it.runId) == input }) {
                 "本组已在融合队列中"
             }
-            val tags = db.tagDao().getAllEntities()
+            val tags = db.tagDao().getAllEntities().withCompositeScopes()
             val name = tags.first { it.id == input.tag }.tagName
             val id = UUID.randomUUID().toString()
             val unit = StudyUnit(StudyKind.FUSION,id,"fusion:${input.tag}","融合规则 · $name × 夯",input.tag,owner=option.owner)

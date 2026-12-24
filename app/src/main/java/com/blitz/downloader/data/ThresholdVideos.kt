@@ -1,5 +1,7 @@
 package com.blitz.downloader.data
 
+import com.blitz.downloader.model.CompositeScope
+
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import androidx.room.withTransaction
@@ -52,7 +54,7 @@ internal data class VideoOption(
             extra.map { base.copy(single=it) }
     }
 }
-internal data class VideoMode(val token: String, val limit: Int) {
+internal data class VideoMode(val token: String, val limit: Int, val radius: Int = 1, val composite:Int=0) {
     val auto get() = token.isNotEmpty()
 }
 
@@ -74,7 +76,8 @@ internal object VideoSettings {
         val owner = permission(c)
         val enabled = owner.isNotEmpty() && p.getString("grant", null) == owner
         return VideoMode(if (enabled) p.getString("token",null).orEmpty() else "",
-            p.getInt("limit",3).coerceIn(1,100))
+            p.getInt("limit",3).coerceIn(1,100),p.getInt("reviewRadius",1).coerceIn(0,2),
+            p.getInt("composite",0).coerceIn(0,2))
     }
     fun set(c: Context, on: Boolean, limit: Int) {
         prefs(c).edit().putString("grant", if (on) permission(c) else "")
@@ -120,13 +123,13 @@ internal class ThresholdVideos(private val c: Context, private val db: AppDataba
 
     suspend fun pair(tag: Long, fresh: Boolean = true): VideoPair {
         val tags = db.tagDao().getAllEntities().filter { it.enableAi && !it.categoryOnly && it.id > 0 }
-        val normal = tags.find { it.id == tag } ?: invalid("普通标签未启用")
+        val normal = if(CompositeScope.isGroup(tag)) tags.resolveGroup(tag) else tags.find { it.id == tag } ?: invalid("普通标签未启用")
         val modifier = tags.find { it.tagName == ThresholdComparison.MODIFIER } ?: invalid("夯标签未启用")
         val samples = db.tagThresholdDao().examples(tag) ?: invalid("尚未配置主样例")
         suspend fun side(title: String, id: String, reason: String): Clip {
-            if (normal.tagName !in db.videoTagDao().getTagsForVideo(id)) invalid("$title · 缺少「${normal.tagName}」标签")
+            if (!CompositeScope.isGroup(tag) && normal.tagName !in db.videoTagDao().getTagsForVideo(id)) invalid("$title · 缺少「${normal.tagName}」标签")
 
-            return try { clip(id, reason, fresh) }
+            return try { clip(id, db.annotatedReason(tag,id,reason), fresh) }
             catch (e: VideoFailure) { invalid("$title · ${e.detail}") }
         }
         val upper = side("刚达标",samples.upperVideoId,samples.upperReason)
@@ -147,14 +150,14 @@ internal class ThresholdVideos(private val c: Context, private val db: AppDataba
     }
 
     suspend fun options(excluded: Set<Long>, onlyTag: Long? = null) = withContext(Dispatchers.IO) {
-        val names = db.tagDao().getAllEntities().associate { it.id to it.tagName }
+        val names = db.tagDao().getAllEntities().withCompositeScopes().associate { it.id to it.tagName }
         val token = VideoSettings.permission(c)
         db.tagThresholdDao().allExamples().filter { onlyTag == null || it.tagId == onlyTag }.map { sample ->
             val name = names[sample.tagId] ?: "未知标签"
             try {
                 if (token.isEmpty()) invalid("请启用 AI 并配置 OpenAI")
                 val value = pair(sample.tagId)
-                if (value.scope.any { it in excluded }) invalid("本次学习已排除该组合的标签")
+                if (value.scope.any { it in excluded } || CompositeScope.lead(sample.tagId) in excluded) invalid("本次学习已排除该组合的标签")
                 val key = VideoSettings.key(c)
                 val extra = mutableListOf<VideoSample>()
                 val errors = mutableListOf<String>()
@@ -189,7 +192,7 @@ internal class ThresholdVideos(private val c: Context, private val db: AppDataba
             val fingerprints = AiPreferenceCases.tagFingerprints(db.tagDao().getAllEntities()).filterKeys { it in scope }
             val threshold = db.tagThresholdDao()
             val references = selected.map { it.pair.tag }.distinct().associateWith { tag ->
-                thresholdReferenceHash(threshold.examples(tag), threshold.references(tag))
+                db.referenceHash(threshold.examples(tag), threshold.references(tag))
             }
             val confirmed = manifest.copy(tags = fingerprints + manifest.tags,
                 thresholdReferenceHashes = references + manifest.thresholdReferenceHashes.orEmpty())
@@ -204,9 +207,9 @@ internal class ThresholdVideos(private val c: Context, private val db: AppDataba
     }
 
     private suspend fun additional(pair: VideoPair, row: TagThresholdLearningExample, fresh: Boolean = true): VideoSample {
-        if (row.tagId != pair.tag || pair.name !in db.videoTagDao().getTagsForVideo(row.videoId))
+        if (row.tagId != pair.tag || !CompositeScope.isGroup(pair.tag) && pair.name !in db.videoTagDao().getTagsForVideo(row.videoId))
             invalid("缺少普通标签")
-        return VideoSample(row.kind,clip(row.videoId,row.reason,fresh))
+        return VideoSample(row.kind,clip(row.videoId,db.annotatedReason(pair.tag,row.videoId,row.reason),fresh))
     }
 
     suspend fun sample(pair: VideoPair, id: String, fresh: Boolean = false,

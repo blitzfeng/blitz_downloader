@@ -52,6 +52,7 @@ data class StudyUnit(
     val visualHash: String? = null,
     val pictureSource: Long? = null,
     val updateKey: String? = null,
+    val corrections:Map<Long,String>?=null,
 )
 
 data class PreferenceManifest(
@@ -69,6 +70,25 @@ data class PreferenceManifest(
     val replacedSlots: Set<String>? = null,
 )
 
+/** 随学习版本保存。日常请求和人工编辑只读取 PreferenceRule.content。 */
+data class AestheticAnalysis(
+    val comparison: String,
+    val shared: String,
+    val combinations: String,
+    val inferences: List<AestheticInference>,
+    val limits: String,
+    val warning: String? = null,
+    val visualCount: Int = 0,
+)
+
+data class AestheticInference(
+    val level: String,
+    val claim: String,
+    val evidence: String,
+    val counterexample: String,
+    val sources: List<String>,
+)
+
 data class PreferenceRule(
     val scope: String,
     val tagIds: List<Long>,
@@ -80,6 +100,7 @@ data class PreferenceRule(
     val sourceNodeIds: List<String>,
     val representativeCaseIds: List<String>,
     val insufficientEvidence: Boolean,
+    val analysis: AestheticAnalysis? = null,
 ) {
     val scopeKey: String get() = "$scope:${tagIds.joinToString(",")}"
     val content: PreferenceRuleContent get() = PreferenceRuleContent(

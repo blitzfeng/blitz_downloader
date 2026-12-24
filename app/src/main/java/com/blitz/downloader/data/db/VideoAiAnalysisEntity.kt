@@ -34,6 +34,9 @@ data class VideoAiAnalysisEntity(
     @ColumnInfo(defaultValue = "NULL") val examinedThresholdTagId: Long? = null,
     @ColumnInfo(defaultValue = "''") val examinedThresholdTagIds: String = "",
     val analysisUuid: String? = null,
+    // 旧初判不补分。初判快照与最终人工判断分开写入。
+    val thresholdAudit: String? = null,
+    val thresholdChoice: String? = null,
 )
 
 internal fun VideoAiAnalysisEntity.thresholdScopeIds(): Set<Long> =

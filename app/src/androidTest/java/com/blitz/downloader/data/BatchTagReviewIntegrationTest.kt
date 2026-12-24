@@ -95,7 +95,7 @@ class BatchTagReviewIntegrationTest {
         db.tagDao().updateEnableAi("review-b", false)
     }
 
-    @Test fun manualModifierUsesOneOrExplicitlySelectedAttribution() {
+    @Test fun manualModifierLetsUserChooseExplicitAttribution() {
         seed()
         runBlocking {
             db.tagDao().insert(TagEntity("夯", id = 903))
@@ -116,20 +116,66 @@ class BatchTagReviewIntegrationTest {
         }
 
         editVideo("failure")
-        compose.onNodeWithText("归因为「颜值」").assertExists()
+        compose.onNodeWithText("夯归因",substring=true).performClick()
+        compose.onNodeWithText("单属性").performClick()
+        compose.onNodeWithTag("attribution_member_904").performClick()
+        compose.onNodeWithText("应用").performClick()
+        compose.onNodeWithText("单属性 · 颜值",substring=true).assertExists()
         compose.onNodeWithText("保存").performClick()
         compose.waitUntil(10_000) { vm.uiState.value.thresholdAttributions["failure"] == 904L }
 
         editVideo("empty")
-        compose.onNodeWithText("选择夯的归因").assertExists()
-        compose.onNodeWithTag("review_attribution_review-b").performClick()
-        compose.onNodeWithText("归因为「review-b」").assertExists()
+        compose.onNodeWithText("夯归因",substring=true).performClick()
+        compose.onNodeWithText("单属性").performClick()
+        compose.onNodeWithTag("attribution_member_902").performClick()
+        compose.onNodeWithText("应用").performClick()
+        compose.onNodeWithText("单属性 · review-b",substring=true).assertExists()
         compose.onNodeWithText("保存").performClick()
         compose.waitUntil(10_000) { vm.uiState.value.thresholdAttributions["empty"] == 902L }
         runBlocking {
             assertTrue(db.tagThresholdDao().judgment(904, "failure")!!.positive)
             assertTrue(db.tagThresholdDao().judgment(902, "empty")!!.positive)
             assertNull(db.tagThresholdDao().judgment(904, "empty"))
+        }
+    }
+
+    @Test fun nearPositiveRequiresConfirmationAndSupportsOverallFeedbackAndUndo() {
+        seed()
+        val id=runBlocking {
+            db.tagDao().insert(TagEntity("夯",id=903))
+            BlitzApp.instance.videoTagRepository.addTag("success","review-a")
+            val item=db.batchAnalysisDao().items("session").first { it.awemeId=="success" }
+            val audit=com.blitz.downloader.llm.providers.BorderlineProtocol.evaluate(
+                listOf(com.blitz.downloader.llm.Borderline(901,"相当","审美",listOf(0),0,"aesthetic")),
+                mapOf(901L to "review-a"),903,setOf(901L),listOf(TagCandidate(903,.8f,thresholdTagId=901)),1,1)
+            val result=db.videoAiAnalysisDao().insert(VideoAiAnalysisEntity(
+                awemeId="success",provider="openai",model="fixture",profileVersion=1,
+                suggestedTagIds=SuggestedTagCodec.encode(listOf(TagCandidate(903,.8f,changeReason="接近",thresholdTagId=901))),
+                succeeded=true,createdAtMillis=2,examinedThresholdTagIds="901",
+                thresholdAudit=com.blitz.downloader.model.PreferenceJson.encode(audit)))
+            db.thresholdVideoDao().insert(com.blitz.downloader.data.db.ThresholdVideoCheck(result,"success","session",901,
+                "review-a","",false,false,"请人工判断","接近"))
+            db.batchAnalysisDao().saveItems(listOf(item.copy(analysisId=result,suggestedTags="夯")))
+            db.aiTagSuggestionPendingDao().upsert(AiTagSuggestionPendingEntity("success",result,"夯",2))
+            result
+        }
+        open()
+        assertTrue(vm.uiState.value.groups.single { it.tagName=="夯" }.selectedAwemeIds.isEmpty())
+        compose.onNodeWithTag("review_list").performScrollToNode(hasText("整体审美未达标"))
+        compose.onNodeWithText("整体审美未达标").performClick()
+        compose.waitUntil(10000) { vm.uiState.value.thresholdBelowNotes["success"]!=null }
+        assertNull(runBlocking { db.tagThresholdDao().judgment(901,"success") })
+        act { it.confirmGroup("夯") }
+        runBlocking {
+            assertEquals(com.blitz.downloader.model.ThresholdBasis.OVERALL_VALUE,db.tagThresholdDao().judgment(901,"success")?.reason)
+            assertEquals("略低",db.thresholdVideoDao().get(id)?.decision)
+            assertNotNull(db.videoAiAnalysisDao().getById(id)?.thresholdChoice)
+        }
+        act { it.undoGroup("夯") }
+        runBlocking {
+            assertNull(db.tagThresholdDao().judgment(901,"success"))
+            assertNull(db.videoAiAnalysisDao().getById(id)?.thresholdChoice)
+            assertEquals("",db.thresholdVideoDao().get(id)?.decision)
         }
     }
 

@@ -17,7 +17,7 @@ internal class PreferenceVersionSources(private val db: AppDatabase, private val
         val pairs = dao.allExamples().associateBy { it.tagId }
         val references = dao.allReferences().groupBy { it.tagId }
         return (pairs.keys + references.keys).associateWith { id ->
-            thresholdReferenceHash(pairs[id], references[id].orEmpty())
+            db.referenceHash(pairs[id], references[id].orEmpty())
         }
     }
 

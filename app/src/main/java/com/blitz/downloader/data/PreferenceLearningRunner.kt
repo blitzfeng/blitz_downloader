@@ -74,7 +74,7 @@ internal class PreferenceLearningRunner(
             if (sources.unit?.kind == StudyKind.PICTURES) {
                 val tag = sources.unit.tag ?: throw Stale()
                 val dao = db.tagThresholdDao()
-                if (thresholdReferenceHash(dao.examples(tag),dao.references(tag)) != sources.thresholdReferenceHashes?.get(tag))
+                if (db.referenceHash(dao.examples(tag),dao.references(tag)) != sources.thresholdReferenceHashes?.get(tag))
                     throw Stale()
             }
             val configured = providerResolver()
@@ -87,7 +87,7 @@ internal class PreferenceLearningRunner(
         suspend fun checkpoint(
             node: AiPreferenceNodeEntity,
             stage: String,
-            request: () -> PreferenceLearningRequest,
+            request: suspend () -> PreferenceLearningRequest,
             derive: (List<PreferenceRule>) -> Checkpoint,
         ): Checkpoint {
             currentCoroutineContext().ensureActive()
@@ -194,7 +194,22 @@ internal class PreferenceLearningRunner(
                 ?: AiPreferenceNodeEntity(key,id,"THRESHOLD_BATCH",PreferenceJson.hash(hash),hash,"[]","PENDING",null,null)
         }
 
-        suspend fun combine(root: AiPreferenceNodeEntity, leaves: List<Derived>, common: String): Derived {
+        suspend fun PreferenceLearningRequest.enhance(input: SynthesisPlan?): PreferenceLearningRequest {
+            val preview = input?.visual ?: return this
+            val tag = input.sources.first().plan.pair.tag
+            if (!VideoSynthesis(repository).valid(input,tag,true)) throw Stale()
+            val (actual,images) = try { StudyPlanner(repository).visualLesson(tag,input) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { throw Failed("增强门槛图不可用，请检查选图后重新预览或改用文字提炼") }
+            if (actual != preview) throw Stale()
+            return copy(images=if (!thresholdRollup) images else images.map { (caption,image) ->
+                val batch = sampleKeys?.entries?.firstOrNull { image.source in it.value }?.key ?: throw Stale()
+                "$batch · $caption" to image
+            })
+        }
+
+        suspend fun combine(root: AiPreferenceNodeEntity, leaves: List<Derived>, common: String,
+                            synthesis: SynthesisPlan? = null, anchors: Map<String,Map<String,String>> = emptyMap()): Derived {
             var level = leaves
             var depth = 0
             while (level.size > 1) {
@@ -202,11 +217,22 @@ internal class PreferenceLearningRunner(
                 level = groups.mapIndexed { index, rows ->
                     if (rows.size == 1) return@mapIndexed rows.single()
                     val scope = rows.first().rule.tagIds
-                    val summaries = rows.mapIndexed { i,d -> "S${i+1}" to d.rule.body }.toMap()
+                    val summaries = rows.mapIndexed { i,d ->
+                        "S${i+1}" to (d.rule.analysis?.let { mapOf("rule" to d.rule.body,"analysis" to it) } ?: d.rule.body)
+                    }.toMap()
                     val text = PreferenceJson.encode(mapOf("tagIds" to scope, "commonRules" to common,
-                        "type" to if (root.stage == "PICTURES") "图文" else "视频动态", "sources" to summaries))
+                        "type" to if (root.stage == "PICTURES") "图文" else "视频动态", "sources" to summaries,
+                        "definition" to synthesis?.sources?.first()?.plan?.pair?.definition,
+                        "主样例原始观察（已计入各批，不重复计票）" to anchors.takeIf { groups.size == 1 && it.isNotEmpty() }))
                     val target = if (groups.size == 1) root else child("aggregate-$depth-$index",PreferenceJson.hash(text))
-                    checkpoint(target,"MERGING",{ PreferenceLearningRequest(text,merging=true,thresholdRollup=true) }) { rules ->
+                    checkpoint(target,"MERGING",{ PreferenceLearningRequest(text,merging=true,thresholdRollup=true,
+                        partialVideo=groups.size > 1 && root.stage == "VIDEO_SYNTHESIS",
+                        commonRules=common, evidenceLabels=summaries.keys.associateWith { "批次 $it" },
+                        explicitSources=rows.mapIndexedNotNull { i,d ->
+                            if (d.rule.analysis?.inferences?.any { it.level == "explicit" } == true) "S${i+1}" else null
+                        }.toSet(),
+                        sampleKeys=rows.mapIndexed { i,d -> "S${i+1}" to d.caseIds.toSet() }.toMap())
+                            .enhance(synthesis.takeIf { groups.size == 1 }) }) { rules ->
                         val rule = rules.singleOrNull()
                         if (rule == null || rule.scope != "threshold" || rule.tagIds != scope ||
                             rule.sourceNodeIds.toSet() != summaries.keys || rule.representativeCaseIds.isNotEmpty())
@@ -239,7 +265,12 @@ internal class PreferenceLearningRunner(
                 val node = dao.node("$id-fusion") ?: throw Stale()
                 suspend fun matching() = if (unit.updateKey == null) fusion.valid(input) else updates.sources(unit) == input
                 if (unit.tag != input.tag || !matching()) throw Stale()
-                val result = checkpoint(node,"MERGING",input::request) { rules ->
+                val reports = mapOf("P" to input.pictures,"V" to input.video).mapNotNull { (key,version) ->
+                    val profile = dao.profile(version) ?: throw Stale()
+                    val original = repository.rules(profile).singleOrNull { it.scope == "threshold" && it.tagIds == input.scope }
+                    original?.analysis?.takeIf { repository.overrides(profile)[original.scopeKey]?.body == null }?.let { key to it }
+                }.toMap()
+                val result = checkpoint(node,"MERGING",{ input.request(reports) }) { rules ->
                     val rule = input.checked(rules) ?: throw Failed("融合规则必须对应当前组合并引用图文和视频两项来源")
                     Checkpoint(emptyList(),listOf(Derived(rule,emptyList(),emptyList())))
                 }
@@ -266,12 +297,12 @@ internal class PreferenceLearningRunner(
                     val part = input.copy(sources=indices.map(input.sources::get))
                     val target = if (partial) child("video-text-$i",PreferenceJson.hash(PreferenceJson.encode(part))) else node
                     val request = part.request(indices.map(findings::get)).copy(partialVideo=partial)
-                    checkpoint(target,"MERGING",{ request }) { rules ->
+                    checkpoint(target,"MERGING",{ if (partial) request else request.enhance(input) }) { rules ->
                         val result = part.checked(rules,partial) ?: throw Failed("需要一条本标签的综合规则，并完整引用本组来源编号")
                         Checkpoint(part.ids,listOf(Derived(result,part.ids,part.ids)))
                     }.derived.single()
                 }
-                val merged = combine(node,leaves,input.common).rule
+                val merged = combine(node,leaves,input.common,input,input.anchors(findings)).rule
                 val rule = merged.copy(representativeCaseIds=input.ids,
                     insufficientEvidence=merged.insufficientEvidence || !input.roles.containsAll(listOf("upper","lower")))
                 if (!synthesis.valid(input,unit.tag,true)) throw Stale()
@@ -312,9 +343,21 @@ internal class PreferenceLearningRunner(
                         val stored = PreferenceJson.decode<Checkpoint>(old.outputJson.orEmpty()) ?: throw Stale()
                         val priorRule = stored.derived.singleOrNull()?.rule ?: throw Stale()
                         if (stored.cases != ids || priorRule.tagIds != scope) throw Stale()
-                        priorRule.body
+                        priorRule.analysis?.let { PreferenceJson.encode(mapOf("body" to priorRule.body,"analysis" to it)) }
+                            ?: priorRule.body
                     }
-                    checkpoint(target,"RUNNING",{ lesson.request(target.nodeId,prior) }) { rules ->
+                    val feedback=unit.corrections.orEmpty()
+                    if(feedback.isNotEmpty() && index==0) {
+                        val current=db.corrections(manifest.excludedTagIds.orEmpty(),checkNotNull(unit.tag))
+                        if(feedback.any { current[it.key]!=it.value }) throw Stale()
+                    }
+                    checkpoint(target,"RUNNING",{
+                        val request=lesson.request(target.nodeId,prior)
+                        if(feedback.isEmpty() || index!=0) request else {
+                            request.copy(input=request.input+"\n人工综合纠偏（仅作为判断差异，主次调整不表示单项达标，不可推定未观察事实）\n"+
+                                PreferenceJson.encode(feedback.values))
+                        }
+                    }) { rules ->
                         val rule = rules.singleOrNull()
                         if (rule == null || rule.scope != "threshold" || rule.tagIds != scope)
                             throw Failed("需要一条对应当前标签与夯的门槛规则")

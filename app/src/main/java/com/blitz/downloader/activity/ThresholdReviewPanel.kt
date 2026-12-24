@@ -1,5 +1,7 @@
 package com.blitz.downloader.activity
 
+import com.blitz.downloader.model.CompositeScope
+
 import com.blitz.downloader.model.ThresholdBasis
 import android.net.Uri
 import android.os.SystemClock
@@ -39,7 +41,7 @@ internal fun summaryForMode(rows: List<ThresholdVideoCheck>,auto: Boolean): Stri
     return (if (auto) "自动 AI" else "人工") + " · 临界 ${all.size} 条 · 已判 ${done.size} · 跳过 ${all.count { it.decision=="跳过" }}" +
         "\n前台操作合计 ${all.sumOf { it.activeMs }} ms" +
         if (auto) "\n占额 ${attempts.size} · 未取得结果 $failed · 等待合计 ${attempts.sumOf { it.waitMs }} ms" +
-            "\n改判 $changes/${compared.size}（仅双方明确判断）" else ""
+            "\n人工改判 $changes/${compared.size}（仅双方明确判断）" else ""
 }
 
 @Composable
@@ -50,6 +52,7 @@ internal fun VideoSettingsPanel(manager: FragmentManager) {
     var mode by remember { mutableStateOf(VideoSettings.mode(c)) }
     var multi by remember { mutableStateOf(prefs.getBoolean("multi",true)) }
     var stats by remember { mutableStateOf(false) }
+    var radius by remember { mutableIntStateOf(mode.radius) }
     var note by remember { mutableStateOf("") }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(manager, owner) {
@@ -71,6 +74,20 @@ internal fun VideoSettingsPanel(manager: FragmentManager) {
     OutlinedCard(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.large) {
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
             Text("参考与复核",style=MaterialTheme.typography.titleMedium)
+            Text("复核灵敏度",style=MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                reviewLevels.forEachIndexed { index,label ->
+                    FilterChip(selected=radius==index,onClick={
+                        radius=index
+                        prefs.edit().putInt("reviewRadius",index).apply()
+                    },label={ Text(label) })
+                }
+            }
+            Text("相对刚达标样例从 −3 到 +3 分，0 为相当。当前检查" +
+                (if (radius==0) " 0 分" else " −$radius 到 +$radius 分") +
+                "，包括已建议和未建议夯的作品。仅影响新分析，不限制夯的比例。",style=MaterialTheme.typography.bodySmall)
+            Text("审美临界由你判断。只有能通过原片核实的动态疑点才可自动复核。提高灵敏度可能增加费用。",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                 Text("OpenAI 多帧参考", Modifier.weight(1f))
                 Switch(checked=multi,onCheckedChange={ multi=it; prefs.edit().putBoolean("multi",it).apply(); ThresholdVideoCleanup.framesChanged() })
@@ -89,7 +106,7 @@ internal fun VideoSettingsPanel(manager: FragmentManager) {
             Text(if (mode.auto) "每批最多 ${mode.limit} 条，单条至多一次。结果仅供参考。" else "人工复核 · 仅在本地对照，不上传原片。")
             if (mode.auto) TextButton(onClick=::authorize) { Text("调整复核上限") }
             Row {
-                TextButton(onClick={ stats=!stats }) { Text("比较复核记录") }
+                TextButton(onClick={ stats=!stats }) { Text(if (stats) "收起统计" else "门槛效果统计") }
                 TextButton(onClick={
                     scope.launch {
                         val key=VideoSettings.key(c)
@@ -110,10 +127,64 @@ internal fun VideoSettingsPanel(manager: FragmentManager) {
             if (note.isNotEmpty()) Text(note)
             if (stats) {
                 val rows by remember { AppDatabase.getInstance(c).thresholdVideoDao().recent() }.collectAsState(emptyList())
-                Text("最近 ${rows.size} 条 · 人工选择不代表准确率")
+                val records by remember { AppDatabase.getInstance(c).videoAiAnalysisDao().audits() }.collectAsState(emptyList())
+                val samples by produceState<List<ThresholdAuditSample>>(emptyList(),records) {
+                    value=withContext(Dispatchers.Default) { records.mapNotNull { ThresholdAuditSample.read(it) } }
+                }
+                HorizontalDivider()
+                Text("门槛效果统计",style=MaterialTheme.typography.titleMedium)
+                val actions by remember { AppDatabase.getInstance(c).attributionDao().actions() }.collectAsState(emptyList())
+                remember(samples,actions) { compositeStats(samples,actions) }.forEach { Text(it,style=MaterialTheme.typography.bodyMedium) }
+                remember(samples,rows) { thresholdStats(samples,rows) }.forEach { Text(it,style=MaterialTheme.typography.bodyMedium) }
+                var logs by remember { mutableStateOf(false) }
+                if (samples.isNotEmpty()) TextButton(onClick={ logs=!logs }) { Text(if (logs) "收起诊断" else "查看临界诊断") }
+                if (logs) {
+                    var page by remember(samples) { mutableIntStateOf(0) }
+                    samples.drop(page*8).take(8).forEach { sample ->
+                        key(sample.id) { AuditDetails(sample,rows.find { it.analysisId==sample.id }) }
+                    }
+                    Row {
+                        TextButton(enabled=page>0,onClick={ page-- }) { Text("上一页") }
+                        TextButton(enabled=(page+1)*8<samples.size,onClick={ page++ }) { Text("下一页") }
+                    }
+                }
+                HorizontalDivider()
+                Text("最近 ${rows.size} 条复核记录（含旧版）· 人工选择不代表准确率")
                 Text(summaryForMode(rows,false))
                 Text(summaryForMode(rows,true))
                 rows.filter { it.metrics.isNotEmpty() }.take(10).forEach { Text("#${it.analysisId} · ${it.metrics}") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuditDetails(sample: ThresholdAuditSample, check: ThresholdVideoCheck?) {
+    var expanded by remember(sample.id) { mutableStateOf(false) }
+    val audit = sample.audit
+    TextButton(onClick={ expanded=!expanded }) {
+        Text("#${sample.id} · ${audit.summary()}" + if (expanded) " · 收起" else " · 详情")
+    }
+    if (!expanded) return
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("门槛相对分 · 0 为刚达标，与标签置信度独立",style=MaterialTheme.typography.titleSmall)
+            audit.composite?.let { Text(it.detail(),style=MaterialTheme.typography.bodyMedium) }
+            for (grade in audit.grades) {
+                Text(grade.detail(),style=MaterialTheme.typography.labelLarge)
+                if (grade.reason.isNotBlank()) Text(grade.reason,style=MaterialTheme.typography.bodyMedium)
+                if (grade.missing.isNotBlank()) Text("待核实 · ${grade.missing}")
+                if (grade.frames.isNotEmpty()) Text("当前帧 ${grade.frames.joinToString()}",style=MaterialTheme.typography.bodySmall)
+            }
+            if (check!=null) Text("复核 · ${check.name} · ${check.status} ${check.verdict} ${check.decision}")
+            else if (audit.selected().isNotEmpty()) Text("尚无复核记录，请人工判断")
+            sample.choice?.let {
+                Text("人工处理 · " + when {
+                    it.accepted -> "保留夯"
+                    it.below.isNotEmpty() -> "明确略低"
+                    it.declined -> "取消夯，未标略低"
+                    else -> "未作明确判断"
+                })
             }
         }
     }
@@ -124,8 +195,40 @@ internal fun ThresholdReviewPanel(id: Long, onChoose: (ThresholdVideoCheck,Boole
     val c=LocalContext.current
     val db=remember { AppDatabase.getInstance(c) }
     val observed by remember(id) { db.thresholdVideoDao().observe(id) }.collectAsState(null)
-    val row=observed ?: return
-    var opened by remember(id) { mutableStateOf(false) }
+    val record by remember(id) { db.videoAiAnalysisDao().audit(id) }.collectAsState(null)
+    val sample=remember(record) { record?.let { ThresholdAuditSample.read(it) } }
+    sample?.let { AuditDetails(it,observed) }
+    val overall=sample?.audit?.composite
+    if(overall!=null) {
+        Text(overall.title(),style=MaterialTheme.typography.labelLarge)
+        if(overall.near(sample.audit.radius) && !CompositeScope.isGroup(observed?.tagId)) {
+            val video by produceState("",id) { value=db.videoAiAnalysisDao().getById(id)?.awemeId.orEmpty() }
+            if(video.isNotBlank()) ReviewDialog(ThresholdVideoCheck(id,video,"",overall.scope ?: CompositeScope.KEY,overall.scopeName ?: CompositeScope.NAME,
+                "",false,false,"仅人工判断",overall.detail()),onChoose)
+        }
+    }
+    observed?.let { ReviewDialog(it,onChoose) }
+}
+
+@Composable
+internal fun AttributionSummary(id:Long) {
+    val db=AppDatabase.getInstance(LocalContext.current)
+    val record by remember(id) { db.videoAiAnalysisDao().audit(id) }.collectAsState(null)
+    val audit=remember(record) { record?.let { ThresholdAuditSample.read(it)?.audit } } ?: return
+    val overall=audit.composite
+    if(overall!=null) {
+        Text(overall.title(),style=MaterialTheme.typography.labelMedium)
+        overall.attribution?.let { Text(it.describe(overall.names),style=MaterialTheme.typography.bodySmall) }
+    }
+    audit.grades.find { it.tag==audit.suggested }?.let { Text(it.detail(),style=MaterialTheme.typography.bodySmall) }
+}
+
+@Composable
+private fun ReviewDialog(row:ThresholdVideoCheck,onChoose:(ThresholdVideoCheck,Boolean)->Unit) {
+    val id=row.analysisId
+    val c=LocalContext.current
+    val db=remember { AppDatabase.getInstance(c) }
+    var opened by remember(id,row.tagId) { mutableStateOf(false) }
     TextButton(onClick={ opened=true }) { Text("临界 · ${row.name} × 夯 · ${row.decision.ifEmpty { row.status }}") }
     if (!opened) return
     val owner=LocalLifecycleOwner.current
@@ -166,9 +269,9 @@ internal fun ThresholdReviewPanel(id: Long, onChoose: (ThresholdVideoCheck,Boole
             Text("选择后仍需保存标签。跳过不会成为略低反馈。")
         } },confirmButton={
             Row {
-                TextButton(onClick={ ThresholdReviewQueue.stop(c,id,true); opened=false }) { Text("跳过") }
+                TextButton(onClick={ if(!CompositeScope.isGroup(row.tagId) || row.status!="仅人工判断") ThresholdReviewQueue.stop(c,id,true); opened=false }) { Text("跳过") }
                 for (positive in listOf(false,true)) TextButton(enabled=pair!=null,onClick={
-                    ThresholdReviewQueue.stop(c,id)
+                    if(!CompositeScope.isGroup(row.tagId)) ThresholdReviewQueue.stop(c,id)
                     onChoose(row,positive)
                     opened=false
                 }) { Text(if (positive) "达标" else "略低") }

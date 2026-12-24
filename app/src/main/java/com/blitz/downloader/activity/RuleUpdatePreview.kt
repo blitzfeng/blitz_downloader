@@ -46,7 +46,7 @@ internal fun RuleUpdatePreview(plan: StudyPreview, enabled: Boolean, start: () -
                 }
                 update.ready -> {
                     Text("OpenAI ${plan.pictureModel?.modelId} · 预计 ${if (visual) pictureCalls else 0} 次图文、$textCalls 次文字、0 次视频。按用量计费。")
-                    Text("图文与视频综合草稿就绪后再融合。审核后可一起应用，保留原版本。",style=MaterialTheme.typography.bodyMedium)
+                    Text("文字校准和融合可复用来源分析。图文与视频综合草稿就绪后再融合。审核后可一起应用，保留原版本。",style=MaterialTheme.typography.bodyMedium)
                     Button(enabled=enabled, onClick=start,modifier=Modifier.fillMaxWidth()) { Text("一键更新规则") }
                 }
                 else -> Text("需有两侧可用门槛图和主视频学习依据。请检查资料或选择缺少的原片。")

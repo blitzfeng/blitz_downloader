@@ -91,7 +91,8 @@ object AiAnalysisLogFormatter {
                 "coexist" -> "\n    建议反差共存；依据：${candidate.changeReason}"
                 else -> ""
             }
-            "  [ ${candidate.tagName} ]   置信度: ${pct}%   ($framesStr)$change"
+            if (candidate.compositeDecision) "  [ ${candidate.tagName} ]   综合审美达标   ($framesStr)"
+            else "  [ ${candidate.tagName} ]   置信度: ${pct}%   ($framesStr)$change"
         }
     }
 

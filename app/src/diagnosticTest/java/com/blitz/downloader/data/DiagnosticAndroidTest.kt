@@ -96,7 +96,7 @@ class DiagnosticAndroidTest {
             val room = AppDatabase.open(c,name)
             try {
                 val sql = room.openHelper.writableDatabase
-                assertEquals(43,sql.version)
+                assertEquals(46,sql.version)
                 sql.query("SELECT COUNT(*) FROM threshold_video_check").use { rows ->
                     assertTrue(rows.moveToFirst())
                     assertEquals(0,rows.getInt(0))

@@ -1,6 +1,9 @@
 package com.blitz.downloader.activity
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import com.blitz.downloader.model.CompositeScope
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -20,7 +23,9 @@ class ThresholdVideoScreenTest {
 
     @Test fun excludedHistoryAllowsVideoButRequiresASelection() = preview(true)
 
-    private fun preview(removeHistory: Boolean) {
+    @Test fun videoGroupSelectionIsIndependentAndTracksIndividualRows() = preview(false, grouped = true)
+
+    private fun preview(removeHistory: Boolean, grouped: Boolean = false) {
         val instrument = InstrumentationRegistry.getInstrumentation()
         val app = instrument.targetContext.applicationContext as RecoveryValidationApp
         check(app.packageName.endsWith(".recoveryvalidation"))
@@ -52,6 +57,18 @@ class ThresholdVideoScreenTest {
                     TagThresholdLearningExample(id,samples[1].name,"UPPER_EXTRA",true,com.blitz.downloader.model.ThresholdBasis.OVERALL_VALUE),
                     TagThresholdLearningExample(id,samples[2].name,"EXCELLENT",true,""),
                 ))
+                if (grouped) {
+                    // 让三个组使用相同原片，验证切换时按组隔离，同时忽略不可用的补充样例。
+                    for (scope in listOf(CompositeScope.forLead(id), CompositeScope.KEY)) {
+                        db.tagThresholdDao().saveExamples(TagThresholdExamples(scope, samples.first().name, "组内上侧",
+                            samples.last().name, "组内下侧"))
+                        db.tagThresholdDao().saveLearningExamples(listOf(
+                            TagThresholdLearningExample(scope, samples[1].name, "UPPER_EXTRA", true, "组内补充"),
+                            TagThresholdLearningExample(scope, "missing", "LOWER_EXTRA", true, ""),
+                            TagThresholdLearningExample(scope, samples[2].name, "EXCELLENT", true, "组内优秀"),
+                        ))
+                    }
+                }
                 if (removeHistory) db.aiReferenceDao().setExcluded(samples.map { it.name },true,1)
                 id
             }
@@ -59,6 +76,35 @@ class ThresholdVideoScreenTest {
             ActivityScenario.launch<PreferenceLearningActivity>(intent).use {
                 compose.waitUntil(30000) {
                     compose.onAllNodesWithText("确认上传并开始学习").fetchSemanticsNodes().isNotEmpty()
+                }
+                if (grouped) {
+                    val partial = SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Indeterminate)
+                    val ordinary = compose.onNodeWithText("$tag × 夯")
+                    val lead = compose.onNodeWithText("${CompositeScope.title(tag)} × 夯")
+                    val general = compose.onNodeWithText("${CompositeScope.NAME} × 夯")
+                    ordinary.assert(partial)
+                    general.assertIsOff()
+                    lead.performScrollTo().assertIsOff().performClick()
+                    lead.assertIsOn().assert(hasText("已选 4/4 · 取消全选"))
+                    compose.onNodeWithText("已选 6 条原片 · 4 次视频请求").assertExists()
+                    ordinary.performScrollTo().assert(partial).performClick()
+                    ordinary.assertIsOn()
+                    compose.onNodeWithText("已选 8 条原片 · 6 次视频请求").assertExists()
+                    compose.onNodeWithText("具体原因 · 动作短暂").performScrollTo().performClick()
+                    ordinary.assert(partial).assert(hasText("已选 3/4 · 全选本组"))
+                    lead.performScrollTo().assertIsOn().performClick()
+                    lead.assertIsOff()
+                    compose.onNodeWithText("已选 3 条原片 · 3 次视频请求").assertExists()
+                    general.performScrollTo().assertIsOff().performClick()
+                    general.assertIsOn()
+                    ordinary.assert(partial)
+                    general.performClick()
+                    ordinary.performScrollTo().performClick()
+                    ordinary.assertIsOn().performClick()
+                    compose.onNodeWithText("确认开始").assertIsNotEnabled()
+                    compose.onNodeWithText("返回概览").performScrollTo().performClick()
+                    runBlocking { assertTrue(db.aiPreferenceDao().observeRuns().first().isEmpty()) }
+                    return@use
                 }
                 compose.onNodeWithText("动作完整",substring=true).assertExists()
                 compose.onNodeWithText("动作短暂",substring=true).assertExists()
@@ -101,6 +147,10 @@ class ThresholdVideoScreenTest {
                 }
                 compose.onNodeWithText("确认上传并开始学习").assertDoesNotExist()
                 compose.onNodeWithText("确认综合提炼").assertIsEnabled()
+                compose.onNodeWithText("视觉增强提炼").performScrollTo().performClick()
+                compose.onNodeWithText("确认发送门槛图并提炼").assertExists()
+                compose.onNodeWithText("视觉增强提炼").performScrollTo().performClick()
+                compose.onNodeWithText("确认综合提炼").assertIsEnabled()
                 compose.onNodeWithText("$tag × 夯").performScrollTo().performClick()
                 compose.onNodeWithText("确认综合提炼").assertIsNotEnabled()
                 compose.onNodeWithText("返回概览").performScrollTo().performClick()
@@ -125,7 +175,11 @@ class ThresholdVideoScreenTest {
             ActivityScenario.launch(TagThresholdActivity::class.java).use {
                 val toggle = hasContentDescription("自动复核开关")
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(toggle)
-                compose.onNode(toggle).assertIsOff().performClick()
+                compose.onNodeWithText("敏感").performScrollTo().performClick()
+                assertEquals(2,VideoSettings.mode(app).radius)
+                compose.onNodeWithText("均衡").performClick()
+                assertEquals(1,VideoSettings.mode(app).radius)
+                compose.onNode(toggle).performScrollTo().assertIsOff().performClick()
                 compose.onNodeWithText("门槛主视频 · 长期保存").assertExists()
                 compose.onNodeWithText("当前待复核作品 · 用完即删").assertExists()
                 compose.onNodeWithText("当前作品会在上传后 1 小时自动过期",substring=true).assertExists()

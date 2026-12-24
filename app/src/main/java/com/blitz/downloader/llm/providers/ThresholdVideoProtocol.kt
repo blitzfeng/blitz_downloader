@@ -50,7 +50,7 @@ internal object ThresholdVideoProtocol {
             ${ThresholdBasis.GUIDANCE}
             $context
             ${if (compare) "独立比较 current 与两侧，无法可靠区分或动态证据不够时判证据不足。verdict 只能为达标、略低或证据不足。rule 写具体对照理由，representativeFrames 返回空数组。"
-            else "先在 observations 中按每条原片的角色分别写出可见外观、表情、动作变化和持续性，指出看不清的细节。每条限 300 字，不含用户理由、偏好、达标结论和推断。再在 rule 中按当前审美判断解释动态依据和易混之处。每条推荐零到三个体现差异的已读时刻，写出推荐依据。verdict 填学习。"}
+            else "先在 observations 中按每条原片的角色分别写出可见神态、视线、造型与姿态配合、构图、动作变化和持续性。优先记录能与近似样例区分的具体细节、出现时段和例外，指出看不清的细节。每条限 300 字，不含用户理由、偏好、达标结论和推断。再在 rule 中按当前审美判断解释动态依据和易混之处。每条推荐零到三个体现差异的已读时刻，写出推荐依据。verdict 填学习。"}
             只返回 JSON，不用 Markdown。rule 最多 512 字。evidence 按每个角色列出至少两个实际读取的不同画面时间点，单位为整数毫秒。
             {${observed}"rule":"判断依据","verdict":"${if (compare) "达标" else "学习"}","evidence":$evidence,"representativeFrames":[{"role":"$first","ms":500,"reason":"依据"}]}
         """.trimIndent()

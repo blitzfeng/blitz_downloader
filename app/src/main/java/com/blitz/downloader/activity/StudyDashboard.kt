@@ -87,7 +87,7 @@ internal fun ThresholdRuleCard(
             TextButton(onClick={ open(option.existing) }) { Text("查看可复用的融合版本 · v${option.existing}") }
         }
         if (option != null && option.existing == null) {
-            Text("图文 v${option.input.pictures} + 视频 v${option.input.video} · OpenAI ${option.model.orEmpty()}\n只发送规则、标签、样例判断和通用条件。按用量计费，审核后生效。",
+            Text("图文 v${option.input.pictures} + 视频 v${option.input.video} · OpenAI ${option.model.orEmpty()}\n发送规则、可用的来源分析、标签、样例判断和通用条件。按用量计费，审核后生效。",
                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             FilledTonalButton(onClick={ fuse(option) },enabled=canPlan && option.model != null && option.owner.isNotEmpty()) {
                 Text("融合规则 · 1 次文字请求")

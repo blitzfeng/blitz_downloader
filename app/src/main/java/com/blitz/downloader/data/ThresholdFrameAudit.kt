@@ -36,7 +36,7 @@ internal data class CheckedFrame(
 internal class ThresholdFrameAudit(private val context: Context, private val db: AppDatabase) {
     private suspend fun samples(tagId: Long?): List<AuditSample> = db.withTransaction {
         val dao = db.tagThresholdDao()
-        val tags = db.tagDao().getAllEntities().associateBy { it.id }
+        val tags = db.tagDao().getAllEntities().withCompositeScopes().associateBy { it.id }
         val refs = dao.allReferences().groupBy { it.tagId }
         buildList {
             for (pair in dao.allExamples()) {

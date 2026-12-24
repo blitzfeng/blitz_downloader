@@ -87,7 +87,7 @@ class TagEditDialogViewModel(app: Application) : AndroidViewModel(app) {
                             .map { it.tagName }
                             .toSet()
                     }
-                    _aiState.value = AiSuggestionState.Success(result.analysisId, names, result.tagChanges, result.examinedThresholdTags)
+                    _aiState.value = AiSuggestionState.Success(result.analysisId, names, result.tagChanges, result.examinedThresholdTags, result.needsThresholdReview)
                 },
                 onFailure = { _aiState.value = AiSuggestionState.Failed(it.message ?: it.javaClass.simpleName) },
             )
@@ -101,6 +101,7 @@ class TagEditDialogViewModel(app: Application) : AndroidViewModel(app) {
             val analysisId: Long, val suggestedTagNames: Set<String>,
             val tagChanges: List<TagChangeSuggestion> = emptyList(),
             val examinedThresholdTags: List<String> = emptyList(),
+            val needsThresholdReview: Boolean = false,
         ) : AiSuggestionState
         data class Failed(val message: String) : AiSuggestionState
     }

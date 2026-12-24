@@ -4,6 +4,8 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
 
+data class ThresholdRecord(val id: Long,val thresholdAudit: String?,val thresholdChoice: String?)
+
 @androidx.room.Entity(tableName = "diagnostic_correction", primaryKeys = ["analysisUuid", "tagId"])
 data class DiagnosticCorrection(
     val analysisUuid: String, val tagId: Long, val correctionUuid: String,
@@ -13,6 +15,15 @@ data class DiagnosticCorrection(
 
 @Dao
 interface VideoAiAnalysisDao {
+    @Query("UPDATE video_ai_analysis SET thresholdChoice=:choice WHERE id=:id AND thresholdAudit IS NOT NULL")
+    suspend fun recordChoice(id: Long,choice: String?)
+
+    @Query("SELECT id,thresholdAudit,thresholdChoice FROM video_ai_analysis WHERE thresholdAudit IS NOT NULL ORDER BY id DESC LIMIT 500")
+    fun audits(): kotlinx.coroutines.flow.Flow<List<ThresholdRecord>>
+
+    @Query("SELECT id,thresholdAudit,thresholdChoice FROM video_ai_analysis WHERE id=:id AND thresholdAudit IS NOT NULL")
+    fun audit(id: Long): kotlinx.coroutines.flow.Flow<ThresholdRecord?>
+
     @Query("SELECT * FROM video_ai_analysis WHERE id < :before ORDER BY id DESC LIMIT 50")
     suspend fun history(before: Long): List<VideoAiAnalysisEntity>
 

@@ -40,7 +40,7 @@ internal data class PreferenceContext(val version: Long, val text: String, val s
     val omitted: List<String>, val examples: List<MultimodalEvidenceSample>,
     val thresholdRules: Map<List<Long>, String> = emptyMap(), val thresholdReferenceHashes: Map<Long, String> = emptyMap(),
     val omissions: Map<String,String> = emptyMap(), val videoRules: Map<List<Long>,String> = emptyMap(),
-    val fusedRules: Map<List<Long>,String> = emptyMap())
+    val fusedRules: Map<List<Long>,String> = emptyMap(), val compositeVersions: Map<Long,List<Long>> = emptyMap())
 
 class AiPreferenceRepository internal constructor(
     context: Context,
@@ -170,7 +170,7 @@ class AiPreferenceRepository internal constructor(
 
     suspend fun review(version: Long): PreferenceReview? {
         val profile = dao.profile(version) ?: return null
-        val names = db.tagDao().getAllEntities().associate { it.id to it.tagName }
+        val names = db.tagDao().getAllEntities().withCompositeScopes().associate { it.id to it.tagName }
         val manifest = manifest(profile.manifestJson)
         val rules = rules(profile).map { it.withReadableTagNames(names) }
         val synthesis = VideoSynthesis(this)
@@ -196,7 +196,7 @@ class AiPreferenceRepository internal constructor(
                         "${com.blitz.downloader.llm.providers.ThresholdVideoProtocol.titles[role]} · ${clip.id} · ${ThresholdBasis.describe(clip.reason)}"
                     }
                     listOfNotNull(if (basis.revised) "已复用观察 · 按当前判断重新综合" else null,
-                        reasons,findings?.get(index)?.describe(),basis.edit?.let { "人工修订 · $it" }).joinToString("\n")
+                        "S${index+1} · $reasons",findings?.get(index)?.describe(),basis.edit?.let { "人工修订 · $it" }).joinToString("\n")
                 }.joinToString("\n\n")
                 return@withContext mapOf(input.sources.first().plan.pair.key to text)
             }
@@ -419,6 +419,13 @@ class AiPreferenceRepository internal constructor(
         val pictureVersions = mutableMapOf<List<Long>,Long>()
         val videoVersions = mutableMapOf<List<Long>,Long>()
         val fused = mutableMapOf<List<Long>,String>()
+        val compositeVersions = mutableMapOf<Long,MutableSet<Long>>()
+        fun track(tag:Long,version:Long,fused:Boolean=false) {
+            if (!CompositeScope.isGroup(tag)) return
+            val used=compositeVersions.getOrPut(tag) { linkedSetOf() }
+            if(fused) used.clear()
+            used.add(version)
+        }
         // 按标签覆盖旧视频补充。即使综合版暂时停用或失效，也不能静默恢复旧判断。
         val combinedTags = active.mapNotNull { it.second.unit?.takeIf { unit -> unit.synthesis }?.tag }.toSet()
         val synthesis = VideoSynthesis(this@AiPreferenceRepository)
@@ -436,10 +443,12 @@ class AiPreferenceRepository internal constructor(
                 for ((scope,body) in thresholdRules(rules,edits,source)) {
                     val tag = scope.firstOrNull { candidates[it]?.tagName != ThresholdComparison.MODIFIER } ?: continue
                     if (!source.owns("pictures:$tag")) continue
-                    pictures[scope] = body
                     val included = if (currentId.isEmpty()) false else
                         PreferenceJson.decode<Map<String,PreferenceRuleCoverage>>(profile.coverageJson)
                             ?.get("threshold:${scope.joinToString(",")}")?.caseIds?.contains(currentId) == true
+                    if (CompositeScope.isGroup(tag) && included) continue
+                    pictures[scope] = body
+                    track(tag,profile.version)
                     if (!included) pictureVersions[scope] = profile.version
                     source.thresholdReferenceHashes?.get(tag)?.let { hashes[tag] = it }
                 }
@@ -447,11 +456,12 @@ class AiPreferenceRepository internal constructor(
             if (source.unit?.synthesis == true) {
                 val rule = rules.singleOrNull() ?: continue
                 val edit = edits[rule.scopeKey]
-                if (edit?.enabled == false || rule.tagIds.any { it !in candidates }) continue
+                if (edit?.enabled == false || rule.tagIds.any { !CompositeScope.isGroup(it) && it !in candidates }) continue
                 val input = synthesis.load(profile.runId) ?: continue
                 if (synthesis.valid(input,source.unit.tag,false,currentId)) {
                     supplements[rule.tagIds] = mutableListOf(edit?.body ?: rule.body)
                     videoVersions[rule.tagIds] = profile.version
+                    rule.tagIds.forEach { track(it,profile.version) }
                 }
             } else if (source.unit == null || source.unit.kind == StudyKind.VIDEO) {
                 if (source.unit?.tag in combinedTags) continue
@@ -461,6 +471,7 @@ class AiPreferenceRepository internal constructor(
                     if (!source.owns(plan.slot()) || edit?.enabled == false ||
                         plan.clips.values.any { it.id == currentId } || !videos.matches(plan)) continue
                     if (source.unit == null && edit?.body != null) continue
+                    track(plan.pair.tag,profile.version)
                     val body = edit?.body ?: result.rule
                     supplements.getOrPut(plan.pair.scope) { mutableListOf() }
                         .add(plan.single?.let { "${it.title}：$body" } ?: body)
@@ -477,10 +488,13 @@ class AiPreferenceRepository internal constructor(
             val input = fusion.load(profile.runId) ?: continue
             val scope = rule.tagIds
             if (scope == input.scope && input.matches(pictureVersions[scope],videoVersions[scope],pictures[scope],
-                    supplements[scope]?.singleOrNull(),synthesis.common())) fused[scope] = edit?.body ?: rule.body
+                    supplements[scope]?.singleOrNull(),synthesis.common())) {
+                fused[scope] = edit?.body ?: rule.body
+                scope.forEach { track(it,profile.version,true) }
+            }
         }
         ordinary.copy(fusedRules=fused,videoRules = supplements.mapValues { it.value.joinToString("\n") },
-            thresholdRules = pictures, thresholdReferenceHashes = hashes)
+            thresholdRules = pictures, thresholdReferenceHashes = hashes, compositeVersions=compositeVersions.mapValues { it.value.sorted() })
     }
 
     internal suspend fun thresholdRule(ordinaryTagId: Long, modifierTagId: Long): String? = withContext(Dispatchers.IO) {

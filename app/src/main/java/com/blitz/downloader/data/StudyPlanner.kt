@@ -25,6 +25,7 @@ internal data class StudyPreview(
     val mergeOnly: Boolean = false,
     val common: String = "",
     val update: RuleUpdate? = null,
+    val corrections:Map<Long,Map<Long,String>> = emptyMap(),
 )
 
 internal data class PictureOption(val tag: Long, val name: String, val count: Int, val hash: String,
@@ -57,11 +58,15 @@ internal fun videoCalls(size: Int): Int {
 }
 
 internal data class PictureLesson(val option: PictureOption, val input: String,
-    val images: List<Pair<String,ImagePart>>, val reasons: Map<String,String>) {
+    val images: List<Pair<String,ImagePart>>, val reasons: Map<String,String>,
+    val common: String = "", val explicit: Set<String> = emptySet()) {
+    private val labels get() = reasons.mapValues { (id,role) -> role.substringBefore(" · ") + " · " + id.takeLast(6) }
+    private val samples get() = reasons.keys.associateWith { setOf(it) }
     fun request(node: String, previous: String? = null) = if (previous == null)
-        PreferenceLearningRequest("sourceNodeId=$node\n$input", images, thresholdImages = true)
+        PreferenceLearningRequest("sourceNodeId=$node\n$input", images, thresholdImages = true,
+            evidenceLabels=labels,commonRules=common,explicitSources=explicit,sampleKeys=samples)
     else PreferenceLearningRequest("sourceNodeId=$node\n$input\n旧图文结论（仅复用可辨认的静态线索）：$previous",
-        pictureCalibration = true)
+        pictureCalibration = true,evidenceLabels=labels,commonRules=common,explicitSources=explicit,sampleKeys=samples)
 }
 
 internal class StudyPlanner(private val repo: AiPreferenceRepository) {
@@ -104,37 +109,87 @@ internal class StudyPlanner(private val repo: AiPreferenceRepository) {
 
     suspend fun lesson(tag: Long, idsToLearn: Set<String>): PictureLesson {
         val tags = db.tagDao().getAllEntities().filter { it.enableAi && !it.categoryOnly && it.id > 0 }
-        val normal = checkNotNull(tags.find { it.id == tag }) { "普通标签未启用" }
+        val normal = if(CompositeScope.isGroup(tag)) tags.resolveGroup(tag) else checkNotNull(tags.find { it.id == tag }) { "普通标签未启用" }
         val modifier = checkNotNull(tags.find { it.tagName == ThresholdComparison.MODIFIER }) { "夯标签未启用" }
         val threshold = db.tagThresholdDao()
         val pair = checkNotNull(threshold.examples(tag)) { "缺少主样例" }
 
         val refs = threshold.references(tag)
-        val base = TagThresholdSuggestionLoader(c,db).load("", listOf(normal,modifier), null, openAi = true, learningIds = idsToLearn)
+        val base = TagThresholdSuggestionLoader(c,db).load("", tags, null, openAi = true, learningIds = idsToLearn, composite=CompositeScope.isGroup(tag), learningScope=tag)
         val group = checkNotNull(OpenAiThresholdFrames.enhance(c,db,base,null).singleOrNull()) {
             "主样例缺少有效门槛图，请检查两侧原片、标签或指定图片"
         }
         val reasons = buildMap {
-            put(pair.upperVideoId, "刚达标 · ${ThresholdBasis.evidence(pair.upperReason)}")
-            put(pair.lowerVideoId, "略低 · ${ThresholdBasis.evidence(pair.lowerReason)}")
+            put(pair.upperVideoId, "刚达标 · ${ThresholdBasis.evidence(group.upperReason)}")
+            put(pair.lowerVideoId, "略低 · ${ThresholdBasis.evidence(group.lowerReason)}")
             group.supplements.forEach { row -> put(checkNotNull(row.frame.source), "${row.label} · ${ThresholdBasis.evidence(row.reason)}") }
         }
         val frames = group.labelledFrames()
         val ids = frames.map { checkNotNull(it.second.source) }.distinct()
         check(pair.upperVideoId in ids && pair.lowerVideoId in ids && pair.upperVideoId != pair.lowerVideoId)
         val evidence = ids.associateWith { reasons.getValue(it) }
+        val common = AppSettings.getCommonThresholdRules(c).orEmpty()
         val input = PreferenceJson.encode(mapOf(
             "ordinaryTagId" to normal.id, "modifierTagId" to modifier.id,
             "tags" to listOf(normal,modifier).map { listOf(it.id,it.parentTagName,it.tagName,it.description) },
-            "commonRules" to AppSettings.getCommonThresholdRules(c).orEmpty(),
+            "commonRules" to common,
             "samples" to evidence,
         ))
         val images = frames.map { (label,frame) -> "$label · 案例 ${frame.source}" to frame }
         val visuals = PreferenceJson.encode(images.map { (label,img) -> listOf(label,img.jpegBytes.digest()) })
         val hash = PreferenceJson.hash(input + visuals)
-        val option = PictureOption(tag,normal.tagName,images.size,hash,thresholdReferenceHash(pair,refs),
+        val option = PictureOption(tag,normal.tagName,images.size,hash,db.referenceHash(pair,refs),
             modifier.id, evidence.values.map { it.substringBefore(" · ") }.joinToString("、"), VideoSettings.permission(c),visualHash=PreferenceJson.hash(visuals))
-        return PictureLesson(option,input,images,evidence)
+        val explicit = buildSet {
+            fun addReason(id: String, reason: String) {
+                if (ThresholdBasis.mode(reason) == ThresholdBasis.SPECIFIC) add(id)
+            }
+            addReason(pair.upperVideoId,group.upperReason)
+            addReason(pair.lowerVideoId,group.lowerReason)
+            group.supplements.forEach { addReason(checkNotNull(it.frame.source),it.reason) }
+        }
+        return PictureLesson(option,input,images,evidence,common,explicit)
+    }
+
+    // 与图文学习共用手选、已采纳推荐和本地自动图的筛选与预算。未学习的补充样例不参与。
+    internal suspend fun visualLesson(tag: Long, plan: SynthesisPlan): Pair<VisualPlan,List<Pair<String,ImagePart>>> {
+        check(plan.sources.all { it.plan.pair.tag == tag } && plan.roles.containsAll(listOf("upper","lower"))) {
+            "视觉增强需要刚达标和略低两侧主样例的学习结果"
+        }
+        val pair = plan.sources.first().plan.pair
+        val lesson = lesson(tag,plan.ids.toSet())
+        val option = lesson.option
+        val ids = lesson.images.map { it.second.source }
+        check(pair.upper.id in ids && pair.lower.id in ids && ids.all { it in plan.ids }) {
+            "两侧门槛图与已有学习依据不匹配，请重新预览"
+        }
+        check(option.owner.isNotEmpty() && plan.sources.all { it.plan.permission == option.owner }) {
+            "OpenAI 授权已变化，请重新预览"
+        }
+        val images = lesson.images.map { (title,image) ->
+            val index = plan.sources.indexOfFirst { source -> source.plan.clips.values.any { it.id == image.source } }
+            val label = title.substringBeforeLast(" · 案例 ")
+            val caption = if (plan.sources.size <= VIDEO_BATCH) "S${index+1} · $label"
+                else "$label · ${lesson.reasons.getValue(checkNotNull(image.source))}"
+            caption to image
+        }
+        val labels = lesson.images.map { (title,img) -> title.substringBeforeLast(" · 案例 ") + " · " + img.source.orEmpty().takeLast(6) }
+        return VisualPlan(option.hash,labels,option.owner) to images
+    }
+
+    suspend fun previewVisual(preview: StudyPreview, tags: Set<Long>): VisualPreview = withContext(Dispatchers.IO) {
+        check(preview.mergeOnly && preview.update == null)
+        val plans = mutableMapOf<Long,VisualPlan>()
+        val errors = mutableMapOf<Long,String>()
+        for (tag in tags) {
+            val input = SynthesisPlan(preview.existing.getValue(tag),preview.common)
+            try {
+                plans[tag] = visualLesson(tag,input).first
+            } catch (e: CancellationException) { throw e }
+            catch (e: IllegalStateException) { errors[tag] = e.message ?: "缺少可用门槛图" }
+            catch (_: Exception) { errors[tag] = "门槛图不可用，请检查原片和选图或改用文字提炼" }
+        }
+        VisualPreview(plans,errors)
     }
 
     suspend fun preview(kinds: Set<StudyKind>, excluded: Set<Long>, mergeOnly: Boolean = false,
@@ -155,8 +210,8 @@ internal class StudyPlanner(private val repo: AiPreferenceRepository) {
                 val tags = db.tagDao().getAllEntities()
                 val modifier = tags.find { it.tagName == ThresholdComparison.MODIFIER }
                 for (pair in db.tagThresholdDao().allExamples()) {
-                    if ((onlyTag != null && pair.tagId != onlyTag) || pair.tagId in excluded || modifier?.id in excluded) continue
-                    val name = tags.find { it.id == pair.tagId }?.tagName ?: "未知标签"
+                    if ((onlyTag != null && pair.tagId != onlyTag) || pair.tagId in excluded || CompositeScope.lead(pair.tagId) in excluded || modifier?.id in excluded) continue
+                    val name = tags.withCompositeScopes().find { it.id == pair.tagId }?.tagName ?: "未知标签"
                     try { pictures += pictureStudy(pair.tagId).option }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { warnings += "$name · 请检查两侧标签及门槛图，或重新指定图片" }
@@ -170,17 +225,26 @@ internal class StudyPlanner(private val repo: AiPreferenceRepository) {
         val existing = synthesis.available(videos)
         if (mergeOnly && existing.isEmpty()) warnings += "暂无可综合的有效视频结果，请检查样例、排除范围和已有学习记录。"
         if (videos.isNotEmpty() && openAi == null) warnings += "综合提炼需要配置可用的 OpenAI 模型"
-        StudyPreview(batch,kinds,excluded,history,pictures,videos,warnings,openAi,existing,mergeOnly,synthesis.common())
+        StudyPreview(batch,kinds,excluded,history,pictures,videos,warnings,openAi,existing,mergeOnly,synthesis.common(),
+            corrections=pictures.filter { CompositeScope.isGroup(it.tag) }.associate { it.tag to db.corrections(excluded,it.tag) })
     }
 
     suspend fun confirm(preview: StudyPreview, pictures: Set<Long>, selected: List<VideoPlan>,
-                        synthesize: Set<Long> = selected.map { it.pair.tag }.toSet()): List<String> =
+                        synthesize: Set<Long> = selected.map { it.pair.tag }.toSet(), feedback:Set<Long> = emptySet(),
+                        visuals: Map<Long,VisualPlan>? = null): List<String> =
         withContext(Dispatchers.IO) {
             val update = preview.update
             if (update != null) {
                 check(preview.history == null && preview.mergeOnly && selected.isEmpty() &&
                     pictures == setOf(update.tag) && synthesize == pictures && update.ready) { "请检查本次更新的来源" }
                 check(update.previousRun == null) { "本次更新已有任务，请查看学习记录" }
+            }
+            val chosenFeedback=preview.corrections.filterKeys { it in pictures }
+                .mapValues { (_,lines) -> lines.filterKeys { it in feedback } }
+            for ((scope,lines) in chosenFeedback) if(lines.isNotEmpty()) {
+                val current=db.corrections(preview.excluded,scope)
+                check(lines.all { current[it.key]==it.value }) { "人工反馈已变化，请重新预览" }
+                check(lines.values.sumOf { it.length }<=4000) { "反馈文字较多，请分批选用（每批最多 4000 字）" }
             }
             val chosen = preview.pictures.filter { it.tag in pictures }
             check(chosen.size == pictures.size)
@@ -199,6 +263,10 @@ internal class StudyPlanner(private val repo: AiPreferenceRepository) {
                 val available = synthesis.available(preview.videos)
                 check(synthesize.all { available[it] == preview.existing[it] }) { "学习依据已变化，请重新预览" }
             }
+            if (visuals != null) {
+                check(preview.mergeOnly && update == null && synthesize.isNotEmpty() && visuals.keys == synthesize &&
+                    previewVisual(preview,synthesize).plans == visuals) { "增强图片或授权已变化，请重新预览" }
+            }
             val ids = mutableListOf<String>()
             val pending = mutableListOf<VideoBasis>()
             val now = System.currentTimeMillis()
@@ -207,7 +275,7 @@ internal class StudyPlanner(private val repo: AiPreferenceRepository) {
                     check(RuleUpdates(repo).existing(update.key) == null) { "本次更新已有任务，请查看学习记录" }
                     val tag = update.tag
                     val threshold = db.tagThresholdDao()
-                    check(thresholdReferenceHash(threshold.examples(tag),threshold.references(tag)) == chosen.single().reference &&
+                    check(db.referenceHash(threshold.examples(tag),threshold.references(tag)) == chosen.single().reference &&
                         synthesis.valid(SynthesisPlan(preview.existing.getValue(tag),preview.common),tag,true)) {
                         "来源已变化，请重新预览"
                     }
@@ -222,7 +290,7 @@ internal class StudyPlanner(private val repo: AiPreferenceRepository) {
                 val profiles = dao.activeProfiles()
                 suspend fun add(unit: StudyUnit, scope: List<Long>, provider: PreferenceProvider,
                                 reference: String?, video: VideoPlan? = null, summary: SynthesisPlan? = null) {
-                    check(scope.none { it in preview.excluded } && scope.all { it in fingerprints }) { "标签已变化，请重新预览" }
+                    check(scope.none { it in preview.excluded || CompositeScope.lead(it) in preview.excluded } && scope.all { it in fingerprints }) { "标签已变化，请重新预览" }
                     val old = profiles.firstOrNull { repo.manifest(it.manifestJson)?.unit?.slot == unit.slot }
                     // 新综合结果须展示完整新稿，旧版人工编辑仍留在原版本中供核对。
                     val inherited = if (unit.synthesis || update != null) emptyMap() else old?.let(repo::overrides).orEmpty()
@@ -246,7 +314,8 @@ internal class StudyPlanner(private val repo: AiPreferenceRepository) {
                 }
                 for (p in chosen) add(StudyUnit(StudyKind.PICTURES,preview.id,"pictures:${p.tag}",
                     "门槛图文 · ${p.name} × 夯",p.tag,p.hash,p.owner,visualHash=p.visualHash,
-                    pictureSource=update?.pictureSource,updateKey=update?.key),listOf(p.tag,p.modifier),
+                    pictureSource=update?.pictureSource,updateKey=update?.key,
+                    corrections=chosenFeedback[p.tag]?.takeIf { it.isNotEmpty() }),listOf(p.tag,p.modifier),
                     checkNotNull(preview.pictureModel),p.reference)
                 for (v in selected) add(StudyUnit(StudyKind.VIDEO,preview.id,v.slot(),
                     "视频依据 · ${v.pair.name} · ${v.single?.let { it.title + " · " + it.clip.id.takeLast(6) } ?: "主样例对照"}",v.pair.tag,evidenceOnly = true),
@@ -257,9 +326,9 @@ internal class StudyPlanner(private val repo: AiPreferenceRepository) {
                     val pair = current.pair
                     val permission = current.permission
                     check(permission.isNotEmpty() && permission == VideoSettings.permission(c)) { "OpenAI 授权已变化，请重新预览" }
-                    add(StudyUnit(StudyKind.VIDEO,preview.id,"video-summary:$tag","视频综合规则 · ${pair.name} × 夯",
+                    add(StudyUnit(StudyKind.VIDEO,preview.id,"video-summary:$tag","视频综合规则 · ${pair.name} × 夯" + if (visuals != null) " · 视觉增强" else "",
                         tag,owner=permission,synthesis=true,updateKey=update?.key),pair.scope,checkNotNull(preview.pictureModel),null,
-                        summary = SynthesisPlan(sources,preview.common))
+                        summary = SynthesisPlan(sources,preview.common,visuals?.get(tag)))
                     if (update != null) add(StudyUnit(StudyKind.FUSION,preview.id,"fusion:$tag",
                         "一键更新 · ${pair.name} × 夯 · 融合",tag,owner=permission,updateKey=update.key),
                         pair.scope,checkNotNull(preview.pictureModel),chosen.single().reference)

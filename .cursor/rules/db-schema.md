@@ -1,6 +1,12 @@
 # BlitzDownloader 数据库设计文档
 
-> **当前版本：v42**
+> **当前版本为 v46**
+>
+> v46 新增 lead_annotation（主导范围、作品复合主键，独立标注）和 retired_tag（已删除的标签 ID）。45→46 保留通用组 -45 及其 composite_annotation，专属组使用 -45 减正整数主导标签 ID。启用规则和历史结果不改写。
+>
+> v45 新增 threshold_attribution（作品当前归因与修订号）、threshold_member（稳定标签 ID、角色、比例，按标签和角色索引）、threshold_action（人工操作与前后状态）、threshold_draft（按分析 ID 等待分组确认）、composite_annotation（综合样例的可选标注）。44→45 仅迁移仍可核对的唯一人工正例。综合作用域在既有门槛资料中使用保留键 -45，不写入 tags 或 video_tags。综合初判快照扩展 thresholdAudit，不改旧单项归因字段。
+>
+> v43 增加 threshold_video_check 保存临界比较与操作结果。v44 通过 Room 自动迁移在 video_ai_analysis 增加两列可空 TEXT，保留已有分析、规则和学习依据。
 >
 > v42 通过 Room 41→42 自动迁移给 video_ai_analysis 新增可空 TEXT analysisUuid，旧记录为 NULL。新增 diagnostic_correction，主键为 analysisUuid 和 tagId，保存 correctionUuid、awemeId、reason、imagesJson（图片相对引用）、learn 和 revoked。通过原分析与 video_tag_feedback 关联，不存图片、问答或云端标识。
 > 实现文件：`app/src/main/java/com/blitz/downloader/data/db/`
@@ -377,6 +383,8 @@ SELECT COUNT(*) FROM tags WHERE tagName = '美腿'
 | `suggestedTagIds` | TEXT | 普通建议兼容历史分隔格式，替换/共存建议以 JSON 保存 tagId、confidence、evidencePath、action、replacesTagIds、changeReason、coexistingTagIds，由 SuggestedTagCodec 统一解码 |
 | `succeeded` | INTEGER | 0/1，本次分析是否成功 |
 | `createdAtMillis` | INTEGER | 发起时间 |
+| `thresholdAudit` | TEXT NULL | 初判评分、档位、夯归因、有效帧号、类型与筛选原因 |
+| `thresholdChoice` | TEXT NULL | 人工保留、取消、明确达标或略低的属性，未确认和旧数据为空 |
 
 ### `video_tag_feedback` 字段说明
 

@@ -1,5 +1,9 @@
 package com.blitz.downloader.dialog
 
+import com.blitz.downloader.model.AttributionEdit
+import com.blitz.downloader.model.PreferenceJson
+import com.blitz.downloader.model.CompositeScope
+
 import android.os.Bundle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -92,7 +97,10 @@ class TagEditDialogFragment : ComposeDialogFragment() {
     @Composable
     override fun DialogContent() {
         val aiState by viewModel.aiState.collectAsState()
+        val result=remember { mutableStateOf<AttributionEdit?>(null) }
         TagEditDialogContent(
+            videoId=awemeId,
+            attributionResult={ result.value=it },
             allTags = allTags,
             currentTags = currentTags,
             parentMap = parentMap,
@@ -109,7 +117,7 @@ class TagEditDialogFragment : ComposeDialogFragment() {
             },
             onPreviewVideo = { startActivity(VideoPlayerActivity.createFileIntent(requireContext(), videoFilePath)) },
             onConfirm = { tags, aiAnalysisId, evaluated, replacements, below, positiveTag ->
-                finishWith(tags, aiAnalysisId, evaluated, replacements, below, positiveTag)
+                finishWith(tags, aiAnalysisId, evaluated, replacements, below, positiveTag,result.value)
             },
             onCancel = { dismiss() },
         )
@@ -117,7 +125,7 @@ class TagEditDialogFragment : ComposeDialogFragment() {
 
     private fun finishWith(
         tags: List<String>, aiAnalysisId: Long?, evaluated: List<String>, replacements: List<String>,
-        below: List<String>, positiveTag: String?,
+        below: List<String>, positiveTag: String?, result:AttributionEdit?,
     ) {
         parentFragmentManager.setFragmentResult(
             REQUEST_KEY,
@@ -128,6 +136,7 @@ class TagEditDialogFragment : ComposeDialogFragment() {
                 putStringArrayList(RESULT_REPLACEMENTS, ArrayList(replacements))
                 putStringArrayList(RESULT_THRESHOLD_BELOW_TAGS, ArrayList(below))
                 putString(RESULT_THRESHOLD_POSITIVE_TAG, positiveTag)
+                result?.let { putString(RESULT_ATTR,PreferenceJson.encode(it)) }
                 // 只在本次编辑用过「AI 建议」时携带，未使用时不带这个 key（与既有行为等价）
                 if (aiAnalysisId != null) putLong(RESULT_AI_ANALYSIS_ID, aiAnalysisId)
             },
@@ -221,6 +230,7 @@ internal fun TagEditDialogContent(
     onConfirm: (List<String>, Long?, List<String>, List<String>, List<String>, String?) -> Unit,
     onCancel: () -> Unit,
     onShowLogs: () -> Unit = {},
+    videoId:String="", attributionResult:(AttributionEdit?)->Unit={},
 ) {
     val reviewContext = androidx.compose.ui.platform.LocalContext.current
     val checked = rememberCheckedTags(currentTags)
@@ -231,6 +241,7 @@ internal fun TagEditDialogContent(
     var thresholdBelowTags by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var thresholdPositiveTag by rememberSaveable { mutableStateOf<String?>(null) }
     val success = aiState as? TagEditDialogViewModel.AiSuggestionState.Success
+    val attribution=rememberAttribution(videoId,success?.analysisId)
     val scoped = success?.tagChanges?.firstOrNull { it.thresholdTag != null }
     val examined = success?.examinedThresholdTags.orEmpty().ifEmpty { listOfNotNull(scoped?.thresholdTag) }
     val modifier = "夯"
@@ -239,12 +250,16 @@ internal fun TagEditDialogContent(
     LaunchedEffect(aiState) {
         if (aiState is TagEditDialogViewModel.AiSuggestionState.Success && usedAiAnalysisId != aiState.analysisId) {
             val automaticallySelected = modifier !in checked ||
-                (modifier in suggested && modifier !in touched && thresholdPositiveTag != null)
+                (modifier in suggested && modifier !in touched && attribution.edit == null)
             val replacements = aiState.tagChanges.filter { it.action == "replace" }.map { it.tagName }.toSet()
-            suggested = ArrayList(aiState.suggestedTagNames.filter { it in allTags && it !in replacements })
+            // 临界建议等待用户表态。未触碰的夯不计入取消，即使上一轮曾自动勾选。
+            if (aiState.needsThresholdReview && automaticallySelected && modifier !in currentTags) checked.remove(modifier)
+            suggested = ArrayList(aiState.suggestedTagNames.filter {
+                it in allTags && it !in replacements && !(it==modifier && aiState.needsThresholdReview)
+            })
             appliedReplacements = arrayListOf()
             thresholdBelowTags = arrayListOf()
-            thresholdPositiveTag = scoped?.thresholdTag?.takeIf { automaticallySelected && modifier in suggested }
+            if (automaticallySelected) thresholdPositiveTag = null
             checked.addAll(suggested)
             usedAiAnalysisId = aiState.analysisId
         }
@@ -288,6 +303,12 @@ internal fun TagEditDialogContent(
     }
     if (aiState is TagEditDialogViewModel.AiSuggestionState.Success) {
         com.blitz.downloader.activity.ThresholdReviewPanel(aiState.analysisId) { row,positive ->
+            if(CompositeScope.isGroup(row.tagId)) {
+                attribution.review(positive,checked)
+                if(positive) { thresholdPositiveTag=null; thresholdBelowTags=arrayListOf() }
+                return@ThresholdReviewPanel
+            }
+            attribution.edit=null
             checked.add(row.name)
             if (positive) {
                 checked.add(modifier)
@@ -338,8 +359,15 @@ internal fun TagEditDialogContent(
             },
             onAttribute = { tag ->
                 thresholdPositiveTag = if (thresholdPositiveTag == tag) null else tag
+                attribution.choose(attribution.names.entries.find { it.value==thresholdPositiveTag }?.let {
+                    com.blitz.downloader.model.Attribution.single(it.key)
+                } ?: com.blitz.downloader.model.Attribution())
             },
         )
+    }
+    if(canAttribute && videoId.isNotBlank()) AttributionButton(attribution,checked,
+        attribution.names.entries.find { it.value==thresholdPositiveTag }?.key) { id ->
+        thresholdPositiveTag=attribution.names[id]
     }
     TagCheckGrid(
         allTags = allTags,
@@ -366,6 +394,7 @@ internal fun TagEditDialogContent(
             // 覆盖语义：一个都不勾也要能确认（= 清空该记录的标签），所以不做 enabled 判断
             TextButton(onClick = {
                 val accepted = allTags.filter { it in checked }
+                attributionResult(attribution.selection(accepted,attribution.names.entries.find { it.value==thresholdPositiveTag }?.key))
                 onConfirm(accepted, usedAiAnalysisId,
                     (suggested + touched + appliedReplacements).distinct(), appliedReplacements,
                     thresholdBelowTags.filter { modifier !in accepted && it in accepted },

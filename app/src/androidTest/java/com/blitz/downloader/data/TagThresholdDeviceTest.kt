@@ -15,6 +15,9 @@ import com.blitz.downloader.data.db.VideoAiAnalysisEntity
 import com.blitz.downloader.llm.providers.OpenAiProvider
 import com.blitz.downloader.llm.providers.OpenAiResponsesApi
 import com.blitz.downloader.model.ThresholdVerdict
+import com.blitz.downloader.model.filter.TagQuery
+import com.blitz.downloader.model.filter.TagQueryRule
+import com.blitz.downloader.model.filter.TagQueryOp
 import com.blitz.downloader.model.ThresholdReference
 import com.blitz.downloader.model.ThresholdSupplements
 import java.io.File
@@ -31,6 +34,54 @@ import retrofit2.Response
 
 @RunWith(AndroidJUnit4::class)
 class TagThresholdDeviceTest {
+    @Test fun samplePagesSearchAllRowsAndKeepScope() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = File.createTempFile("picker", ".mp4", context.cacheDir)
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val tags = VideoTagRepository(context, db)
+            val repository = TagThresholdRepository(context, db, tags)
+            listOf("父", "子", "孙", "夯", "B", "C").forEach { tags.createTag(it) }
+            tags.setParentTag("子", "父")
+            tags.setParentTag("孙", "子")
+            for (n in 1..65) {
+                val id = "sample$n"
+                db.downloadedVideoDao().insert(DownloadedVideoEntity(
+                    awemeId = id, downloadType = "post", userName = "样片", createdAtMillis = 1L,
+                    desc = if (n == 1) "Search_100%" else "", filePath = if (n == 64) "" else file.path,
+                ))
+                if (n != 5) tags.addTag(id, "父")
+                if (n == 2) tags.addTag(id, "子")
+                if (n == 3) tags.addTag(id, "孙")
+                if (n in 1..3) tags.addTag(id, "B")
+                if (n in 4..5) tags.addTag(id, "C")
+                if (n == 4) tags.addTag(id, "夯")
+            }
+            val base = SampleFilter(ordinaryTag = "父", reserved = setOf("sample63", "sample62"))
+            val first = repository.samplePage(base)
+            val second = repository.samplePage(base, checkNotNull(first.next))
+            val last = repository.samplePage(base, checkNotNull(second.next))
+            assertEquals(listOf(30, 30, 1), listOf(first, second, last).map { it.items.size })
+            assertNull(last.next)
+            assertEquals((65 downTo 1).filterNot { it in setOf(64,63,62,5) }.map { "sample$it" },
+                (first.items + second.items + last.items).map { it.id })
+            suspend fun ids(filter: SampleFilter) = repository.samplePage(filter).items.map { it.id }
+            assertEquals(listOf("sample1"), ids(base.copy(keyword = "search_100%")))
+            assertTrue(ids(base.copy(keyword = "%' OR 1=1 --")).isEmpty())
+            val rules = TagQuery("父", listOf(TagQueryRule(TagQueryOp.AND, "B"),
+                TagQueryRule(TagQueryOp.OR, "C"), TagQueryRule(TagQueryOp.NOT, "子")))
+            val combined = base.copy(rules = SampleRules(rules))
+            assertEquals(listOf("sample4", "sample3", "sample1"), ids(combined))
+            assertEquals(listOf("sample1"), ids(combined.copy(needsModifier = false, rules = SampleRules(rules, true))))
+            assertEquals(listOf("sample4"), ids(base.copy(sameTags = listOf("父","C"))))
+            assertEquals(listOf("sample4"), ids(base.copy(keyword = "夯", needsModifier = true)))
+        } finally {
+            db.close()
+            file.delete()
+        }
+        Unit
+    }
+
     @Test
     fun ordinaryAnalysisLoadsAllUsablePairsAndLimitsSupplementalImages() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -186,7 +237,7 @@ class TagThresholdDeviceTest {
             for (id in listOf("upper", "already", "new-upper", "upper-style-1", "upper-style-2", "other-tag")) {
                 tags.addTag(id, "夯")
             }
-            val choices = first.choices("纯欲")
+            val choices = first.samplePage(SampleFilter(ordinaryTag = "纯欲")).items
             assertEquals(setOf("upper", "already", "new-upper", "upper-style-1", "upper-style-2"),
                 choices.filter { it.hasModifier }.map { it.id }.toSet())
             assertEquals(candidates.toSet() + setOf("lower", "excellent", "lower-style-1", "lower-style-2"),

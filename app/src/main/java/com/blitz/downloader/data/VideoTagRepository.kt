@@ -152,9 +152,16 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
             db.tagThresholdDao().deleteExamples(tag.id)
             db.tagThresholdDao().deleteLearningExamples(tag.id)
             db.tagThresholdDao().markTagDeleted(tag.id)
+            val group=com.blitz.downloader.model.CompositeScope.forLead(tag.id)
+            db.attributionDao().retire(com.blitz.downloader.data.db.RetiredTag(tag.id))
+            db.tagThresholdDao().deleteExamples(group)
+            db.tagThresholdDao().deleteLearningExamples(group)
+            db.attributionDao().resetAnnotations(group)
         }
+        val involved=videoTagDao.getAwemeIdsByTag(tagName)
         tagDao.delete(tagName)
         videoTagDao.deleteTagFromAllVideos(tagName)
+        involved.forEach { db.reconcile(it) }
         tagDao.reassignChildren(oldParent = tagName, newParent = "")
         invalidateTagSemantics()
     }
@@ -205,7 +212,9 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         tagDao.updateConfiguration(tagName, description.trim(), enableAi, isExclusive, categoryOnly,
             aiFrequencyEnabled = frequency.enabled, preferFrequentChildren = frequency.preferChildren)
         if (categoryOnly && !wasCategoryOnly) {
+            val involved=videoTagDao.getAwemeIdsByTag(tagName)
             videoTagDao.deleteTagFromAllVideos(tagName)
+            involved.forEach { db.reconcile(it) }
             authorTagFrequencyDao.recompute()
         }
         invalidateTagSemantics()
@@ -367,6 +376,7 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         val normalized = assignable(tagNames)
         videoTagDao.deleteAllForVideo(awemeId)
         insertTags(awemeId, normalized)
+        db.reconcile(awemeId)
     }
 
     private suspend fun assignable(names: Collection<String>): Set<String> = assignable(names, getCategoryOnlyTags())
@@ -398,6 +408,7 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         thresholdBelowTags: Collection<String> = emptyList(),
         thresholdPositiveTag: String? = null,
         includeModifierFeedback: Boolean = true,
+        attribution: com.blitz.downloader.model.AttributionEdit? = null,
     ): Boolean = db.withTransaction {
         val excluded = getCategoryOnlyTags()
         val normalized = assignable(tagNames, excluded)
@@ -411,6 +422,10 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         val diff = if (captureDiff) additions + removals else emptyMap()
         val modifier = ThresholdComparison.MODIFIER
         val scopes = analysisId?.let { thresholdScopes(awemeId, it) }.orEmpty()
+        val single = scopes.find { it.tagName==thresholdPositiveTag }?.id
+        db.reconcile(awemeId, attribution ?: single?.let {
+            com.blitz.downloader.model.AttributionEdit(com.blitz.downloader.model.Attribution.single(it))
+        },analysisId)
         val applicableDecisions = (diff + decisions).filterKeys { name ->
             name !in excluded && !((scopes.isNotEmpty() || !includeModifierFeedback) && name == modifier)
         }
@@ -418,23 +433,19 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
             backfillTagIds()
             preferenceCases.update(awemeId, applicableDecisions, analysisId)
         }
-        if (analysisId != null && includeModifierFeedback) {
-            val dao = db.thresholdVideoDao()
-            dao.get(analysisId)?.let { review ->
-                val decision = when {
-                    review.name !in normalized -> "跳过"
-                    modifier in normalized && thresholdPositiveTag==review.name -> "达标"
-                    modifier !in normalized && review.name in thresholdBelowTags -> "略低"
-                    else -> "跳过"
-                }
-                dao.decide(analysisId,decision)
-            }
+        if (analysisId != null && includeModifierFeedback && scopes.isNotEmpty()) {
+            val selected = scopes.filter { it.tagName in normalized }
+            val positive = selected.find { it.tagName==thresholdPositiveTag && modifier in normalized }?.id
+            val below = selected.filter { it.tagName in thresholdBelowTags && modifier !in normalized }.map { it.id }
+            db.saveThresholdChoice(analysisId,ThresholdChoice(positive,below,modifier in normalized,
+                below.isNotEmpty() || decisions[modifier]?.first == PreferenceJudgment.NEGATIVE))
         }
         for (scope in scopes.filter { it.tagName in normalized }) {
             val attributed = modifier in normalized && thresholdPositiveTag == scope.tagName
             if (attributed || (scope.tagName in thresholdBelowTags && modifier !in normalized)) {
                 db.tagThresholdDao().saveLearningExamples(listOf(
-                    TagThresholdLearningExample(scope.id, awemeId, TagThresholdLearningExample.REVIEW, attributed, ""),
+                    TagThresholdLearningExample(scope.id, awemeId, TagThresholdLearningExample.REVIEW, attributed,
+                        if (attributed) "" else com.blitz.downloader.model.ThresholdBasis.OVERALL_VALUE),
                 ))
                 sourceInvalidation.thresholdCasesChanged(scope.id, setOf(awemeId))
             }
@@ -453,8 +464,9 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         val current = videoTagDao.getTagsForVideo(awemeId)
         if (positive != (modifier in current)) return null
         if (tag.tagName !in current && (positive || tagId != pendingTagId)) return null
-        val note = reason.trim()
-        require(positive || note.length in 1..ThresholdComparison.MAX_REASON) { "请填写未达到夯门槛的原因" }
+        val note = if (positive) "" else com.blitz.downloader.model.ThresholdBasis.normalize(reason)
+            .ifBlank { com.blitz.downloader.model.ThresholdBasis.OVERALL_VALUE }
+        require(com.blitz.downloader.model.ThresholdBasis.withinLimit(note)) { "略低原因过长" }
 
         val dao = db.tagThresholdDao()
         val previous = dao.judgment(tagId, awemeId)
@@ -543,11 +555,12 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
     /** 删除某视频的某个标签。 */
     suspend fun removeTag(awemeId: String, tagName: String) = editTag {
         videoTagDao.delete(awemeId, tagName)
+        db.reconcile(awemeId)
     }
 
-    /** 清空某视频的所有标签。 */
     suspend fun clearTags(awemeId: String) = editTag {
         videoTagDao.deleteAllForVideo(awemeId)
+        db.reconcile(awemeId)
     }
 
     /** 查询某视频已打的所有标签，按字母顺序返回。 */

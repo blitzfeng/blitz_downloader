@@ -12,6 +12,7 @@ import com.blitz.downloader.model.PreferenceJudgment
 import com.blitz.downloader.model.PreferenceManifest
 import com.blitz.downloader.model.PreferenceSource
 import com.blitz.downloader.model.ThresholdComparison
+import com.blitz.downloader.model.CompositeScope
 import com.blitz.downloader.model.ThresholdPreferenceDecision
 import com.blitz.downloader.util.DownloadedMediaFileManager
 import java.io.File
@@ -201,7 +202,7 @@ internal class AiPreferenceCases(private val db: AppDatabase) {
     companion object {
         fun tagFingerprints(tags: List<TagEntity>): Map<Long, String> {
             val ids = tags.associate { it.tagName to it.id }
-            return tags.filter { it.id > 0 }.sortedBy { it.id }.associate { tag ->
+            val ordinary=tags.filter { it.id > 0 }.sortedBy { it.id }.associate { tag ->
                 val semantics = listOf(
                     tag.description, ids[tag.parentTagName], tag.isExclusive, tag.enableAi,
                 )
@@ -209,6 +210,10 @@ internal class AiPreferenceCases(private val db: AppDatabase) {
                     if (tag.categoryOnly) semantics + true else semantics,
                 ))
             }
+            val leads=tags.filter { it.canLead() }.associate {
+                CompositeScope.forLead(it.id) to PreferenceJson.hash(CompositeScope.GUIDE+ordinary.getValue(it.id))
+            }
+            return ordinary + leads + (CompositeScope.KEY to PreferenceJson.hash(CompositeScope.GUIDE))
         }
 
         fun resolve(path: String): File = DownloadedMediaFileManager.resolveFile(path)

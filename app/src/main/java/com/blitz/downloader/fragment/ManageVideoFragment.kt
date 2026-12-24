@@ -1,5 +1,11 @@
 package com.blitz.downloader.fragment
 
+import com.blitz.downloader.model.PreferenceJson
+import com.blitz.downloader.model.AttributionEdit
+import com.blitz.downloader.dialog.RESULT_ATTR
+import com.blitz.downloader.ui.theme.BlitzTheme
+import androidx.compose.runtime.collectAsState
+
 import android.os.Bundle
 import android.view.View
 import android.widget.ProgressBar
@@ -103,6 +109,12 @@ class ManageVideoFragment : Fragment(R.layout.fragment_manage_video) {
         rvTagFilter.layoutManager =
             LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false)
         rvTagFilter.adapter = tagFilterAdapter
+        view.findViewById<androidx.compose.ui.platform.ComposeView>(R.id.attributionFilter).setContent {
+            BlitzTheme {
+                val filters=manageViewModel.filters.collectAsState().value
+                com.blitz.downloader.dialog.AttributionFilterButton(filters[tab]?.attribution,manageViewModel::filterAttribution)
+            }
+        }
     }
 
     /**
@@ -363,6 +375,7 @@ class ManageVideoFragment : Fragment(R.layout.fragment_manage_video) {
                 bundle.getStringArrayList(TagEditDialogFragment.RESULT_REPLACEMENTS).orEmpty(),
                 bundle.getStringArrayList(TagEditDialogFragment.RESULT_THRESHOLD_BELOW_TAGS).orEmpty(),
                 bundle.getString(TagEditDialogFragment.RESULT_THRESHOLD_POSITIVE_TAG),
+                bundle.getString(RESULT_ATTR)?.let { PreferenceJson.decode<AttributionEdit>(it) },
             )
         }
         // 多选批量：追加标签，或只给标签修改次数 +1
@@ -374,7 +387,7 @@ class ManageVideoFragment : Fragment(R.layout.fragment_manage_video) {
             when (bundle.getString(BatchTagDialogFragment.RESULT_ACTION)) {
                 BatchTagDialogFragment.ACTION_ADD_TAGS -> {
                     val tags = bundle.getStringArrayList(BatchTagDialogFragment.RESULT_TAGS).orEmpty()
-                    viewModel.addTagsToVideos(ids, tags)
+                    viewModel.addTagsToVideos(ids,tags,bundle.getString(RESULT_ATTR)?.let { PreferenceJson.decode<AttributionEdit>(it) })
                 }
                 // 只给已选记录的 tagEditCount +1，不动标签：
                 // 补 v12 之前手工改过标签、但库里没留下计数的历史数据。

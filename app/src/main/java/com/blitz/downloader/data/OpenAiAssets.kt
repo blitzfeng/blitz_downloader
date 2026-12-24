@@ -97,7 +97,7 @@ internal class OpenAiAssets private constructor(private val app: Context) : Open
         for (profile in active) videos.learned(profile.runId).forEach { (plan,finding) ->
             if (videos.matches(plan)) versions["动态规则 · ${plan.pair.name} · ${plan.label}"] = sha256(plan.pair.fingerprint+finding.rule)
         }
-        OpenAiThresholdFrames.enhance(app,db,loader.load("", tags, null,openAi=true),null).forEach { group ->
+        OpenAiThresholdFrames.enhance(app,db,loader.load("", tags, null,openAi=true,composite=VideoSettings.prefs(app).getInt("composite",0)>0),null).forEach { group ->
             versions["理由 · ${group.ordinaryTagName}"] = sha256(gson.toJson(
                 listOf(group.upperReason, group.lowerReason) + group.supplements.map { it.reason }))
             group.labelledFrames().forEach { (label, frame) ->
@@ -106,7 +106,7 @@ internal class OpenAiAssets private constructor(private val app: Context) : Open
                 versions["图片 · $label"] = sha256("${frame.source}:${frame.estimatedMs}:${media.hash}")
             }
         }
-        val names = allTags.associate { it.id to it.tagName }
+        val names = allTags.withCompositeScopes().associate { it.id to it.tagName }
         val mains = db.tagThresholdDao().allExamples().flatMap { pair ->
             val name = names[pair.tagId] ?: "标签 #${pair.tagId}"
             listOf(sha256(pair.upperVideoId) to "$name · 刚达标", sha256(pair.lowerVideoId) to "$name · 略低")

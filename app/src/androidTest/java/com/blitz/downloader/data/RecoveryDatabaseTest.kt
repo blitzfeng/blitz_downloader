@@ -55,7 +55,7 @@ class RecoveryDatabaseTest {
         }
         AppDatabase.open(context, name).use { room ->
             val db = room.openHelper.writableDatabase
-            assertEquals(43, db.version)
+            assertEquals(46, db.version)
             db.query("SELECT COUNT(*) FROM video_ai_analysis WHERE analysisUuid IS NOT NULL").use {
                 assertTrue(it.moveToFirst())
                 assertEquals(0, it.getInt(0))

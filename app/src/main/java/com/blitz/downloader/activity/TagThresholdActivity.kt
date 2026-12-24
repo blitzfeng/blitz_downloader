@@ -1,5 +1,10 @@
 package com.blitz.downloader.activity
 
+import com.blitz.downloader.model.CompositeScope
+import com.blitz.downloader.model.Attribution
+import com.blitz.downloader.model.PreferenceJson
+import com.blitz.downloader.dialog.AttributionDialog
+
 import android.os.Bundle
 import android.net.Uri
 import android.view.WindowManager
@@ -20,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -28,6 +34,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import com.blitz.downloader.data.SampleFilter
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -96,7 +103,7 @@ class TagThresholdActivity : AppCompatActivity() {
         val state by viewModel.state.collectAsState()
         var target by rememberSaveable { mutableStateOf(intent.getLongExtra("videoTag",0)) }
         LaunchedEffect(state.tags,state.busy) {
-            if (target>0 && !state.busy) state.tags.find { it.id==target }?.let {
+            if (target!=0L && !state.busy) state.tags.find { it.id==target }?.let {
                 target = 0
                 viewModel.chooseTag(it)
             }
@@ -108,11 +115,7 @@ class TagThresholdActivity : AppCompatActivity() {
         LaunchedEffect(state.savedExamplesCount) {
             if (state.savedExamplesCount > revisionAtOpen) editor = false
         }
-        LaunchedEffect(editor, state.tag?.id, state.busy, state.choices) {
-            if (editor && state.tag != null && !state.busy && state.choices == null && state.message == null) {
-                viewModel.loadChoices()
-            }
-        }
+
         val comparing = state.busy && state.openId != null && state.opened?.complete != true
         DisposableEffect(comparing) {
             if (comparing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -186,10 +189,7 @@ class TagThresholdActivity : AppCompatActivity() {
                     opened != null -> Review(state, opened)
                     state.openId == null -> Overview(
                         state, editCommonRules = { commonRulesDraft = state.commonRules.orEmpty() },
-                        edit = {
-                            editor = true
-                            viewModel.loadChoices()
-                        },
+                        edit = { editor = true },
                     )
                 }
             }
@@ -216,10 +216,10 @@ class TagThresholdActivity : AppCompatActivity() {
                 if (state.tags.isEmpty() && !state.busy) Text("暂无可用于 AI 优选的普通标签")
                 if (state.tags.isNotEmpty()) Box {
                     OutlinedButton(onClick = { selectingTag = true }, enabled = !state.busy) {
-                        Text("普通标签 · ${state.tag?.tagName.orEmpty()}")
+                        Text(if(CompositeScope.isGroup(state.tag?.id)) "切换到单项门槛" else "普通标签 · ${state.tag?.tagName.orEmpty()}")
                     }
                     DropdownMenu(expanded = selectingTag, onDismissRequest = { selectingTag = false }) {
-                        state.tags.forEach { tag ->
+                        state.tags.filter { it.id>0 }.forEach { tag ->
                             DropdownMenuItem(text = { Text(tag.tagName) }, onClick = {
                                 selectingTag = false
                                 viewModel.chooseTag(tag)
@@ -227,6 +227,9 @@ class TagThresholdActivity : AppCompatActivity() {
                         }
                     }
                 }
+            }
+            if(!state.fromSelection) item {
+                CompositeSettings(state.tag?.id,state.tags,state.configuredGroups,state.busy,viewModel::chooseTag)
             }
             if (state.fromSelection) item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -255,7 +258,7 @@ class TagThresholdActivity : AppCompatActivity() {
             state.tag?.let { tag ->
                 val pair = state.examples
                 item {
-                    StudyCard("门槛样例") {
+                    StudyCard(if(tag.id==CompositeScope.KEY) "通用综合样例" else if(tag.id<0) tag.tagName else "门槛样例") {
                         Text(if (pair == null) "请先选择刚达标和略低两条主样例" else
                             "主样例 2 · 补充 ${state.supplements.byCode().size} · 优秀 ${state.excellent.size}",
                             style=MaterialTheme.typography.bodyMedium)
@@ -386,6 +389,23 @@ class TagThresholdActivity : AppCompatActivity() {
     @Composable
     private fun Editor(state: TagThresholdState, picking: String?, choose: (String?) -> Unit) {
         val tag = checkNotNull(state.tag)
+        val overall=CompositeScope.isGroup(tag.id)
+        val lead=CompositeScope.lead(tag.id)
+        var encoded by rememberSaveable(tag.id) { mutableStateOf(PreferenceJson.encode(state.annotations)) }
+        val annotations=remember(encoded) { PreferenceJson.decode<Map<String,Attribution>>(encoded).orEmpty() }
+        var target by rememberSaveable { mutableStateOf<String?>(null) }
+        val names=state.tags.filter { it.id>0 }.associate { it.id to it.tagName }
+        @Composable fun attributes(id:String?) {
+            if(overall && id!=null) TextButton(onClick={target=id}) {
+                Text(annotations[id]?.describe(names) ?: if(lead!=null) "标注辅助属性（选填）" else "标注相关属性与主次（选填）")
+            }
+        }
+        if(overall) target?.let { id ->
+            AttributionDialog(names,annotations[id] ?: Attribution(),dismiss={target=null},lockedLead=lead) { a ->
+                encoded=PreferenceJson.encode(annotations+(id to a))
+                target=null
+            }
+        }
         var upperId by rememberSaveable(tag.id) { mutableStateOf(state.examples?.upperVideoId) }
         var lowerId by rememberSaveable(tag.id) { mutableStateOf(state.examples?.lowerVideoId) }
         var upperReason by rememberSaveable(tag.id) { mutableStateOf(state.examples?.upperReason.orEmpty()) }
@@ -405,7 +425,18 @@ class TagThresholdActivity : AppCompatActivity() {
         var optionalReasons by rememberSaveable(tag.id) { mutableStateOf(ArrayList(OptionalGroup.entries.flatMap { group ->
             samples(group).map { it.reason }
         })) }
+        // 选片时编辑列表暂时离开组合，保留原滚动位置供取消返回。
+        val editorList = rememberLazyListState()
+        var returnIndex by rememberSaveable(tag.id) { mutableStateOf<Int?>(null) }
+        fun openPicker(slot: String, itemKey: String = slot) {
+            returnIndex = editorList.layoutInfo.visibleItemsInfo.firstOrNull { it.key == itemKey }?.index
+            choose(slot)
+        }
         val slots = groups.map { OptionalGroup.valueOf(it) }
+        val selectedIds = listOfNotNull(upperId, lowerId) + optionalIds.filter { it.isNotBlank() }
+        val media by produceState(state.examplesMedia, selectedIds) {
+            value = viewModel.selectedVideos(selectedIds)
+        }
         if (picking != null) {
             val slot = picking.toIntOrNull()
             val adding = OptionalGroup.entries.find { it.name == picking }
@@ -419,13 +450,24 @@ class TagThresholdActivity : AppCompatActivity() {
                 ThresholdComparison.LOWER -> false
                 else -> adding?.needsModifier ?: slot?.let { slots.getOrNull(it)?.needsModifier }
             }
-            val eligible = state.choices.orEmpty().filter { needsModifier == null || it.hasModifier == needsModifier }
-            val filterLabel = when (needsModifier) {
+            val filter = SampleFilter(
+                ordinaryTag = if (overall) null else tag.tagName,
+                needsModifier = if (overall) null else needsModifier,
+                reserved = reserved,
+            )
+            val filterLabel = if(overall) "${tag.tagName} · 全部可读视频，不要求已有标签" else when (needsModifier) {
                 true -> "已标记「${tag.tagName}」和「夯」"
                 false -> "已标记「${tag.tagName}」，尚未标记「夯」"
                 null -> "已标记「${tag.tagName}」"
             }
-            Picker(eligible, reserved, filterLabel, state.busy) { video ->
+            val referenceId = when (picking) {
+                ThresholdComparison.LOWER -> upperId
+                ThresholdComparison.UPPER -> lowerId
+                else -> if (needsModifier == true) lowerId ?: upperId else upperId ?: lowerId
+            }
+            val reference = media[referenceId]
+            val referenceLabel = if (referenceId == upperId) ThresholdComparison.UPPER_LABEL else ThresholdComparison.LOWER_LABEL
+            fun select(video: ThresholdVideo) {
                 when (picking) {
                     ThresholdComparison.UPPER -> { upperId = video.id; upperReason = "" }
                     ThresholdComparison.LOWER -> { lowerId = video.id; lowerReason = "" }
@@ -438,55 +480,70 @@ class TagThresholdActivity : AppCompatActivity() {
                         optionalReasons = ArrayList(optionalReasons).apply { set(checkNotNull(slot), "") }
                     }
                 }
+                // 新样例插入在添加按钮原来的位置，更换样例则沿用原卡片的位置。
+                returnIndex?.let { editorList.requestScrollToItem(it) }
                 choose(null)
+            }
+            SamplePicker(viewModel, filter, filterLabel, reference, referenceLabel) { video ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(8.dp)) {
+                        VideoPreview(video, "视频文件缺失")
+                        SampleTags(video)
+                        TextButton(onClick = { select(video) }) { Text("选作样例") }
+                    }
+                }
             }
             return
         }
         fun selected(group: OptionalGroup) = slots.indices.filter { slots[it] == group && optionalIds[it].isNotBlank() }
             .map { ThresholdReference(optionalIds[it], optionalReasons[it]) }
-        val media = remember(state.choices, state.examplesMedia) { state.examplesMedia + state.choices.orEmpty().associateBy { it.id } }
+
         LazyColumn(
+            state = editorList,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item { Text("「${tag.tagName}」", style = MaterialTheme.typography.titleMedium) }
-            item {
+            item(key = ThresholdComparison.UPPER) {
                 ReferenceEditor(ThresholdComparison.UPPER_LABEL, "例如，眼神自然，动作也很放松。",
                     media[upperId], upperReason, { upperReason = it }, state.busy) {
-                    choose(ThresholdComparison.UPPER)
+                    openPicker(ThresholdComparison.UPPER)
                 }
+                attributes(upperId)
             }
-            item {
+            item(key = ThresholdComparison.LOWER) {
                 ReferenceEditor(ThresholdComparison.LOWER_LABEL, "例如，表情有些刻意。",
                     media[lowerId], lowerReason, { lowerReason = it }, state.busy) {
-                    choose(ThresholdComparison.LOWER)
+                    openPicker(ThresholdComparison.LOWER)
                 }
+                attributes(lowerId)
             }
             OptionalGroup.entries.forEach { group ->
                 val members = slots.indices.filter { slots[it] == group }
                 item {
-                    Text("${group.title} · ${members.size}" + if (group == OptionalGroup.EXCELLENT) " / 2" else "",
+                    Text("${group.title} · ${members.size}" + if (!overall && group == OptionalGroup.EXCELLENT) " / 2" else "",
                         style = MaterialTheme.typography.titleMedium)
                 }
-                items(members, key = { optionalIds[it] }) { slot ->
+                items(members, key = { "sample:${optionalIds[it]}" }) { slot ->
                     StudyCard(group.title) {
                         VideoPreview(media[optionalIds[slot]], "样例视频已失效")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { choose(slot.toString()) }, enabled = !state.busy) { Text("更换视频") }
+                            OutlinedButton(onClick = { openPicker(slot.toString(), "sample:${optionalIds[slot]}") }, enabled = !state.busy) { Text("更换视频") }
                             TextButton(onClick = {
                                 groups = ArrayList(groups).apply { removeAt(slot) }
                                 optionalIds = ArrayList(optionalIds).apply { removeAt(slot) }
                                 optionalReasons = ArrayList(optionalReasons).apply { removeAt(slot) }
                             }, enabled = !state.busy) { Text("移除") }
                         }
+                        attributes(optionalIds[slot])
                         BasisEditor(group.title, "可以简短写下特别在意的地方。", optionalReasons[slot], state.busy) { text ->
                             optionalReasons = ArrayList(optionalReasons).apply { set(slot, text) }
                         }
                     }
                 }
-                if (group != OptionalGroup.EXCELLENT || members.size < 2) item {
-                    OutlinedButton(onClick = { choose(group.name) }, enabled = !state.busy) {
+                if (overall || group != OptionalGroup.EXCELLENT || members.size < 2) item(key = group.name) {
+                    OutlinedButton(onClick = { openPicker(group.name) }, enabled = !state.busy) {
                         Text("添加${group.title.removePrefix("补充")}")
                     }
                 }
@@ -494,7 +551,7 @@ class TagThresholdActivity : AppCompatActivity() {
             item {
                 val saved = state.examples
                 val changed = saved != null && (
-                    saved.upperVideoId != upperId || saved.lowerVideoId != lowerId ||
+                    (overall && annotations!=state.annotations) || saved.upperVideoId != upperId || saved.lowerVideoId != lowerId ||
                     saved.upperReason != ThresholdBasis.normalize(upperReason) ||
                     saved.lowerReason != ThresholdBasis.normalize(lowerReason) ||
                     OptionalGroup.entries.any { group ->
@@ -510,7 +567,7 @@ class TagThresholdActivity : AppCompatActivity() {
                     onClick = {
                         viewModel.saveExamples(TagThresholdExamples(
                             tag.id, checkNotNull(upperId), upperReason, checkNotNull(lowerId), lowerReason,
-                        ), selected(OptionalGroup.EXCELLENT), ThresholdSupplements(selected(OptionalGroup.UPPER), selected(OptionalGroup.LOWER)))
+                        ), selected(OptionalGroup.EXCELLENT), ThresholdSupplements(selected(OptionalGroup.UPPER), selected(OptionalGroup.LOWER)),annotations)
                     },
                     enabled = !state.busy && upperId != null && lowerId != null && upperId != lowerId,
                 ) { Text("保存门槛样例") }
@@ -574,31 +631,22 @@ class TagThresholdActivity : AppCompatActivity() {
     }
 
     @Composable
-    private fun Picker(choices: List<ThresholdVideo>, exclude: Set<String>, filterLabel: String, busy: Boolean, select: (ThresholdVideo) -> Unit) {
-        var query by rememberSaveable { mutableStateOf("") }
-        val filtered = remember(choices, query, exclude) {
-            choices.filter { it.id !in exclude && (it.title.contains(query.trim(), true) || it.id.contains(query.trim())) }
+    private fun SampleTags(video: ThresholdVideo) {
+        val status = when {
+            video.hasModifier -> ThresholdComparison.MODIFIER
+            video.tagNames.isEmpty() -> "未打标签"
+            else -> "未标夯"
         }
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            item {
-                Text(filterLabel, style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), label = { Text("搜索文案或视频 ID") }, singleLine = true)
-            }
-            if (!busy && filtered.isEmpty()) item { Text("没有符合条件的本地视频") }
-            items(filtered, key = { it.id }) { video ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(8.dp)) {
-                        VideoPreview(video, "视频文件缺失")
-                        TextButton(onClick = { select(video) }) { Text("选作样例") }
-                    }
-                }
+        val otherTags = video.otherTagNames
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(status, style = MaterialTheme.typography.labelLarge,
+                color = if (video.hasModifier) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (otherTags.isNotEmpty()) {
+                Text(otherTags.joinToString(" · "), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
+
 
     @Composable
     private fun Review(state: TagThresholdState, review: ThresholdReviewState) {

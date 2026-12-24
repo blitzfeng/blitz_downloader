@@ -1,5 +1,7 @@
 package com.blitz.downloader.viewmodel
 
+import com.blitz.downloader.data.attributed
+
 import com.blitz.downloader.cloud.VideoPlace
 
 import android.app.Application
@@ -302,7 +304,11 @@ abstract class ManageTabViewModel(app: Application) : AndroidViewModel(app) {
      * 新增取数入口一律经过这里，否则筛选会「漏一层」。
      */
     protected suspend fun postProcess(list: List<DownloadedVideoEntity>): List<DownloadedVideoEntity> {
-        val filtered = filterByTagEditCount(filterByTagCount(filters.relation.apply(list)))
+        val scoped=filters.attribution?.let { filter ->
+            val ids=com.blitz.downloader.BlitzApp.instance.database.attributed(filter)
+            list.filter { it.awemeId in ids }
+        } ?: list
+        val filtered = filterByTagEditCount(filterByTagCount(filters.relation.apply(scoped)))
         val place = filters.place ?: return sortEntities(filtered)
         return withContext(Dispatchers.IO) { sortEntities(filtered.filter { storage(it) == place }) }
     }

@@ -46,9 +46,9 @@ internal object OpenAiThresholdFrames {
         return (remaining+listOfNotNull(incoming)).takeIf { it.size <= capacity }
     }
 
-    fun allocate(sizes: List<Int>, mainCount: Int = sizes.size): List<Int> {
+    fun allocate(sizes: List<Int>, mainCount: Int = sizes.size, budgetBase:Int=mainCount): List<Int> {
         val result = sizes.map { minOf(it,1) }.toMutableList()
-        var remaining = minOf(4, maxOf(6,mainCount) + 4 - result.sum())
+        var remaining = minOf(4, maxOf(6,budgetBase) + 4 - result.sum())
         for (round in 2..3) for (i in sizes.indices) if (remaining > 0 && sizes[i] >= round) {
             result[i]++
             remaining--
@@ -98,18 +98,23 @@ internal object OpenAiThresholdFrames {
         val accepted = choices.picks
         val seen = Unique()
         state.pinned?.let { ThresholdFrameSelector.extract(file,it,1).firstOrNull()?.let(seen::add) }
-        val active = nodes.filter {
-            val plan = PreferenceJson.decode<VideoPlan>(it.inputJson) ?: return@filter false
-            val sample = extra ?: when (role) {
-                "upper" -> VideoSample(role,pair.upper)
-                "lower" -> VideoSample(role,pair.lower)
+        val sample = extra ?: when (role) {
+            "upper" -> VideoSample(role,pair.upper)
+            "lower" -> VideoSample(role,pair.lower)
+            else -> null
+        }
+        val target = if(CompositeScope.isGroup(pair.tag) && sample!=null)
+            VideoPlan(pair,VideoSettings.permission(c),sample) else null
+        val records = nodes.flatMap { node ->
+            if (node.status!="SUCCEEDED" || node.inputHash!=PreferenceJson.hash(node.inputJson)) return@flatMap emptyList()
+            val plan = PreferenceJson.decode<VideoPlan>(node.inputJson) ?: return@flatMap emptyList()
+            val finding = PreferenceJson.decode<VideoFinding>(node.outputJson ?: "") ?: return@flatMap emptyList()
+            val compatible = when {
+                role in plan.clips && plan.rebind(pair,sample)!=null -> finding
+                target!=null -> plan.observationFor(target,finding)
                 else -> null
             }
-            role in plan.clips && plan.rebind(pair,sample) != null
-        }
-        val records = active.flatMap { node ->
-            val finding = PreferenceJson.decode<VideoFinding>(node.outputJson ?: "") ?: return@flatMap emptyList()
-            finding.frames.filter { it.role == role }.map { FramePickRecord(node.nodeId,it.ms,it.ms,it.reason) }
+            compatible?.frames.orEmpty().filter { it.role == role }.map { FramePickRecord(node.nodeId,it.ms,it.ms,it.reason) }
         }
         return (accepted + records).distinctBy { it.key }.mapNotNull { record ->
             if (record.key in choices.ignored()) return@mapNotNull null
@@ -156,7 +161,7 @@ internal object OpenAiThresholdFrames {
         if (groups.isEmpty()) return groups
         val multi = VideoSettings.prefs(c).getBoolean("multi",true)
         val videos = ThresholdVideos(c,db)
-        val list = groups.sortedBy { it.ordinaryTagId }.mapNotNull { group ->
+        val list = groups.sortedBy { if(it.ordinaryTagId>0) it.ordinaryTagId else Long.MAX_VALUE }.mapNotNull { group ->
             val hash = listOf(group.ordinaryTagId,group.modifierTagId).sorted()
             val addition = preference?.videoRules?.get(hash)
             val joined = preference?.fusedRules?.get(hash)
@@ -189,7 +194,7 @@ internal object OpenAiThresholdFrames {
                 else -> 1
             } }
         val sizes = indices.map { (g,i) -> list[g].second[i].size }
-        val slots = indices.zip(allocate(sizes, list.size * 2)).toMap()
+        val slots = indices.zip(allocate(sizes, list.size * 2,list.count { it.first.ordinaryTagId>0 }*2)).toMap()
         return list.mapIndexed { g,(group,sides) ->
             val labels = listOf(ThresholdComparison.UPPER_LABEL,ThresholdComparison.LOWER_LABEL) +
                 group.supplements.map { it.label }

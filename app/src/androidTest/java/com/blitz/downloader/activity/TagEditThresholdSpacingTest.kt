@@ -10,6 +10,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.unit.dp
 import com.blitz.downloader.dialog.TagEditDialogContent
 import com.blitz.downloader.ui.theme.BlitzTheme
@@ -21,6 +23,75 @@ import org.junit.Test
 
 class TagEditThresholdSpacingTest {
     @get:Rule val compose = createAndroidComposeRule<PreferenceLearningActivity>()
+
+    @Test fun largeFontKeepsActionsAndCancelsWithoutSaving() {
+        var canceled=false
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val density=androidx.compose.ui.platform.LocalDensity.current
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides
+                    androidx.compose.ui.unit.Density(density.density,1.5f)) {
+                    BlitzTheme {
+                        com.blitz.downloader.dialog.AttributionDialog(
+                            (1L..26L).associateWith { "属性$it" },
+                            com.blitz.downloader.model.Attribution(),dismiss={ canceled=true }) { error("不应保存") }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("综合审美").performClick()
+        compose.onNodeWithText("属性26").performScrollTo().performClick()
+        compose.onNodeWithText("应用").assertIsDisplayed()
+        compose.onNodeWithText("取消").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(canceled) }
+    }
+
+    @Test fun leadSelectorAndOptionalSupport() {
+        val lead=com.blitz.downloader.model.CompositeScope.forLead(12)
+        val tags=listOf(com.blitz.downloader.data.db.TagEntity("综合审美",id=-45),
+            com.blitz.downloader.data.db.TagEntity("综合审美 · 性感主导",id=lead))
+        var selected:Long?=null
+        var attr:com.blitz.downloader.model.Attribution?=null
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                BlitzTheme {
+                    val show=androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                    CompositeSettings(-45,tags,setOf(-45L),false) { selected=it.id; show.value=true }
+                    if(show.value) com.blitz.downloader.dialog.AttributionDialog(
+                        mapOf(12L to "性感",3L to "纯欲"),com.blitz.downloader.model.Attribution(),
+                        dismiss={},lockedLead=12L) { attr=it }
+                }
+            }
+        }
+        compose.onNodeWithText("切换或新增",substring=true).performClick()
+        compose.onNodeWithText("性感主导").performClick()
+        compose.onNodeWithText("选择辅助属性").performClick()
+        compose.onNodeWithText("纯欲").performClick()
+        compose.onNodeWithText("应用").performClick()
+        compose.runOnIdle {
+            assertEquals(lead,selected)
+            assertEquals(listOf("lead","support"),attr!!.members.map { it.role })
+        }
+    }
+
+    @Test fun compositeAttributionCanBeSavedWithNoPercentage() {
+        var result:com.blitz.downloader.model.Attribution?=null
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                BlitzTheme {
+                    com.blitz.downloader.dialog.AttributionDialog(
+                        mapOf(1L to "主属性",2L to "另一属性"),
+                        com.blitz.downloader.model.Attribution(),dismiss={}) { result=it }
+                }
+            }
+        }
+        compose.onNodeWithText("综合审美").performClick()
+        compose.onNodeWithText("主属性").performClick()
+        compose.onNodeWithText("另一属性").performClick()
+        compose.onNodeWithText("应用").performClick()
+        assertEquals(listOf(1L,2L),result?.ids)
+        assertTrue(result!!.members.all { it.percent==null })
+    }
 
     @Test fun diagnosticActionSharesSingleVideoToolbar() {
         compose.runOnUiThread {
@@ -65,6 +136,31 @@ class TagEditThresholdSpacingTest {
         assertEquals(before.right, after.right)
         assertEquals(280f, (after.right - after.left).value, 1f)
         assertTrue(after.bottom - after.top > before.bottom - before.top)
+    }
+
+    @Test fun untouchedNearSuggestionIsNeitherCheckedNorDeclined() {
+        var saved = false
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                BlitzTheme {
+                    Column {
+                        TagEditDialogContent(
+                            allTags = listOf("舞蹈","夯"), currentTags = listOf("舞蹈"), parentMap = emptyMap(),
+                            aiSuggestionEnabled = true,
+                            aiState = TagEditDialogViewModel.AiSuggestionState.Success(823,
+                                setOf("舞蹈","夯"), examinedThresholdTags=listOf("舞蹈"),needsThresholdReview=true),
+                            hasVideoFile = false, onRequestAiSuggestion = {}, onPreviewVideo = {},
+                            onConfirm = { tags, _, evaluated, _, below, _ ->
+                                assertTrue("夯" !in tags && "夯" !in evaluated && below.isEmpty())
+                                saved = true
+                            }, onCancel = {},
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText(compose.activity.getString(android.R.string.ok)).performClick()
+        compose.runOnIdle { assertTrue(saved) }
     }
 
     @Test fun multipleThresholdsPackTogetherAndKeepTheirOwnActions() {

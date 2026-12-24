@@ -26,6 +26,9 @@ data class ThresholdVideoCheck(
 
 @Dao
 interface ThresholdVideoDao {
+    @Query("SELECT videoId FROM threshold_video_check WHERE analysisId IN (:ids)")
+    suspend fun reviewVideos(ids: List<Long>): List<String>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(row: ThresholdVideoCheck): Long
 

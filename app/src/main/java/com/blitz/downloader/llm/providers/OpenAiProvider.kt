@@ -74,7 +74,7 @@ internal class OpenAiProvider(
     override val modelId = config.model
 
     override suspend fun generateTagSuggestion(request: TagSuggestionRequest): Result<TagSuggestionResponse> = call {
-        val sorted = request.copy(thresholds = request.thresholds.sortedBy { it.ordinaryTagId })
+        val sorted = request.copy(thresholds = request.thresholds.sortedBy { if (it.ordinaryTagId>0) it.ordinaryTagId else Long.MAX_VALUE })
         val prompt = TagSuggestionRequestBuilder.openAiText(sorted)
         val wire = mutableListOf<WirePart>()
         val boundaries = mutableSetOf<Int>()
@@ -131,7 +131,8 @@ internal class OpenAiProvider(
                 usingFiles = !compatible && lease.ids.isNotEmpty(),
                 schema = GeminiProvider.TAG_SUGGESTION_SCHEMA
                     .let { if (request.focusIds.isEmpty()) it else DiagnosticProtocol.schema(it) }
-                    .let { if (sorted.thresholds.isEmpty()) it else BorderlineProtocol.schema(it) }.toStrictJsonSchema())
+                    .let { if (sorted.thresholds.isEmpty()) it else BorderlineProtocol.schema(it) }
+                    .let { if (sorted.compositeMode==0) it else CompositeProtocol.schema(it) }.toStrictJsonSchema())
         }
         val response = try {
             try {
@@ -147,6 +148,7 @@ internal class OpenAiProvider(
         try {
             gson.fromJson(response.text, GeminiTagSuggestionPayload::class.java)
                 .toDomain().copy(diagnostics = response.diagnostics,
+                    composite = if(sorted.compositeMode>0) CompositeProtocol.parse(response.text,sorted.compositeMode) else null,
                     borderlineThresholds = if (sorted.thresholds.isEmpty()) emptyList() else BorderlineProtocol.parse(response.text))
         } catch (error: Exception) {
             throw LlmResponseException("OpenAI 标签输出解析失败", response.diagnostics)
@@ -154,19 +156,21 @@ internal class OpenAiProvider(
     }
 
     override suspend fun learnPreference(request: PreferenceLearningRequest): Result<PreferenceLearningResponse> = call {
-        val refs = if (request.thresholdImages) request.images.mapIndexed { i, pair -> i to pair.second }.toMap() else emptyMap()
+        val referenceImages = request.thresholdImages || request.visualEnhancement
+        val refs = if (referenceImages) request.images.mapIndexed { i, pair -> i to pair.second }.toMap() else emptyMap()
         val lease = if (refs.isEmpty()) ReferenceLease() else files?.acquire(config, refs) ?: ReferenceLease()
         suspend fun send(ids: Map<Int,String>): Parsed {
             val content = buildList {
                 add(textPart(request.prompt()))
                 request.images.forEachIndexed { index, (caseId, image) ->
-                    add(textPart(if (request.thresholdImages) caseId else "案例 $caseId 的证据图"))
+                    add(textPart(if (referenceImages) caseId else "案例 $caseId 的证据图"))
                     val id = ids[index]
-                    if (id == null) add(imagePart(image, if (request.thresholdImages) "high" else "low"))
+                    if (id == null) add(imagePart(image, if (referenceImages) "high" else "low"))
                     else add(mapOf("type" to "input_image","file_id" to id,"detail" to "high"))
                 }
             }
-            return create(api,listOf(mapOf("role" to "user","content" to content)),learning=true,usingFiles=ids.isNotEmpty())
+            return create(api,listOf(mapOf("role" to "user","content" to content)),learning=true,
+                schema=if (request.contrast) contrastSchema else learningSchema,usingFiles=ids.isNotEmpty())
         }
         val response = try {
             try { send(lease.ids) } catch (e: IncompatibleInput) {
@@ -175,7 +179,7 @@ internal class OpenAiProvider(
                 send(emptyMap())
             }
         } finally { lease.release() }
-        PreferenceLearningProtocol.parse(response.text, response.diagnostics, merging = request.merging)
+        PreferenceLearningProtocol.parse(response.text, response.diagnostics, merging = request.merging, request = request)
     }
 
     override suspend fun summarizePreference(request: PreferenceSummaryRequest): Result<String> = call {
@@ -342,6 +346,7 @@ internal class OpenAiProvider(
 
     companion object {
         private val gson = Gson()
+        private val contrastSchema by lazy { PreferenceLearningProtocol.contrastSchema.toStrictJsonSchema() }
         private val learningSchema by lazy { PreferenceLearningProtocol.schema.toStrictJsonSchema() }
         private val tagSchema by lazy { GeminiProvider.TAG_SUGGESTION_SCHEMA.toStrictJsonSchema() }
         private val sharedApi by lazy { createApi(90) }

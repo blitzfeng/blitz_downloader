@@ -90,7 +90,7 @@ interface TagDao {
     suspend fun reassignChildren(oldParent: String, newParent: String)
 
     /** 查询当前最大 [TagEntity.id]；表为空或全部未分配时返回 0，新标签应使用 MAX+1。 */
-    @Query("SELECT COALESCE(MAX(id), 0) FROM tags")
+    @Query("SELECT COALESCE(MAX(id), 0) FROM (SELECT id FROM tags UNION ALL SELECT id FROM retired_tag)")
     suspend fun getMaxId(): Long
 
     /** 更新单个标签的稳定数值标识（[TagEntity.id]）。 */

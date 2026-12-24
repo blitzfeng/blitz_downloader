@@ -1,5 +1,9 @@
 package com.blitz.downloader.data
 
+import com.blitz.downloader.model.CompositeScope
+import com.blitz.downloader.llm.providers.CompositeProtocol
+import com.blitz.downloader.llm.providers.CompositeResult
+
 import androidx.room.withTransaction
 import android.content.Context
 import android.util.Log
@@ -114,6 +118,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         val candidateTagNames: List<String> = emptyList(),
         val tagChanges: List<TagChangeSuggestion> = emptyList(),
         val examinedThresholdTags: List<String> = emptyList(),
+        val needsThresholdReview: Boolean = false,
     )
 
     /**
@@ -192,9 +197,10 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         }
         val preferenceProfileText = preference?.text?.takeIf { it.isNotEmpty() } ?: preferenceRepository.compatibleLegacySummary()
         preparation.enter("夯门槛样例读取")
+        var compositeSkip="夯标签不可用"
         val openAiFirst = providers.firstOrNull()?.providerId == "openai"
         val thresholdReferences = frameExtraction.withPermit {
-            thresholdLoader.load(awemeId, tags, preference,openAi=openAiFirst)
+            thresholdLoader.load(awemeId, tags, preference,openAi=openAiFirst,composite=openAiFirst && mode.composite>0,existing=currentTagNames,skip={ compositeSkip=it })
         }
 
         preparation.enter("抽帧名额等待")
@@ -377,12 +383,12 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         val (llmProvider, response) = providers.requestInPriorityOrder { provider ->
             attempts += "${provider.providerId} · ${provider.modelId}"
             sent = if (provider.providerId == "openai") frameExtraction.withPermit {
-                val groups = if (openAiFirst) thresholdReferences else thresholdLoader.load(awemeId,tags,preference,openAi=true)
+                val groups = if (openAiFirst) thresholdReferences else thresholdLoader.load(awemeId,tags,preference,openAi=true,composite=mode.composite>0,existing=currentTagNames,skip={ compositeSkip=it })
                 val enhanced = OpenAiThresholdFrames.enhance(appContext,db,groups,preference)
-                if (mode.auto) sources = enhanced.associate { group ->
+                if (mode.auto) sources = enhanced.filter { it.ordinaryTagId>0 }.associate { group ->
                     group.ordinaryTagId to ThresholdReviewQueue.fingerprint(db,awemeId,group.ordinaryTagId)
                 }
-                measuredRequest.copy(thresholds = enhanced)
+                measuredRequest.copy(thresholds = enhanced,compositeMode=if(enhanced.any { CompositeScope.isGroup(it.ordinaryTagId) }) mode.composite else 0)
             } else if (openAiFirst) frameExtraction.withPermit {
                 measuredRequest.copy(thresholds=thresholdLoader.load(awemeId,tags,preference))
             } else measuredRequest
@@ -397,6 +403,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
 
         // 解析建议结果，并根据 parentId / parentTagName 在本地自动继承与补齐父标签
         val latestTags = videoTagRepository.getAvailableTagEntities()
+        var composite:CompositeResult?=null
         val (deduplicatedCandidates, candidateNotes) = runCatching {
             val requestedIds = request.tagVocabulary.mapTo(mutableSetOf()) { it.tagId }
             val allowedTags = latestTags.map { tag ->
@@ -408,7 +415,18 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
             val existingIds = latestTags.filter { it.tagName in existing }.mapTo(mutableSetOf()) { it.id }
             val repaired = TagChangeSuggestions.repairInvalidReplacements(resolved, latestTags, existing)
             val checked = TagChangeSuggestions.checkThreshold(repaired.candidates, sent, existingIds)
-            TagChangeSuggestions.validate(checked, latestTags, existing) to repaired.notes
+            val valid=TagChangeSuggestions.validate(checked, latestTags, existing)
+            val (merged,result)=CompositeProtocol.merge(sent,response.composite,valid,existingIds,
+                allowedTags.filter { it.enableAi && !it.categoryOnly }.map { it.id }.toSet()
+                    .intersect(existingIds + response.candidates.map { it.tagId }))
+            if(llmProvider.providerId=="openai" && mode.composite>0)
+                composite=if(result==null) CompositeResult(mode.composite,problem=compositeSkip) else {
+                    val versions=result.scope?.let { preference?.compositeVersions?.get(it) }.orEmpty().takeIf {
+                        sent.thresholds.any { it.ordinaryTagId==result.scope && !it.preferenceRule.isNullOrBlank() }
+                    }.orEmpty()
+                    result.copy(version=versions.lastOrNull(),versions=versions)
+                }
+            merged to repaired.notes
         }.getOrElse { error ->
             val failure = response.diagnostics?.let { LlmResponseException(error.message.orEmpty(), it) } ?: error
             AiAnalysisLogStore.updateEntry(logId) { it.withFailure(failure, System.currentTimeMillis() - startTime) }
@@ -462,7 +480,15 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
             )
         }
 
-        val examinedTagIds = sent.thresholds.map { it.ordinaryTagId }
+        val singleGroups=sent.thresholds.filter { it.ordinaryTagId>0 }
+        val examinedTagIds = singleGroups.map { it.ordinaryTagId }
+        val audit = if (llmProvider.providerId=="openai" && (sent.thresholds.isNotEmpty() || composite!=null)) {
+            com.blitz.downloader.llm.providers.BorderlineProtocol.evaluate(response.borderlineThresholds,
+                singleGroups.associate { it.ordinaryTagId to it.ordinaryTagName },sent.thresholds.firstOrNull()?.modifierTagId ?: 0L,
+                latestTags.filter { it.tagName in currentTagNames }.map { it.id }.toSet(),
+                deduplicatedCandidates,sent.keyFrames.size,mode.radius).copy(composite=composite)
+        } else null
+        val thresholdNotes = audit?.let { listOfNotNull(it.summary(),composite?.detail()) + it.grades.map { grade -> grade.detail() } }.orEmpty()
         val uuid = newUuid()
         val analysisId = videoAiAnalysisDao.insert(
             VideoAiAnalysisEntity(
@@ -475,6 +501,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
                 createdAtMillis = now,
                 examinedThresholdTagIds = examinedTagIds.joinToString(","),
                 analysisUuid = uuid,
+                thresholdAudit = audit?.let { gson.toJson(it) },
             ),
         )
         videoVisualFeatureDao.insert(
@@ -488,17 +515,21 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
 
         val archived = runCatching {
             DiagnosticStorage.capture(appContext, uuid, awemeId, llmProvider.providerId, llmProvider.modelId,
-                sent, preference, wire, output, response, deduplicatedCandidates, candidateNotes, attempts)
+                sent, preference, wire, output, response, deduplicatedCandidates, candidateNotes + thresholdNotes, attempts)
         }.isSuccess
         AiAnalysisLogStore.updateEntry(logId) { it.copy(analysisId = analysisId,
             fullPrompt = if (llmProvider.providerId == "openai") wire.mapNotNull { part -> part.text }.joinToString("\n") else it.fullPrompt,
-            candidateNotes = candidateNotes + sent.thresholds.flatMap { group -> group.sequence.map { "门槛参考 · ${it.first}" } } + if (archived) emptyList() else listOf("诊断资料未归档，请进入漏判诊断检查权限并重试")) }
-        if (llmProvider.providerId=="openai" && sent.thresholds.isNotEmpty()) {
+            candidateNotes = candidateNotes + thresholdNotes + sent.thresholds.flatMap { group -> group.sequence.map { "门槛参考 · ${it.first}" } } + if (archived) emptyList() else listOf("诊断资料未归档，请进入漏判诊断检查权限并重试")) }
+        if (audit!=null) {
             try {
-                val near = com.blitz.downloader.llm.providers.BorderlineProtocol.choose(response.borderlineThresholds,
-                    examinedTagIds.toSet(),sent.thresholds.first().modifierTagId,
-                    latestTags.filter { it.tagName in currentTagNames }.map { it.id }.toSet(),deduplicatedCandidates,sent.keyFrames.size)
-                val first = near.firstOrNull()
+                val near = audit.queue()
+                val first = near.firstOrNull()?.takeUnless { composite?.suggested==true }
+                val overall=audit.composite
+                if(first==null && overall?.near(mode.radius)==true && overall.mode==2 &&
+                    com.blitz.downloader.model.ThresholdComparison.MODIFIER !in currentTagNames) {
+                    db.thresholdVideoDao().insert(com.blitz.downloader.data.db.ThresholdVideoCheck(analysisId,awemeId,batchId,
+                        overall.scope ?: CompositeScope.KEY,overall.scopeName ?: CompositeScope.NAME,"",false,false,"请人工判断",overall.detail()))
+                }
                 if (first != null) ThresholdReviewQueue.enqueue(appContext,db,analysisId,awemeId,batchId,mode,logId,
                     sent,near,preference?.version,sources[first.tagId] ?: "")
             } catch (e: CancellationException) { throw e }
@@ -511,6 +542,8 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
                 candidateTagIds = deduplicatedCandidates.map { it.tagId },
                 candidateTagNames = deduplicatedCandidates.map { it.tagName },
                 tagChanges = TagChangeSuggestions.describe(deduplicatedCandidates, latestTags),
+                needsThresholdReview = audit?.selected()?.isNotEmpty() == true ||
+                    (composite?.mode==2 && composite?.near(mode.radius)==true),
                 examinedThresholdTags = examinedTagIds.mapNotNull { id ->
                     latestTags.firstOrNull { it.id == id && it.enableAi && !it.categoryOnly }?.tagName
                 },
@@ -537,7 +570,7 @@ class AiTagSuggestionRepository(context: Context, private val providerFor: (AiCo
         val decoded = SuggestedTagCodec.decode(analysis.suggestedTagIds)
         // 门槛分析的夯反馈由带属性的案例承载。
         excludedIds += decoded.values.filter { it.thresholdTagId != null }.map { it.tagId }
-        if (excludeThresholdModifier || analysis.thresholdScopeIds().isNotEmpty()) {
+        if (excludeThresholdModifier || analysis.thresholdAudit!=null || analysis.thresholdScopeIds().isNotEmpty()) {
             tags.firstOrNull { it.tagName == "夯" }?.let { excludedIds += it.id }
         }
         val suggested = decoded.filterKeys { it !in excludedIds }

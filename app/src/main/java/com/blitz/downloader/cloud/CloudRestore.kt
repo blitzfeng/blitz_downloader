@@ -41,6 +41,25 @@ internal class CloudRestore(private val app: BlitzApp, private val access: Recov
             tables to identity
         }
 
+    internal fun compatibleSnapshot(template:File,local:DatabaseSnapshot.Info,incoming:File,info:DatabaseSnapshot.Info):Boolean {
+        if (info.version !in 43..46) return false
+        val (tables,identity) = structure(template,local)
+        val v45 = tables - setOf("lead_annotation","retired_tag")
+        val legacy = v45.filterKeys { it !in setOf("threshold_attribution","threshold_member",
+            "threshold_action","threshold_draft","composite_annotation") }
+        val expected = when(info.version) {
+            43 -> legacy.mapValues { (name,columns) ->
+                if (name!="video_ai_analysis") columns else columns.filterNot {
+                    it.first() in setOf("thresholdAudit","thresholdChoice")
+                }.toSet()
+            } to "54f10ce3a2b4b63ce4a8069bb0d9c041"
+            44 -> legacy to "12a125d5824c91f7f73511ad4adfd2e7"
+            45 -> v45 to "3ecb6e9a50c112eee1367f97273dc0e8"
+            else -> tables to identity
+        }
+        return structure(incoming,info)==expected
+    }
+
     private fun save(log: Journal) {
         val out = journal.startWrite()
         try { out.write(json.toJson(log).toByteArray()); journal.finishWrite(out) }
@@ -55,7 +74,7 @@ internal class CloudRestore(private val app: BlitzApp, private val access: Recov
             if (part.exists() && part.canonicalFile == part && part.name.startsWith(".blitz-")) check(part.delete())
         }
         val switched = log.database != null && dbFile.exists() && dbFile.digest() == log.database
-        if (switched) dbFile.verifyV43()
+        if (switched) dbFile.verifyCloudDatabase()
         else for (entry in log.files.asReversed()) {
             val file = File(entry.path)
             if (file.isFile && file.canonicalFile == file && file.digest() == entry.digest) check(file.delete())
@@ -100,12 +119,12 @@ internal class CloudRestore(private val app: BlitzApp, private val access: Recov
                 json.fromJson(it,RestoreMap::class.java).also { data -> data.check(c,version.catalog) }
             } else null
             val db = map?.database?.let {
-                ensure(map.dbVersion == 43,"数据库版本不兼容")
+                ensure(map.dbVersion in 43..46,"数据库版本不兼容")
                 val incoming = fetch(it,true)
                 val template = File(dir,"template")
                 val local = app.databaseBackupCoordinator.privateSnapshot(template)
-                val info = incoming.verifyV43()
-                ensure(local.version == info.version && structure(template,local) == structure(incoming,info),
+                val info = incoming.verifyCloudDatabase()
+                ensure(info.version==map.dbVersion && compatibleSnapshot(template,local,incoming,info),
                     "数据库结构不兼容")
                 incoming
             }
@@ -161,7 +180,7 @@ internal class CloudRestore(private val app: BlitzApp, private val access: Recov
             }
             var missing = 0
             if (db != null) {
-                val counts = db.verifyV43().counts
+                val counts = db.verifyCloudDatabase().counts
                 SQLiteDatabase.openDatabase(db.path,null,SQLiteDatabase.OPEN_READWRITE).use { sql ->
                     sql.beginTransaction()
                     try {
@@ -178,7 +197,7 @@ internal class CloudRestore(private val app: BlitzApp, private val access: Recov
                         sql.setTransactionSuccessful()
                     } finally { sql.endTransaction() }
                 }
-                ensure(db.verifyV43().counts == counts,"恢复行数不一致")
+                ensure(db.verifyCloudDatabase().counts == counts,"恢复行数不一致")
             }
             return Prepared(dir,placements.values.toList(),conflicts,db,missing,reused,c.versionId,existing)
         } catch (e: Exception) { dir.deleteRecursively(); throw e }

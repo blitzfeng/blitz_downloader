@@ -316,7 +316,7 @@ internal class Publication(val dav: WebDav, val library: String) {
             AttachmentMap(d.uuid,d.work,d.name,ref,d.digest)
         }
         val map = if (scope.needsRecoveryKey)
-            RestoreMap(1,library,version,scope,db?.let { 43 },db,mappings,attachments) else null
+            RestoreMap(1,library,version,scope,db?.let { 46 },db,mappings,attachments) else null
         val restore = if (map != null) {
             val plain = File(dir,"mapping")
             plain.writeText(json.toJson(map))

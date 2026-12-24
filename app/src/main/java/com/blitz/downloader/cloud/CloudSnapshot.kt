@@ -27,13 +27,13 @@ internal fun checkedWorkId(work: String, restored: Boolean, row: Long, redact: (
     return work
 }
 
-internal fun File.verifyV43() = DatabaseSnapshot.validate(this).also {
-    ensure(it.version == 43, "数据库版本不兼容，需要 v43")
+internal fun File.verifyCloudDatabase() = DatabaseSnapshot.validate(this).also {
+    ensure(it.version in 43..46, "数据库版本不兼容，需要 v43 至 v46")
 }
 
 // 仅处理独立副本。清除临时会话与请求数据，并重建文件以清除空闲页残留。
 internal fun sanitize(file: File) {
-    file.verifyV43()
+    file.verifyCloudDatabase()
     SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
         db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() }
         db.beginTransaction()
@@ -50,7 +50,7 @@ internal fun sanitize(file: File) {
         } finally { db.endTransaction() }
         db.execSQL("VACUUM")
     }
-    file.verifyV43()
+    file.verifyCloudDatabase()
 }
 
 internal data class Source(val original: String, val member: Member, val open: () -> InputStream)

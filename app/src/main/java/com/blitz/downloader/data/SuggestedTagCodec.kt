@@ -27,9 +27,9 @@ object SuggestedTagCodec {
         candidates: List<TagCandidate>,
         tagIdToEvidencePath: Map<Long, String> = emptyMap(),
     ): String {
-        if (candidates.any { it.action != "add" || it.thresholdTagId != null }) {
+        if (candidates.any { it.action != "add" || it.thresholdTagId != null || it.compositeDecision }) {
             return gson.toJson(candidates.map { candidate ->
-                SuggestedTagDetail(candidate.tagId, candidate.confidence, tagIdToEvidencePath[candidate.tagId],
+                SuggestedTagDetail(candidate.tagId, candidate.confidence.takeUnless { candidate.compositeDecision }, tagIdToEvidencePath[candidate.tagId],
                     candidate.action, candidate.replacesTagIds, candidate.changeReason, candidate.coexistingTagIds, candidate.thresholdTagId)
             })
         }

@@ -97,7 +97,7 @@ internal fun RestorePanel(app: BlitzApp, pub: Publication, busy: Boolean, setBus
                     withContext(Dispatchers.IO) {
                         CloudStore(app).pause()
                         CloudStore.transfer.withLock {
-                            restore.rollback.verifyV43()
+                            restore.rollback.verifyCloudDatabase()
                             app.databaseBackupCoordinator.restore { restore.rollback.inputStream() }
                         }
                     }

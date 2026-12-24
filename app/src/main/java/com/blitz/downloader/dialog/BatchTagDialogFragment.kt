@@ -1,5 +1,8 @@
 package com.blitz.downloader.dialog
 
+import com.blitz.downloader.model.AttributionEdit
+import com.blitz.downloader.model.PreferenceJson
+
 import android.os.Bundle
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -64,21 +67,22 @@ class BatchTagDialogFragment : ComposeDialogFragment() {
     @Composable
     override fun DialogContent() {
         BatchTagDialogContent(
-            selectedCount = awemeIds.size,
+            selectedCount = awemeIds.size, ids=awemeIds,
             allTags = allTags,
             preCheckedTags = preCheckedTags,
             parentMap = parentMap,
-            onConfirmTags = { tags -> finishWith(ACTION_ADD_TAGS, tags) },
+            onConfirmTags = { tags, edit -> finishWith(ACTION_ADD_TAGS, tags,edit) },
             onConfirmBump = { finishWith(ACTION_BUMP_COUNT, emptyList()) },
             onCancel = { dismiss() },
         )
     }
 
-    private fun finishWith(action: String, tags: List<String>) {
+    private fun finishWith(action: String, tags: List<String>,edit:AttributionEdit?=null) {
         parentFragmentManager.setFragmentResult(
             REQUEST_KEY,
             Bundle().apply {
                 putString(RESULT_ACTION, action)
+                edit?.let { putString(RESULT_ATTR,PreferenceJson.encode(it)) }
                 putStringArrayList(RESULT_AWEME_IDS, ArrayList(awemeIds))
                 putStringArrayList(RESULT_TAGS, ArrayList(tags))
             },
@@ -144,12 +148,15 @@ private fun BatchTagDialogContent(
     allTags: List<String>,
     preCheckedTags: List<String>,
     parentMap: Map<String, String>,
-    onConfirmTags: (List<String>) -> Unit,
+    ids:List<String> = emptyList(),
+    onConfirmTags: (List<String>,AttributionEdit?) -> Unit,
     onConfirmBump: () -> Unit,
     onCancel: () -> Unit,
 ) {
     var stage by rememberSaveable { mutableStateOf(Stage.PICK_TAGS) }
     val checked = rememberCheckedTags(preCheckedTags)
+    var editJson by rememberSaveable { mutableStateOf("") }
+    val edit=PreferenceJson.decode<AttributionEdit>(editJson)
 
     when (stage) {
         Stage.PICK_TAGS -> {
@@ -164,6 +171,10 @@ private fun BatchTagDialogContent(
                 )
             }
             Spacer(Modifier.height(16.dp))
+            if(ids.isNotEmpty()) UniformButton(ids,checked,edit) {
+                if(it?.remove==true) checked.remove("夯")
+                editJson=it?.let { v -> PreferenceJson.encode(v) }.orEmpty()
+            }
             TagCheckGrid(
                 allTags = allTags,
                 checked = checked,
@@ -187,8 +198,8 @@ private fun BatchTagDialogContent(
                 trailing = {
                     TextButton(onClick = onCancel) { Text(stringResource(android.R.string.cancel)) }
                     TextButton(
-                        onClick = { onConfirmTags(allTags.filter { it in checked }) },
-                        enabled = checked.isNotEmpty(),
+                        onClick = { onConfirmTags(allTags.filter { it in checked && !(edit?.remove==true && it=="夯") },edit) },
+                        enabled = checked.isNotEmpty() || edit!=null,
                     ) {
                         Text(stringResource(android.R.string.ok))
                     }
@@ -230,7 +241,7 @@ private fun BatchTagDialogPreview() {
                 allTags = listOf("美腿", "可爱", "纯欲", "波霸", "乳沟", "穿搭"),
                 preCheckedTags = listOf("美腿"),
                 parentMap = emptyMap(),
-                onConfirmTags = {},
+                onConfirmTags = { _,_-> },
                 onConfirmBump = {},
                 onCancel = {},
             )

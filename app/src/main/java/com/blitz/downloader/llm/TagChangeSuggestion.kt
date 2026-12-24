@@ -129,8 +129,8 @@ object TagChangeSuggestions {
     internal fun checkThreshold(
         candidates: List<TagCandidate>, request: TagSuggestionRequest, existingIds: Set<Long>,
     ): List<TagCandidate> {
-        val scopes = request.thresholds.associateBy { it.ordinaryTagId }
-        val modifiers = scopes.values.mapTo(mutableSetOf()) { it.modifierTagId }
+        val scopes = request.thresholds.filter { it.ordinaryTagId>0 }.associateBy { it.ordinaryTagId }
+        val modifiers = request.thresholds.mapTo(mutableSetOf()) { it.modifierTagId }
         val present = existingIds + candidates.map { it.tagId } - candidates.flatMap { it.replacesTagIds }.toSet()
         return candidates.mapNotNull { candidate ->
             if (candidate.tagId !in modifiers) return@mapNotNull candidate.copy(thresholdTagId = null)

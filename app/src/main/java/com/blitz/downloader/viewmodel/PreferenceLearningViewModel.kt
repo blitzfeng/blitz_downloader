@@ -8,7 +8,9 @@ import com.blitz.downloader.data.PreferenceOverview
 import com.blitz.downloader.data.StudyPreview
 import com.blitz.downloader.data.describe
 import com.blitz.downloader.data.StudyPlanner
+import com.blitz.downloader.data.VisualPlan
 import com.blitz.downloader.data.ThresholdFusion
+import com.blitz.downloader.data.withCompositeScopes
 import com.blitz.downloader.data.FusionOption
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -68,7 +70,7 @@ class PreferenceLearningViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun readOverview() {
         val overview = repository.overview()
-        val names = repository.db.tagDao().getAllEntities().associate { it.id to it.tagName }
+        val names = repository.db.tagDao().getAllEntities().withCompositeScopes().associate { it.id to it.tagName }
         mutable.value = mutable.value.copy(overview = overview, configured = repository.serviceConfigured(), tagNames = names)
     }
 
@@ -127,10 +129,14 @@ class PreferenceLearningViewModel(app: Application) : AndroidViewModel(app) {
 
     internal suspend fun diagnostics(id: String) = repository.dao.diagnostics(id)
 
+    internal suspend fun visualPreview(preview: StudyPreview, tags: Set<Long>) =
+        StudyPlanner(repository).previewVisual(preview,tags)
+
     internal fun confirm(pictures: Set<Long>, selected: List<com.blitz.downloader.data.VideoPlan>,
-                         tags: Set<Long>, onStarted: (String) -> Unit) = action {
+                         tags: Set<Long>,feedback:Set<Long> = emptySet(), visuals: Map<Long,VisualPlan>? = null,
+                         onStarted: (String) -> Unit) = action {
         val preview = checkNotNull(mutable.value.preview)
-        val queue = StudyPlanner(repository).confirm(preview,pictures,selected,tags)
+        val queue = StudyPlanner(repository).confirm(preview,pictures,selected,tags,feedback,visuals)
         if (!PreferenceLearningService.start(getApplication(),queue.first(),false,queue)) {
             queue.forEach { repository.dao.cancelQueued(it) }
             closePlan()

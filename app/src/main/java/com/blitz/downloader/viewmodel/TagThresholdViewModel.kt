@@ -1,5 +1,9 @@
 package com.blitz.downloader.viewmodel
 
+import com.blitz.downloader.model.CompositeScope
+import com.blitz.downloader.model.Attribution
+import com.blitz.downloader.data.withCompositeScopes
+
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -12,6 +16,8 @@ import com.blitz.downloader.data.ThresholdFrameAudit
 import com.blitz.downloader.data.ThresholdPreparation
 import com.blitz.downloader.data.ThresholdReviewState
 import com.blitz.downloader.data.ThresholdVideo
+import com.blitz.downloader.data.SampleFilter
+import com.blitz.downloader.data.SampleCursor
 import com.blitz.downloader.data.db.TagEntity
 import com.blitz.downloader.data.db.TagThresholdExamples
 import com.blitz.downloader.model.ThresholdReference
@@ -52,7 +58,7 @@ internal class TagThresholdViewModel(
     fun load(key: String?) = task {
         if (loaded) return@task
         ids = key?.let { withContext(Dispatchers.IO) { BatchReviewSelection.read(getApplication(), key) } }
-        val tags = repository.ordinaryTags()
+        val tags = repository.ordinaryTags().let { if(key==null) it.withCompositeScopes() else it }
         _state.update { it.copy(tags = tags, fromSelection = key != null, model = repository.configuredModel()) }
         val tag = tags.firstOrNull { it.id == savedState.get<Long>("tag") }
             ?: tags.firstOrNull { it.tagName == "纯欲" } ?: tags.firstOrNull()
@@ -117,19 +123,19 @@ internal class TagThresholdViewModel(
         val supplements = tag?.let { repository.supplements(it.id) } ?: ThresholdSupplements()
         val media = repository.videos(listOfNotNull(examples?.upperVideoId, examples?.lowerVideoId) +
             (excellent + supplements.all).map { it.videoId })
+        val annotations=if(tag!=null && CompositeScope.isGroup(tag.id)) repository.annotations(tag.id) else emptyMap()
+        val configured=repository.configuredGroups()
         val preparation = if (tag != null && ids != null) repository.prepare(tag.id, ids.orEmpty()) else null
         _state.update {
             it.copy(tag = tag, examples = examples, excellent = excellent, supplements = supplements,
                 examplesMedia = media.associateBy { video -> video.id },
-                preparation = preparation, choices = null)
+                preparation = preparation, annotations=annotations,configuredGroups=configured)
         }
     }
 
-    fun loadChoices() = task {
-        val tag = _state.value.tag ?: return@task
-        val choices = repository.choices(tag.tagName)
-        _state.update { it.copy(choices = choices) }
-    }
+    suspend fun sampleTags() = repository.sampleTags()
+    suspend fun samplePage(filter: SampleFilter, after: SampleCursor?) = repository.samplePage(filter, after)
+    suspend fun selectedVideos(ids: List<String>) = repository.selectedVideos(ids)
 
     fun removeMainExamples(expected: TagThresholdExamples) = task {
         repository.removeMainExamples(expected)
@@ -137,11 +143,11 @@ internal class TagThresholdViewModel(
         _state.update { it.copy(message = "已移除主样例，无其他引用的云端视频将自动清理") }
     }
 
-    fun saveExamples(examples: TagThresholdExamples, excellent: List<ThresholdReference>, supplements: ThresholdSupplements) = task {
-        repository.saveExamples(examples, excellent, supplements)
+    fun saveExamples(examples: TagThresholdExamples, excellent: List<ThresholdReference>, supplements: ThresholdSupplements,annotations:Map<String,Attribution>?=null) = task {
+        repository.saveExamples(examples, excellent, supplements,annotations)
         loadTag(_state.value.tag)
         _state.update { it.copy(
-            message = "已保存门槛样例。学习时按勾选上传，自动复核只用两条主样例。无引用的旧副本会自动清理。",
+            message = if(CompositeScope.isGroup(examples.tagId)) "已保存综合样例。学习时按勾选上传，综合临界仅人工复核。" else "已保存门槛样例。学习时按勾选上传，自动复核只用两条主样例。无引用的旧副本会自动清理。",
             savedExamplesCount = it.savedExamplesCount + 1,
         ) }
     }
@@ -219,12 +225,14 @@ internal data class TagThresholdState(
     val check: FrameCheckState? = null,
     val commonRules: String? = null,
     val tags: List<TagEntity> = emptyList(),
+    val annotations:Map<String,Attribution> = emptyMap(),
+    val configuredGroups:Set<Long> = emptySet(),
     val tag: TagEntity? = null,
     val examples: TagThresholdExamples? = null,
     val excellent: List<ThresholdReference> = emptyList(),
     val supplements: ThresholdSupplements = ThresholdSupplements(),
     val examplesMedia: Map<String, ThresholdVideo> = emptyMap(),
-    val choices: List<ThresholdVideo>? = null,
+
     val fromSelection: Boolean = false,
     val preparation: ThresholdPreparation? = null,
     val model: String? = null,

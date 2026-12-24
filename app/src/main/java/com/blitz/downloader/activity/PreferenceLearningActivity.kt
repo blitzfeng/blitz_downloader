@@ -1,8 +1,11 @@
 package com.blitz.downloader.activity
 
+import com.blitz.downloader.model.CompositeScope
+
 import com.blitz.downloader.data.mergeCalls
 import com.blitz.downloader.data.videoCalls
 import com.blitz.downloader.data.VideoBasis
+import com.blitz.downloader.data.VisualPreview
 import com.blitz.downloader.model.ThresholdBasis
 import android.content.Context
 import android.content.Intent
@@ -110,7 +113,7 @@ class PreferenceLearningActivity : AppCompatActivity() {
         var confirmDelete by rememberSaveable(version) { mutableStateOf(false) }
         var confirmRetry by rememberSaveable(runId) { mutableStateOf(false) }
         val tag = intent.getLongExtra("videoTag",0)
-        var choice by rememberSaveable { mutableStateOf(arrayListOf(if (tag > 0) StudyKind.VIDEO.name else StudyKind.HISTORY.name)) }
+        var choice by rememberSaveable { mutableStateOf(arrayListOf(if (tag != 0L) StudyKind.VIDEO.name else StudyKind.HISTORY.name)) }
         val kinds = choice.map { StudyKind.valueOf(it) }.toSet()
         val units = remember(runs) { runs.associate { it.runId to studyUnit(it.manifestJson) } }
         val byRun = remember(profiles) { profiles.groupBy { it.runId } }
@@ -134,7 +137,7 @@ class PreferenceLearningActivity : AppCompatActivity() {
         val expired = tasks.filter { it.status == "STALE" }
         val pending = tasks.filter { statusByRun[it.runId] in setOf("QUEUED","RUNNING","MERGING","FAILED","INTERRUPTED","CANCELLED") }
         val finished = tasks - pending.toSet() - expired.toSet()
-        var autoPreview by rememberSaveable { mutableStateOf(tag > 0) }
+        var autoPreview by rememberSaveable { mutableStateOf(tag != 0L) }
         LaunchedEffect(state.busy, autoPreview) {
             if (autoPreview && !state.busy) {
                 autoPreview = false
@@ -146,14 +149,25 @@ class PreferenceLearningActivity : AppCompatActivity() {
         var pictureIds by rememberSaveable(preview) { mutableStateOf(state.preview?.pictures.orEmpty()
             .filter { tag == 0L || it.tag == tag }.map { it.tag }.toLongArray()) }
         val pictures = pictureIds.toSet()
+        var feedback by rememberSaveable(preview) { mutableStateOf(longArrayOf()) }
         var picked by rememberSaveable(preview) { mutableStateOf<ArrayList<String>?>(null) }
         val keys = picked?.toSet() ?: options.orEmpty().firstOrNull { it.plan?.pair?.tag == tag }
             ?.samples.orEmpty().filter { it.main }.map { it.selectionKey(tag) }.toSet()
+        fun changeVideos(ids: Set<String>, checked: Boolean) {
+            val current = picked?.toSet() ?: keys
+            picked = ArrayList(if (checked) current + ids else current - ids)
+        }
         val mergeOnly = state.preview?.mergeOnly == true
         var mergeIds by rememberSaveable(preview) { mutableStateOf(
             state.preview?.existing?.keys.orEmpty().singleOrNull()?.let { longArrayOf(it) } ?: longArrayOf()) }
         val selected = if (mergeOnly) emptyList() else options.flatMap { it.selected(keys) }
         val summaryIds = if (mergeOnly) mergeIds.toSet() else selected.map { it.pair.tag }.toSet()
+        var visual by rememberSaveable(preview) { mutableStateOf(false) }
+        val visualPlan = state.preview?.takeIf { visual && it.mergeOnly && it.update == null && summaryIds.isNotEmpty() }
+        var frames by remember(preview,visual,summaryIds) { mutableStateOf<VisualPreview?>(null) }
+        LaunchedEffect(visualPlan?.id,summaryIds) {
+            if (visualPlan != null) frames = viewModel.visualPreview(visualPlan,summaryIds)
+        }
         val run = runs.firstOrNull { it.runId == runId }
         val review = state.review?.takeIf { it.profile.version == version }
         val canPlan = !state.busy && runs.none { it.status in setOf("QUEUED", "RUNNING", "MERGING") }
@@ -240,6 +254,10 @@ class PreferenceLearningActivity : AppCompatActivity() {
                                 val reviewUnit = remember(review.profile.manifestJson) { studyUnit(review.profile.manifestJson) }
                                 reviewUnit?.let { unit ->
                                     Text(unit.label,style=MaterialTheme.typography.titleMedium)
+                                    if(CompositeScope.isGroup(unit.tag)) {
+                                        Text("对照刚达标与略低样例，核实支持、反对和证据不足之处。主次调整不等于单项达标。")
+                                        unit.corrections?.forEach { (key,line) -> Text("纠偏 #$key · $line") }
+                                    }
                                     Text(when {
                                         shadow -> "此标签已使用综合规则。恢复独立规则后才能单独应用。"
                                         review.profile.displayStatus() == "DISABLED" -> "本版本规则已停用。如需启用，请复制为草稿，勾选启用规则后应用。"
@@ -422,9 +440,19 @@ class PreferenceLearningActivity : AppCompatActivity() {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     val videoOnly = plan.kinds == setOf(StudyKind.VIDEO)
                                     LearningCard("学习范围") {
-                                        Text(if (mergeOnly) "综合已有视频结果 · 仅发送文字" else if (videoOnly) "仅学习夯门槛视频，请至少勾选一条原片。" else
-                                            plan.kinds.joinToString(" · ") { it.title })
+                                        Text(when {
+                                            mergeOnly && visual -> "综合已有视频结果 · 文字与门槛图"
+                                            mergeOnly -> "综合已有视频结果 · 文字重新提炼"
+                                            videoOnly -> "仅学习夯门槛视频，请至少勾选一条原片。"
+                                            else -> plan.kinds.joinToString(" · ") { it.title }
+                                        })
                                         Text("视频按标签生成综合草稿。应用前，原有有效规则继续生效。",style=MaterialTheme.typography.bodySmall)
+                                        if (mergeOnly) {
+                                            StudyCheck("视觉增强提炼","加看选中组的门槛图，按图片用量额外计费。关闭时只发文字。两种方式都不上传原片。",
+                                                visual,!state.busy) { visual = it }
+                                            if (visual && summaryIds.isEmpty()) Text("请先选择要增强的组")
+                                            if (visualPlan != null && frames == null) Text("正在本机核对门槛图…")
+                                        }
                                         if (plan.excluded.isNotEmpty()) Text("已排除 ${plan.excluded.size} 个标签")
                                         plan.warnings.forEach { Text(it,color=MaterialTheme.colorScheme.error) }
                                     }
@@ -446,6 +474,14 @@ class PreferenceLearningActivity : AppCompatActivity() {
                                             pictureIds = (if (on) pictures + row.tag else pictures - row.tag).toLongArray()
                                         }
                                     }
+                                    for ((scope,lines) in plan.corrections) if(scope in pictures && lines.isNotEmpty()) {
+                                        LearningCard("${state.tagNames[scope] ?: "综合审美"}纠偏 · 选填") {
+                                            Text("勾选的文字随综合图文任务提炼，增加输入用量，不上传这些作品的原片。")
+                                            for((id,line) in lines) StudyCheck("反馈 #$id",line,id in feedback,!state.busy) { on ->
+                                                feedback=(if(on) feedback.toSet()+id else feedback.toSet()-id).toLongArray()
+                                            }
+                                        }
+                                    }
                                     if (mergeOnly) {
                                         plan.existing.forEach { (id, sources) ->
                                             val pair = sources.first().plan.pair
@@ -459,6 +495,14 @@ class PreferenceLearningActivity : AppCompatActivity() {
                                                         Text("${pair.name} × 夯",style=MaterialTheme.typography.titleMedium)
                                                     }
                                                     Text(SynthesisPlan(sources,plan.common).counts)
+                                                    frames?.errors?.get(id)?.let { Text(it,color=MaterialTheme.colorScheme.error) }
+                                                    frames?.plans?.get(id)?.let { images ->
+                                                        var show by rememberSaveable(plan.id,id) { mutableStateOf(false) }
+                                                        TextButton(onClick={ show = !show }) {
+                                                            Text(if (show) "收起图片清单" else "查看将发送的 ${images.labels.size} 张门槛图")
+                                                        }
+                                                        if (show) Text(images.labels.joinToString("\n"),style=MaterialTheme.typography.bodySmall)
+                                                    }
                                                     Text("按当前判断综合 · 复用 ${sources.size} 份，其中历史结论 ${sources.count { it.historical }} 份")
                                                     Text(if (id in summaryTags) "将生成新版综合草稿" else "保留已启用的独立规则，审核后切换",
                                                         style=MaterialTheme.typography.bodySmall)
@@ -471,12 +515,21 @@ class PreferenceLearningActivity : AppCompatActivity() {
                                         options.orEmpty().forEach { item ->
                                             androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth()) {
                                                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                                                    Text("${item.name} × 夯", style=MaterialTheme.typography.titleMedium)
+                                                    val group = item.plan?.pair
+                                                    val samples = item.samples
+                                                    if (group == null) {
+                                                        Text("${item.name} × 夯", style = MaterialTheme.typography.titleMedium)
+                                                    } else {
+                                                        val ids = samples.mapTo(mutableSetOf()) { it.selectionKey(group.tag) }
+                                                        StudyGroupCheck("${item.name} × 夯", ids.count { it in keys }, ids.size, !state.busy) {
+                                                            changeVideos(ids, it)
+                                                        }
+                                                    }
                                                     if (item.error.isNotBlank()) Text(item.error, color=MaterialTheme.colorScheme.error)
-                                                    val group = item.plan?.pair ?: return@Column
+                                                    if (group == null) return@Column
                                                     val prior = plan.existing[group.tag].orEmpty()
                                                     if (prior.isNotEmpty()) Text("可复用已有文字依据 · ${SynthesisPlan(prior,plan.common).counts}。勾选原片会重新学习该视频。",style=MaterialTheme.typography.bodySmall)
-                                                    item.samples.forEach { sample ->
+                                                    samples.forEach { sample ->
                                                         val id = sample.selectionKey(group.tag)
                                                         val checked = id in keys
                                                         val clip = sample.clip
@@ -485,10 +538,10 @@ class PreferenceLearningActivity : AppCompatActivity() {
                                                             shape=MaterialTheme.shapes.medium,
                                                             color=if (checked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                                                         ) {
-                                                            Row(Modifier.fillMaxWidth().toggleable(checked, role=Role.Checkbox) {
-                                                                if (!state.busy) picked = ArrayList(if (it) keys + id else keys - id)
+                                                            Row(Modifier.fillMaxWidth().toggleable(checked, enabled = !state.busy, role = Role.Checkbox) {
+                                                                changeVideos(setOf(id), it)
                                                             }.padding(vertical=12.dp,horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
-                                                                Checkbox(checked, onCheckedChange=null, modifier=Modifier.padding(end=10.dp))
+                                                                Checkbox(checked, onCheckedChange=null, enabled = !state.busy, modifier=Modifier.padding(end=10.dp))
                                                                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                                                                     Text("${sample.title} · $status",style=MaterialTheme.typography.titleSmall)
                                                                     Text(ThresholdBasis.describe(clip.reason),style=MaterialTheme.typography.bodyMedium)
@@ -510,17 +563,21 @@ class PreferenceLearningActivity : AppCompatActivity() {
                                         val incoming = selected.filter { it.pair.tag == id }.map { VideoBasis("", it) }
                                         videoCalls(SynthesisPlan.select(incoming + plan.existing[id].orEmpty()).size)
                                     }
-                                    if (summaryIds.isNotEmpty()) LearningCard("按标签综合 · $calls 次文字请求") {
-                                        Text("OpenAI ${plan.pictureModel?.modelId.orEmpty()} · 按用量计费。综合只发送有效结论、判断方式、具体原因及修订、标签定义和通用规则。")
+                                    if (summaryIds.isNotEmpty()) LearningCard("按标签综合 · $calls 次" + if (visual) "请求" else "文字请求") {
+                                        Text("OpenAI ${plan.pictureModel?.modelId.orEmpty()} · 按用量计费。综合使用已有观察、判断依据、修订、标签定义和通用规则。多批汇总会附带各批分析。")
+                                        if (visual && frames?.plans?.keys == summaryIds) {
+                                            Text("每组仅最终提炼附图，共 ${frames?.plans?.values?.sumOf { it.labels.size }} 张。可复用已同步图片，缺少的按当前云端设置发送。")
+                                        }
                                     }
                                     Text("本次共 ${(if (plan.history == null) 0 else 1) + pictures.size + selected.size + summaryIds.size} 项任务")
                                     Text("各项依次执行。开始后可切到后台，允许通知后可查看进度。")
                                     Button(
                                         modifier = Modifier.fillMaxWidth(),
-                                        enabled = !state.busy && (summaryIds.isEmpty() || plan.pictureModel != null) &&
+                                        enabled = !state.busy && (!visual || frames?.plans?.keys == summaryIds) &&
+                                            (summaryIds.isEmpty() || plan.pictureModel != null) &&
                                             (plan.history != null || pictures.isNotEmpty() || summaryIds.isNotEmpty()),
-                                        onClick = { viewModel.confirm(pictures,selected,summaryIds) { runId = it } },
-                                    ) { Text(if (mergeOnly) "确认综合提炼" else if (selected.isEmpty()) "确认开始" else "确认上传并开始学习") }
+                                        onClick = { viewModel.confirm(pictures,selected,summaryIds,feedback.toSet(),if (visual) frames?.plans else null) { runId = it } },
+                                    ) { Text(if (visual) "确认发送门槛图并提炼" else if (mergeOnly) "确认综合提炼" else if (selected.isEmpty()) "确认开始" else "确认上传并开始学习") }
                                     TextButton(onClick = viewModel::closePlan, modifier = Modifier.fillMaxWidth()) { Text("返回概览") }
                                 }
                             }
@@ -597,7 +654,7 @@ class PreferenceLearningActivity : AppCompatActivity() {
                             val tagIds = if (focus != 0L) listOf(focus) else grouped.keys.toList()
                             items(tagIds,key={ "group-$it" }) { tagId ->
                                 val option = state.fusions[tagId]?.takeIf {
-                                    tagId !in state.excludedTagIds && it.input.modifier !in state.excludedTagIds
+                                    tagId !in state.excludedTagIds && CompositeScope.lead(tagId) !in state.excludedTagIds && it.input.modifier !in state.excludedTagIds
                                 }
                                 ThresholdRuleCard(state.tagNames[tagId] ?: "标签 #$tagId",grouped[tagId].orEmpty(),units,
                                     option,canPlan,open={ version=it; viewModel.clearMessage() },
@@ -704,6 +761,40 @@ class PreferenceLearningActivity : AppCompatActivity() {
     private fun LearningCard(title: String, content: @Composable () -> Unit) = StudyCard(title,content)
 
     @Composable
+    private fun AestheticReport(report: com.blitz.downloader.model.AestheticAnalysis, version: Long, edited: Boolean) {
+        var open by rememberSaveable(version) { mutableStateOf(false) }
+        androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text("完整审美分析",style=MaterialTheme.typography.titleMedium)
+                if (report.visualCount > 0) Text("视觉增强 · ${report.visualCount} 张门槛图",style=MaterialTheme.typography.labelLarge)
+                Text(report.comparison,style=MaterialTheme.typography.bodyMedium)
+                val levels = mapOf("explicit" to "人工明确","supported" to "多例支持","tentative" to "待验证")
+                Text(levels.map { (id,title) -> "$title ${report.inferences.count { it.level == id }}" }.joinToString(" · "),
+                    style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+                report.warning?.let { Text(it,color=MaterialTheme.colorScheme.error) }
+                if (open) {
+                    Text("共同点与干扰因素",style=MaterialTheme.typography.titleSmall)
+                    Text(report.shared)
+                    Text("属性表现与组合",style=MaterialTheme.typography.titleSmall)
+                    Text(report.combinations)
+                    report.inferences.forEach { item ->
+                        androidx.compose.material3.HorizontalDivider()
+                        Text("${levels[item.level]} · ${item.claim}",style=MaterialTheme.typography.titleSmall)
+                        Text(item.evidence)
+                        Text("反例与验证 · ${item.counterexample}",style=MaterialTheme.typography.bodyMedium)
+                        Text("依据 · ${item.sources.joinToString("、")}",style=MaterialTheme.typography.bodySmall)
+                    }
+                    Text("局限与补证",style=MaterialTheme.typography.titleSmall)
+                    Text(report.limits)
+                    Text("日常分析只使用下方执行规则。"+if (edited) "本报告保留编辑前的推断。" else "待验证推测仅供审核。",
+                        style=MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick={ open = !open }) { Text(if (open) "收起分析" else "展开证据与推测") }
+            }
+        }
+    }
+
+    @Composable
     private fun RuleCard(
         review: PreferenceReview, rule: PreferenceRule, descriptions: Map<String, PreferenceSourceReview>,
         busy: Boolean, editingRuleKey: String?, onEdit: (String?) -> Unit,
@@ -749,6 +840,15 @@ class PreferenceLearningActivity : AppCompatActivity() {
                         startActivity(Intent(this@PreferenceLearningActivity,TagThresholdActivity::class.java)
                             .putExtra("videoTag",rule.tagIds.firstOrNull { review.tagNames[it] != "夯" } ?: 0L))
                     }) { Text("查看 AI 推荐与原片") }
+                }
+                if (rule.scope == "threshold") {
+                    val report = rule.analysis
+                    if (report != null) {
+                        AestheticReport(report, review.profile.version, edited != null)
+                    } else if (review.videoDetails[rule.scopeKey] == null || review.videoCounts != null) {
+                        Text("此版本没有完整审美分析。重新提炼可生成对照报告，原版本保留。",style=MaterialTheme.typography.bodySmall)
+                    }
+                    Text("日常执行规则",style=MaterialTheme.typography.titleSmall)
                 }
                 Text(content.criteria)
                 val conditions = listOf("支持" to content.positiveSignals, "反例" to content.negativeSignals,

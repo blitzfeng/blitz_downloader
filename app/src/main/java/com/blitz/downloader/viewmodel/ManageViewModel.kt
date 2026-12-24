@@ -74,6 +74,8 @@ class ManageViewModel(app: Application) : AndroidViewModel(app) {
     )
     val filters: StateFlow<Map<Int, ManageFilterState>> = _filters.asStateFlow()
 
+    fun filterAttribution(filter:com.blitz.downloader.model.AttributionFilter?) = updateFilters(TAB_VIDEO) { it.copy(attribution=filter) }
+
     fun filterStorage(place: com.blitz.downloader.cloud.VideoPlace?) = updateFilters(TAB_VIDEO) { it.copy(place = place) }
 
     fun filtersOf(tab: Int): ManageFilterState = _filters.value[tab] ?: ManageFilterState()

@@ -148,7 +148,11 @@ object TagSuggestionRequestBuilder {
         val references = buildString {
             if (sorted.thresholds.isNotEmpty()) appendLine("先用标签定义和普通偏好判断属性，再按通用门槛条件和人工标定的两侧样例判断夯。普通偏好不能代替夯标准，辅助规则不得覆盖人工边界。静态画面无法证明动作持续时不要臆测。")
             thresholdText(sorted)
-            if (sorted.thresholds.isNotEmpty()) appendLine("borderlineThresholds 默认空数组。仅当普通属性成立、画面接近刚达标且缺少可用视频核实的具体动态差异，填写普通 tagId、接近理由 reason、待核实的动作或持续性 missing、当前证据帧号 frames。已有夯、明确达标或略低、仅低置信度、仅主观审美难以解释、关键画面全缺时留空。")
+            if (sorted.thresholds.isNotEmpty()) {
+                appendLine("无论是否建议夯，对每个已成立（已有且保留或本次建议）且提供参考的普通属性，在 borderlineThresholds 各输出一次。填普通 tagId、对照两侧的可见依据 reason、当前视频证据帧号 frames。不得按比例挑选夯。")
+                appendLine("score 是相对刚达标样例的整数，与标签 confidence 独立。-3 差距大，-2 明显低于，-1 接近但略低，0 相当，1 略高，2 稳定超过，3 明显优秀。按实际证据打分。多组达标仍只建议一个夯。")
+                appendLine("kind 选 dynamic（原片可核实的动作、变化、持续性，missing 必须写清具体疑点）、aesthetic（整体感染力或审美取舍，missing 写分歧）、clear（无疑点，missing 留空）、unknown（无可见依据，frames 为空，score 填 0 占位不计分）。仅低置信度不能当作动态疑点。")
+            }
         }
         val current = buildString {
             existing(sorted)
@@ -177,12 +181,24 @@ object TagSuggestionRequestBuilder {
 
     private fun StringBuilder.thresholdText(request: TagSuggestionRequest) {
         if (request.thresholds.isNotEmpty()) appendLine(ThresholdBasis.GUIDANCE)
+        if (request.compositeMode>0) {
+            appendLine("综合审美先按本片独立判断主导与辅助，再只选一个对照组。唯一主导有专属组时必须使用该组；没有对应组、共同主导或主次不明时只用通用组。没有可用组则 status=unknown。")
+            appendLine("composite.referenceLeadId 填实际采用的组号字符串，通用组或无可用组填 0。不得为了套用门槛改变主次或挑选最高分。严格隔离其他组的规则、理由和图片。")
+            appendLine("组内优先参考辅助属性完全相同、其次重叠最多的补充样例，仍以该组两侧主样例为界。优秀只提示亮点。不同组合的相似不能替代本片证据。")
+        }
         request.thresholds.forEach {
             val upper = ThresholdComparison.UPPER_LABEL
             val lower = ThresholdComparison.LOWER_LABEL
             appendLine()
             appendLine("【${it.ordinaryTagName} × 夯】")
-            appendLine("先判断「${it.ordinaryTagName}」是否成立，再与标有该属性的${if (it.sequence.isEmpty()) "两张" else "两侧多帧"}门槛参考图比较。")
+            if(com.blitz.downloader.model.CompositeScope.isGroup(it.ordinaryTagId)) {
+                val lead=com.blitz.downloader.model.CompositeScope.lead(it.ordinaryTagId)
+                appendLine(if(lead==null) "通用综合组，组号 0" else "本组只供主导属性 ID $lead 使用，组号 $lead")
+                appendLine(com.blitz.downloader.model.CompositeScope.GUIDE)
+                appendLine("综合只填 composite，不填入普通候选夯或 borderlineThresholds，不是词表标签。commonVerdict 仅回答通用硬条件 pass/fail/unknown，无条件用 pass。")
+                appendLine("选择一个最有证据的组合，members 至少两个独立且保留的普通属性，tagId 用词表 ID，role 为 lead 或 support，允许多项 lead。percent 估计各自贡献，合计100，无法估计全填0。")
+                appendLine("综合对照两侧，分数与单项独立。status 为 scored 时 score 为 -3 到 3，kind、reason、missing、frames 同单项。不可比或证据不足用 unknown，score 填0占位，说明缺失。")
+            } else appendLine("先判断「${it.ordinaryTagName}」是否成立，再与标有该属性的${if (it.sequence.isEmpty()) "两张" else "两侧多帧"}门槛参考图比较。")
             appendLine("「$upper」代表最低可接受水准。${ThresholdBasis.prompt(it.upperReason)}")
             appendLine("「$lower」代表接近但仍低于门槛。${ThresholdBasis.prompt(it.lowerReason)}")
             if (it.supplements.isNotEmpty()) {
@@ -196,6 +212,7 @@ object TagSuggestionRequestBuilder {
             if (it.ordinaryTagName == "纯欲") {
                 appendLine("先看面容、眼神和清纯神态，再看反差。露肤只作辅助加分。")
             }
+            if(com.blitz.downloader.model.CompositeScope.isGroup(it.ordinaryTagId)) return@forEach
             appendLine("首要表现低于刚达标样例或画面证据不足时，保留成立的普通标签。仅当「${it.ordinaryTagName}」已存在或本次建议且达到这组门槛时，才可将「夯」归因给它（thresholdTagId 填 ${it.ordinaryTagId}）。")
         }
         request.thresholds.firstOrNull()?.let {

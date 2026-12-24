@@ -2,13 +2,43 @@ package com.blitz.downloader.activity
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import com.google.gson.JsonParser
+
+@Composable
+internal fun StudyGroupCheck(
+    title: String, selected: Int, total: Int, enabled: Boolean, onChange: (Boolean) -> Unit,
+) {
+    val state = when {
+        selected == 0 -> ToggleableState.Off
+        selected == total -> ToggleableState.On
+        else -> ToggleableState.Indeterminate
+    }
+    val active = enabled && total > 0
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).triStateToggleable(
+            state = state, enabled = active, role = Role.Checkbox,
+            onClick = { onChange(state != ToggleableState.On) },
+        ).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        TriStateCheckbox(state = state, onClick = null, enabled = active)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            val action = if (state == ToggleableState.On) "取消全选" else "全选本组"
+            Text("已选 $selected/$total · $action", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
 
 @Composable
 internal fun StudyCheck(title: String, detail: String, selected: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {

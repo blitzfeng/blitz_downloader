@@ -1,9 +1,17 @@
 package com.blitz.downloader.viewmodel
 
+import com.blitz.downloader.data.reconcile
+import com.blitz.downloader.data.settleAttribution
+import com.blitz.downloader.data.pendingAttribution
+import com.blitz.downloader.model.AttributionEdit
+
 import android.app.Application
 import androidx.room.withTransaction
 import com.blitz.downloader.data.AiPreferenceCases
 import com.blitz.downloader.data.ThresholdJudgmentChange
+import com.blitz.downloader.data.ThresholdChoice
+import com.blitz.downloader.data.saveThresholdChoice
+import com.blitz.downloader.model.ThresholdBasis
 import com.blitz.downloader.model.PreferenceSource
 import com.blitz.downloader.model.PreferenceJudgment
 import com.blitz.downloader.data.db.BatchAnalysisSessionEntity
@@ -59,6 +67,7 @@ data class BatchTagReviewUiState(
     val allVideos: List<DownloadedVideoEntity> = emptyList(),
     val sessionVideos: List<DownloadedVideoEntity> = emptyList(),
     val analysisItems: List<BatchAnalysisItemEntity> = emptyList(),
+    val nearIds: Set<String> = emptySet(),
     val busyAction: String? = null,
     val latestBatchCount: Int = 0,
     val prevBatchUnlabeledCount: Int = 0,
@@ -397,6 +406,7 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
                 BatchReviewLogic.reviewableTags(it.reviewTags ?: it.suggestedTags, categoryOnly).joinToString("|"),
                 session?.createdAtMillis ?: 0L)
         }
+        db.attributionDao().prune()
         val allTags = withContext(Dispatchers.IO) { tagRepo.getAssignableTags() }
         val thresholdTagIds = withContext(Dispatchers.IO) {
             tagRepo.getAvailableTagEntities().filter { it.id > 0 && !it.categoryOnly && it.tagName != ThresholdComparison.MODIFIER }
@@ -405,6 +415,9 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
         val changesByAnalysis = withContext(Dispatchers.IO) {
             aiRepo.tagChangesForAnalyses(items.mapNotNull { it.analysisId })
         }
+        val nearIds = items.mapNotNull { it.analysisId }.chunked(400).flatMap {
+            db.thresholdVideoDao().reviewVideos(it)
+        }.toSet()
         val videoChanges = items.associate { it.awemeId to changesByAnalysis[it.analysisId].orEmpty() }
         val tagCategories = withContext(Dispatchers.IO) { tagRepo.getParentMap() }
         val parentMap = tagCategories.filterValues { it !in categoryOnly }
@@ -419,7 +432,7 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
                 for (tag in BatchReviewLogic.reviewableTags(item.suggestedTags, categoryOnly)) {
                     processedGroupNames.remove(tag)
                     autoProcessedGroupNames.remove(tag)
-                    groupSelections[tag]?.add(item.awemeId)
+                    if (tag != ThresholdComparison.MODIFIER || item.awemeId !in nearIds) groupSelections[tag]?.add(item.awemeId)
                 }
                 knownSuccessfulIds.add(item.awemeId)
             }
@@ -452,6 +465,8 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
             processedGroupNames, groupSelections, groupExisting, manuallyUndoneGroupNames, parentMap.values.toSet())
         val groups = allGroups.map { group ->
             group.copy(
+                selectedAwemeIds = if (group.tagName==ThresholdComparison.MODIFIER && group.tagName !in groupSelections)
+                    group.selectedAwemeIds - nearIds else group.selectedAwemeIds,
                 tagChanges = group.videos.mapNotNull { video ->
                     videoChanges[video.awemeId]?.firstOrNull { it.tagName == group.tagName }?.let { video.awemeId to it }
                 }.toMap(),
@@ -459,7 +474,7 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
         }
         _uiState.value = _uiState.value.copy(
             fromSelection = selectionKey != null, hasBatches = batches.isNotEmpty(), allVideos = candidates, sessionVideos = sessionVideos,
-            analysisItems = items, groups = groups, allTags = allTags, parentMap = parentMap, tagCategories = tagCategories,
+            analysisItems = items, nearIds = nearIds, groups = groups, allTags = allTags, parentMap = parentMap, tagCategories = tagCategories,
             latestBatchCount = latest.count(BatchReviewLogic::isEligibleForAnalysis),
             prevBatchUnlabeledCount = if (selectionKey != null) 0 else candidates.size - latest.count(BatchReviewLogic::isEligibleForAnalysis),
             excludedAwemeIds = _uiState.value.excludedAwemeIds.intersect(candidates.map { it.awemeId }.toSet()),
@@ -673,11 +688,12 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
     }
 
     private fun validateThresholdBelowNote(awemeId: String, note: BatchThresholdBelowNote, tags: Collection<String>): BatchThresholdBelowNote {
-        val reason = note.reason.trim()
-        require(reason.length in 1..ThresholdComparison.MAX_REASON) { "请填写未达到夯门槛的原因" }
+        val reason = ThresholdBasis.normalize(note.reason).ifBlank { ThresholdBasis.OVERALL_VALUE }
+        require(ThresholdBasis.withinLimit(reason)) { "略低原因过长" }
         val id = note.tagId?.takeIf { candidate ->
             candidate == suggestedThresholdTagId(awemeId) || tags.any { _uiState.value.thresholdTagIds[it] == candidate }
         }
+        require(id!=null || ThresholdBasis.text(reason).isNotBlank()) { "请选择略低归因" }
         return BatchThresholdBelowNote(id, reason)
     }
 
@@ -743,19 +759,18 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
                             }
                         }
                         if (tagRepo.setTagsAsUserEdit(id, next, decisions, sessionPendingRows[id]?.analysisId,
-                                captureDiff = false, includeModifierFeedback = !reviewingModifier)
+                                captureDiff = false, includeModifierFeedback = false)
                         ) writtenCount++
                         if (reviewingModifier) {
+                            sessionPendingRows[id]?.let { pending ->
+                                db.pendingAttribution(id,pending.analysisId,suggestedThresholdTagId(id))
+                            }
                             thresholdBelowNotes.remove(id)
                             manualThresholdJudgments[id]?.takeUnless { it.saved.positive }?.let {
                                 tagRepo.restoreBatchThresholdJudgment(it)
                                 manualThresholdJudgments.remove(id)
                             }
-                            currentEntities[change?.thresholdTag]?.let { tag ->
-                                tagRepo.recordBatchThresholdJudgment(id, tag.id, positive = true)?.let {
-                                    groupThresholdJudgments[id] = it
-                                }
-                            }
+                            // 默认勾选仅接收 AI 归因。明确的单属性判断由逐条编辑写入。
                         }
                     }
                     val previousRemoved = removedTagsByGroup[tagName].orEmpty()
@@ -770,8 +785,12 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
 
                 // 若用户在撤销后取消了某些视频的勾选（纠偏排除误打标签的视频），将该标签从这些视频中删除
                 if (unselectedIds.isNotEmpty()) {
-                    unselectedIds.forEach { recordGroupSource(it, tagName, PreferenceSource.HUMAN_REMOVE) }
                     tagRepo.removeTagFromVideos(unselectedIds, tagName)
+                    unselectedIds.forEach {
+                        db.reconcile(it)
+                        if (reviewingModifier) sessionPendingRows[it]?.let { row -> db.attributionDao().discard(row.analysisId) }
+                        recordGroupSource(it, tagName, PreferenceSource.HUMAN_REMOVE)
+                    }
                     if (reviewingModifier) {
                         unselectedIds.forEach { id ->
                             val note = thresholdBelowNotes[id] ?: return@forEach
@@ -780,6 +799,16 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
                                 reason = note.reason, pendingTagId = suggestedThresholdTagId(id))
                                 ?.let { groupThresholdJudgments[id] = it }
                         }
+                    }
+                }
+                if (reviewingModifier) group.videos.forEach { video ->
+                    val key = video.awemeId
+                    sessionPendingRows[key]?.analysisId?.let { id ->
+                        val tag = manualThresholdJudgments[key]?.saved?.takeIf { it.positive }?.tagId
+                        val below = (groupThresholdJudgments[key] ?: manualThresholdJudgments[key])?.saved?.takeUnless { it.positive }
+                        val choice = if (key in selectedIds) ThresholdChoice(tag,accepted=true)
+                            else ThresholdChoice(below=listOfNotNull(below?.tagId),declined=below!=null || key !in _uiState.value.nearIds)
+                        db.saveThresholdChoice(id,choice)
                     }
                 }
                 processedGroupNames.add(tagName)
@@ -804,6 +833,8 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
                 }
                 groupVideoIds.forEach { id ->
                     sessionPendingRows[id]?.let { db.thresholdVideoDao().stop(it.analysisId) }
+                    db.reconcile(id)
+                    if (tagName==ThresholdComparison.MODIFIER) sessionPendingRows[id]?.let { db.saveThresholdChoice(it.analysisId,ThresholdChoice()) }
                     recordGroupSource(id, tagName, PreferenceSource.SKIPPED)
                 }
                 appliedCascadedTagsByGroup[tagName] = emptyMap()
@@ -854,8 +885,17 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
                     affectedVideoIds.chunked(500).forEach { downloadedVideoDao.decrementTagEditCount(it) }
                 }
                 groupVideoIds.forEach { id ->
+                    val analysis=sessionPendingRows[id]?.analysisId
+                    if (analysis!=null) db.attributionDao().discard(analysis)
+                    db.reconcile(id,analysis=analysis,undo=tagName==ThresholdComparison.MODIFIER)
                     if (tagName == ThresholdComparison.MODIFIER) {
                         groupThresholdJudgments.remove(id)?.let { tagRepo.restoreBatchThresholdJudgment(it) }
+                        sessionPendingRows[id]?.let { pending ->
+                            val old = manualThresholdJudgments[id]?.saved
+                            db.saveThresholdChoice(pending.analysisId,old?.let {
+                                if (it.positive) ThresholdChoice(it.tagId) else ThresholdChoice(below=listOf(it.tagId))
+                            })
+                        }
                     }
                     recordGroupSource(id, tagName, PreferenceSource.SKIPPED, forceRevision = true)
                     (removed - categoryOnly).filterValues { id in it }.keys.forEach { old ->
@@ -919,6 +959,7 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
                 continue
             }
             val allProcessed = suggestedTags.all { it in processedGroupNames }
+            db.settleAttribution(row.awemeId,row.analysisId,allProcessed)
             if (allProcessed) {
                 // 该视频涉及的全部建议分组已处理完
                 val actualTags = videoTagDao.getTagsForVideo(row.awemeId)
@@ -963,6 +1004,7 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
                                 BatchAnalysisItemEntity(session.id, video.awemeId, index, gson.toJson(video))
                             })
                             videos.map { it.awemeId }.chunked(500).forEach { pendingDao.deleteByAwemeIds(it) }
+                            db.attributionDao().prune()
                         }
                     }
                     if (!started) {
@@ -993,24 +1035,23 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
      */
     fun saveSingleVideoTags(
         awemeId: String, newTags: List<String>, thresholdTagId: Long? = null, belowNote: BatchThresholdBelowNote? = null,
-        belowEdited: Boolean = false,
+        belowEdited: Boolean = false, attribution:AttributionEdit?=null,
     ) {
         edit("save", finishIfClosed = true) {
             withContext(Dispatchers.IO) {
                 val categoryOnly = tagRepo.getCategoryOnlyTags()
                 val normalizedTags = newTags.map { it.trim() }.filter { it.isNotEmpty() && it !in categoryOnly }.distinct()
                 check(videoRepo.getByAwemeIds(listOf(awemeId)).isNotEmpty()) { "视频记录不存在" }
-                val changed = tagRepo.setTagsAsUserEdit(awemeId, normalizedTags, includeModifierFeedback = false)
+                val analysis=sessionPendingRows[awemeId]?.analysisId
+                analysis?.let { db.attributionDao().discard(it) }
+                val changed = tagRepo.setTagsAsUserEdit(awemeId, normalizedTags, includeModifierFeedback = false,
+                    attribution=attribution,analysisId=analysis)
                 updateManualThresholdJudgment(awemeId, normalizedTags, thresholdTagId, belowNote, belowEdited)
                 sessionPendingRows[awemeId]?.analysisId?.let { id ->
-                    db.thresholdVideoDao().get(id)?.let { row ->
-                        val decision = when {
-                            thresholdTagId==row.tagId && "夯" in normalizedTags && row.name in normalizedTags -> "达标"
-                            belowNote?.tagId==row.tagId && "夯" !in normalizedTags -> "略低"
-                            else -> "跳过"
-                        }
-                        db.thresholdVideoDao().decide(id,decision)
-                    }
+                    val accepted = ThresholdComparison.MODIFIER in normalizedTags
+                    val below = manualThresholdJudgments[awemeId]?.saved?.takeUnless { it.positive }?.tagId
+                    db.saveThresholdChoice(id,ThresholdChoice(thresholdTagId.takeIf { accepted },
+                        listOfNotNull(below),accepted,below!=null))
                 }
                 val modifier = ThresholdComparison.MODIFIER
                 if (modifier !in normalizedTags && belowNote != null) {
@@ -1019,7 +1060,7 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
                         groupSelections[modifier] = (selected - awemeId).toMutableSet()
                     }
                 }
-                if (!changed) return@withContext
+                if (!changed && attribution==null) return@withContext
                 for ((group, tags) in appliedCascadedTagsByGroup.toMap()) {
                     appliedCascadedTagsByGroup[group] = tags.mapValues { (_, ids) -> ids - awemeId }
                 }
@@ -1057,7 +1098,7 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
         val modifier = ThresholdComparison.MODIFIER
         val positive = modifier in tags
         val previous = manualThresholdJudgments[id] ?: groupThresholdJudgments[id]
-        val note = below?.takeIf { !positive && modifier in _uiState.value.videoSuggestedTags[id].orEmpty() }
+        val note = below?.takeIf { !positive && (modifier in _uiState.value.videoSuggestedTags[id].orEmpty() || id in _uiState.value.nearIds) }
             ?.let { validateThresholdBelowNote(id, it, tags) }
         val tagId = if (positive) positiveTagId else note?.tagId
         if (positive || belowEdited || below != null) {
@@ -1086,6 +1127,8 @@ class BatchTagReviewViewModel(app: Application, private val savedState: SavedSta
             withContext(Dispatchers.IO) {
                 videoRepo.deleteConfirmedLocalVideo(video)
                 pendingDao.deleteByAwemeId(id)
+                db.attributionDao().prune()
+                db.reconcile(id)
                 sessionDao.deleteItem(session.id, id)
             }
             sessionPendingRows.remove(id)

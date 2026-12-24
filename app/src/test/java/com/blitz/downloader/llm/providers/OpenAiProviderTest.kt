@@ -162,7 +162,7 @@ class OpenAiProviderTest {
         assertEquals("Bearer $KEY", fixture.requests.single().header("Authorization"))
     }
 
-    @Test fun onlyPictureLessonCanUseExistingThresholdFiles() = runBlocking {
+    @Test fun pictureAndVisualReExtractionCanUseExistingThresholdFiles() = runBlocking {
         var leases = 0
         val files = object : OpenAiReferences {
             override suspend fun acquire(config: AiConnectionConfig, images: Map<Int, ImagePart>): ReferenceLease {
@@ -177,7 +177,16 @@ class OpenAiProviderTest {
         assertTrue(f.bodies.single().contains("file-frame"))
         assertFalse(f.bodies.single().contains("data:image"))
         assertEquals(0,leases)
+        val enhanced = request.copy(thresholdImages=false,videoSynthesis=true,merging=true)
+        f.provider.learnPreference(enhanced).getOrThrow()
+        assertTrue(f.bodies.last().contains("file-frame"))
+        assertTrue(f.bodies.last().contains("\"detail\":\"high\""))
+        assertTrue(f.bodies.last().contains("\"inferences\""))
+        assertEquals(0,leases)
+        f.provider.learnPreference(enhanced.copy(images=emptyList())).getOrThrow()
+        assertFalse(f.bodies.last().contains("input_image"))
         f.provider.learnPreference(request.copy(thresholdImages=false,historyOnly=true)).getOrThrow()
+        assertFalse(f.bodies.last().contains("\"inferences\""))
         assertFalse(f.bodies.last().contains("file-frame"))
     }
 

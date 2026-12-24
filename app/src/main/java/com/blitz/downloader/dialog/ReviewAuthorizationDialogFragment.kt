@@ -47,7 +47,7 @@ internal class ReviewAuthorizationDialogFragment : ComposeDialogFragment() {
                     LocalTextStyle provides MaterialTheme.typography.bodyMedium,
                     LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant,
                 ) {
-                    Text("仅复核开启后新分析的临界作品。OpenAI 会接收完整 MP4，可能含音轨。")
+                    Text("仅复核开启后新分析的动态临界作品，包括已建议夯和未建议夯两侧。审美临界交给人工。OpenAI 会接收完整 MP4，可能含音轨。")
                     RetentionNotice("门槛主视频 · 长期保存",
                         "学习和复核共用「刚达标」和「略低」两条主视频，不自动过期。最后一处引用移除或更换后自动清理，也可在云端资料管理中移除。")
                     RetentionNotice("当前待复核作品 · 用完即删",
