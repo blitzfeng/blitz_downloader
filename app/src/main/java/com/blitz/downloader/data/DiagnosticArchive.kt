@@ -99,24 +99,30 @@ internal class DiagnosticArchive(private val root: File, private val local: File
         Regex("manifest-([1-9][0-9]{0,6})\\.json").matchEntire(it)?.groupValues?.get(1)?.toInt()
     }.sortedDescending()
     fun ids() = root.list().orEmpty().filter(uuid::matches)
-    fun open(id: String, video: String): Dossier = synchronized(id.intern()) {
+    // 只读最新清单，供增量备份核对已验证过的文件指纹。首次读取和恢复仍须 open 完整验证。
+    fun readManifest(id: String, video: String): Pair<ArchiveManifest,ByteArray> = synchronized(id.intern()) {
         val dir = directory(id)
         val revisions = revisions(dir)
         require(revisions.isNotEmpty()) { "档案缺失、未完成或没有读取权限" }
         val n = revisions.first()
         val bytes = read(child(dir,"manifest-$n.json"))
-        val proof = pin(id,n)
-        val trusted = proof.exists() && read(proof,64).decodeToString() == bytes.digest()
         val m = archiveJson.fromJson(bytes.decodeToString(), ArchiveManifest::class.java)
         require(m.schemaVersion == 1) { "未知档案版本" }
         require(m.status == "complete" && m.analysisUuid == id && m.awemeId == video && m.revision == n) { "未完成或作品不匹配" }
         require(m.files.size in 1..2048 && m.files.distinctBy { it.path }.size == m.files.size)
+        require(m.files.all { allowed.matches(it.path) && it.bytes in 1..4_194_304 })
+        m to bytes
+    }
+    fun open(id: String, video: String): Dossier = synchronized(id.intern()) {
+        val (m,bytes) = readManifest(id,video)
+        val dir = directory(id)
+        val proof = pin(id,m.revision)
+        val trusted = proof.exists() && read(proof,64).decodeToString() == bytes.digest()
         var snapshot: Snapshot? = null
         val events = mutableListOf<DiagnosticEvent>()
         val errors = mutableListOf<String>()
         var jsonSize = 0L
         for (f in m.files) {
-            require(allowed.matches(f.path) && f.bytes in 1..4_194_304)
             val file = child(dir,f.path)
             if (!f.path.startsWith("images/")) {
                 jsonSize += f.bytes

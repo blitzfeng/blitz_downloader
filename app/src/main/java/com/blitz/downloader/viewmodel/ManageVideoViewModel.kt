@@ -148,8 +148,7 @@ class ManageVideoViewModel(app: Application) : ManageTabViewModel(app) {
         thresholdPositiveTag: String? = null,
     ) {
         viewModelScope.launch {
-            val database = com.blitz.downloader.BlitzApp.instance.database
-            database.withTransaction {
+            tagRepo.withTagEdits {
                 val changes = aiAnalysisId?.let {
                     aiTagSuggestionRepo.tagChangesForAnalyses(listOf(it))[it]
                 }.orEmpty().associateBy { it.tagName }

@@ -80,7 +80,7 @@ internal data class MediaGap(val work: String, val type: String, val reason: Str
 }
 internal data class Plan(val catalog: Catalog, val sources: Map<String,List<Source>>, val database: File?,
     val diagnostics: List<Diagnostic>, val review: List<String>, val gaps: List<MediaGap>,
-    val cloudPaths: Map<String,List<String>> = emptyMap()) {
+    val cloudPaths: Map<String,List<String>> = emptyMap(), val tagsOnly: Boolean = false) {
     fun requireApproved(approved: Set<String>) {
         gaps.firstOrNull { it.signature !in approved }?.let {
             throw Problem(it.description + "，请重新预览并确认范围")
@@ -130,7 +130,7 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
         return entries.map { it.third }
     }
 
-    private fun checkedSource(path: String, n: Int, role: String, guard: () -> Unit, video: Boolean = false): Source {
+    private fun checkedSource(path: String, n: Int, role: String, guard: () -> Unit): Source {
         val label = when (role) {
             "live" -> "第 ${n} 张的实况视频"
             "image" -> "第 ${n} 张图片"
@@ -139,7 +139,7 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
         }
         if (!validSource(path)) throw IncompleteMedia(label + "路径无效", path)
         return try {
-            source(path,n,role,guard,video)
+            source(path,n,role,guard)
         } catch (e: IOException) {
             // 超长历史文件名可能在打开前就失败。目录可读且查无此名时才能认定为缺件。
             if (e !is Problem && access.list(path.substringBeforeLast('/')).none { it.name == path.substringAfterLast('/') })
@@ -148,10 +148,10 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
         }
     }
 
-    internal fun source(path: String, n: Int, role: String, guard: () -> Unit = {}, video: Boolean = false): Source {
+    internal fun source(path: String, n: Int, role: String, guard: () -> Unit = {}): Source {
         require(validSource(path))
         guard()
-        val stamp = if (video && target != null) fileIdentity(access,path) else null
+        val stamp = if (target != null) fileIdentity(access,path) else null
         val slot = hash("$target\n$path")
         val cached = if (incremental && stamp != null) app.videoIndex.digest(slot,stamp) else null
         val digest = cached ?: access.stream(path).use { it.transfer { guard() } }
@@ -171,26 +171,76 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
         return db.rows("SELECT DISTINCT analysisUuid,awemeId FROM video_ai_analysis WHERE analysisUuid IS NOT NULL") {
             val uuid = getString(0)
             val work = getString(1)
-            val dossier = archive.open(uuid,work)
-            ensure(dossier.issues.isEmpty(), "诊断附件不完整，请核对作品 " + clean(work))
-            val manifest = dossier.manifest
-            val files = manifest.files.associate { it.path to Digest(it.bytes.toLong(),it.sha256) }
-            (files.keys.toList() + ("manifest-" + manifest.revision + ".json")).map { name ->
-                val f = File(File(root,uuid),name)
-                require(f.canonicalFile == f)
-                val digest = f.inputStream().buffered().use { input ->
-                    if (name.startsWith("images/")) {
-                        input.mark(3)
+            guard()
+            val (manifest,bytes) = archive.readManifest(uuid,work)
+            val digest = Digest(bytes.size.toLong(),bytes.digest())
+            val files = manifest.files.associate { it.path to Digest(it.bytes.toLong(),it.sha256) } +
+                ("manifest-" + manifest.revision + ".json" to digest)
+            val entries = files.map { (name,d) ->
+                val file = File(File(root,uuid),name)
+                require(file.canonicalFile == file)
+                Diagnostic(uuid,work,name,file,d)
+            }
+            // 清单摘要和全部成员的文件身份都不变时，沿用上次整份诊断档案的校验结果。
+            fun stamp(): String? {
+                if (target == null) return null
+                return hash(entries.map { fileIdentity(it.file) ?: return null }.joinToString("\n"))
+            }
+            val slot = hash("$target\ndiagnostic\n$uuid")
+            val before = stamp()
+            if (!incremental || before == null || app.videoIndex.digest(slot,before) != digest) {
+                val dossier = archive.open(uuid,work)
+                ensure(dossier.manifest == manifest && dossier.issues.isEmpty(),
+                    "诊断附件不完整或已变化，请核对作品 " + clean(work))
+                for (d in entries) if (d.name.startsWith("images/")) {
+                    guard()
+                    d.file.inputStream().use { input ->
                         ensure(input.read() == 0xff && input.read() == 0xd8 && input.read() == 0xff,
                             "诊断图片格式异常，请检查本机归档")
-                        input.reset()
                     }
-                    input.transfer { guard() }
                 }
-                require(digest == (files[name] ?: digest))
-                Diagnostic(uuid,work,name,f,digest)
+                if (before != null) {
+                    ensure(before == stamp(),"诊断附件在扫描中发生变化，请重试")
+                    app.videoIndex.remember(slot,before,digest)
+                }
             }
+            entries
         }.flatten()
+    }
+
+    private fun tagKeys(db: SQLiteDatabase, tags: MutableMap<String,Label>, include: Set<String>? = null) =
+        db.rows("SELECT v.awemeId,v.tagName,t.id FROM video_tags v LEFT JOIN tags t ON v.tagName=t.tagName") {
+            val work = getString(0)
+            if (include != null && work !in include) return@rows null
+            val name = getString(1)
+            val key = if (getLong(2) > 0) "t" + getLong(2) else "legacy" + hash(name)
+            tags[key] = Label(key,clean(name))
+            work to key
+        }.filterNotNull().groupBy({ it.first }, { it.second })
+
+    // 从已发布清单出发，只替换已有作品的标签。新下载、已被替换和仅云端的文件都不打开。
+    suspend fun tags(dir: File, parent: Catalog, scope: Scope, guard: () -> Unit = {}): Plan {
+        val file = File(dir,"snapshot.db")
+        app.databaseBackupCoordinator.privateSnapshot(file)
+        if (scope.database) sanitize(file)
+        guard()
+        return SQLiteDatabase.openDatabase(file.path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
+            val published = parent.items.mapTo(hashSetOf()) { it.id }
+            val works = db.rows("SELECT awemeId,id,createdAtMillis,mediaType FROM downloaded_videos") {
+                val raw = getString(0)
+                val id = if (getString(3) == "video") videoKey(raw,getLong(1),getLong(2)) else raw
+                if (id in published) id to raw else null
+            }.filterNotNull().toMap()
+            val labels = parent.tags.associateByTo(linkedMapOf()) { it.key }
+            val keys = tagKeys(db,labels,works.values.toSet())
+            val items = parent.items.map { item ->
+                val raw = works[item.id] ?: return@map item
+                item.copy(tagKeys = keys[raw].orEmpty())
+            }
+            val catalog = parent.copy(versionId = id(), tags = labels.values.toList(), items = items)
+            catalog.check()
+            Plan(catalog,emptyMap(),file.takeIf { scope.database },emptyList(),emptyList(),emptyList(),tagsOnly = true)
+        }
     }
 
     suspend fun scan(dir: File, library: String, scope: Scope, parent: Catalog?,
@@ -210,12 +260,7 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
         parent?.tags?.associateByTo(tags) { it.key }
         parent?.items?.forEach { items[it.id] = it.copy(cloudOnly = true, summary = it.summary.takeIf { scope.summary }) }
         SQLiteDatabase.openDatabase(file.path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
-            val keys = db.rows("SELECT v.awemeId,v.tagName,t.id FROM video_tags v LEFT JOIN tags t ON v.tagName=t.tagName") {
-                val name = getString(1)
-                val key = if (getLong(2) > 0) "t" + getLong(2) else "legacy" + hash(name)
-                tags[key] = Label(key,clean(name))
-                getString(0) to key
-            }.groupBy({ it.first }, { it.second })
+            val keys = tagKeys(db,tags)
             val summaries = if (!scope.summary) emptyMap() else db.rows("SELECT awemeId,profileJson FROM video_visual_feature ORDER BY createdAtMillis") {
                 getString(0) to runCatching {
                     val p = json.fromJson(getString(1),VisualFeatureProfile::class.java)
@@ -263,10 +308,10 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
                     for (path in paths) {
                         val role = if (type == "video") "video" else if (path.endsWith(".mp4",true)) "live" else "image"
                         if (role != "live") n++
-                        selected += checkedSource(path,n,role,guard,type == "video")
+                        selected += checkedSource(path,n,role,guard)
                     }
                     val cover = RecoveryNames.logical(inputs?.cover ?: str("coverPath"))
-                    if (cover.isNotEmpty()) selected += checkedSource(cover,1,"cover",guard,type == "video")
+                    if (cover.isNotEmpty()) selected += checkedSource(cover,1,"cover",guard)
                     if (old != null && !old.files().all { before ->
                         selected.any { it.member.ordinal == before.ordinal && it.member.role == before.role }
                     }) throw IncompleteMedia("缺少上版成员",main)

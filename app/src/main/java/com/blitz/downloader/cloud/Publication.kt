@@ -3,7 +3,11 @@ package com.blitz.downloader.cloud
 import java.io.File
 import java.io.IOException
 
-internal data class Version(val commit: Commit, val catalog: Catalog)
+internal data class Version(val commit: Commit, val catalog: Catalog) {
+    fun media() = (catalog.items.flatMap { it.files() }.map { it.ref } + commit.diagnosticImages.orEmpty()).distinct()
+    fun dependencies() = (media() + listOfNotNull(commit.catalog,commit.database,commit.restore) +
+        commit.attachments + commit.inheritedAttachments.orEmpty()).distinct()
+}
 internal data class History(val names: List<String>, val versions: List<Version>, val latestOnly: Boolean = false) {
     val latest get() = versions.firstOrNull()
     val skipped get() = names.size - versions.size
@@ -29,6 +33,10 @@ internal data class History(val names: List<String>, val versions: List<Version>
 
 internal class Publication(val dav: WebDav, val library: String) {
     var committedCatalog: Catalog? = null
+        private set
+    var transferCount = 0
+        private set
+    var transferBytes = 0L
         private set
     init { require(safeId.matches(library)) }
     val base = "v1/$library/"
@@ -70,9 +78,22 @@ internal class Publication(val dav: WebDav, val library: String) {
         return if (read.digest == ref.digest) Checkpoint(ref,read.strongTag) else null
     }
 
+    private fun readMappings(old: Version, key: RecoveryKey, dir: File): RestoreMap {
+        val ref = requireNotNull(old.commit.restore)
+        ensure(old.commit.keyId == key.keyId,"恢复密钥与上次备份不符")
+        val raw = File.createTempFile("old-map", ".enc",dir)
+        val plain = File.createTempFile("old-map", ".json",dir)
+        try {
+            raw.outputStream().use { dav.read(base + ref.path,ref.digest,it) }
+            key.decrypt(raw,plain,base + ref.path)
+            return plain.reader().use { json.fromJson(it,RestoreMap::class.java) }
+                .also { it.check(old.commit,old.catalog) }
+        } finally { raw.delete(); plain.delete() }
+    }
+
     suspend fun publish(plan: Plan, scope: Scope, key: RecoveryKey?, before: History, dir: File,
                 approvedGaps: Set<String> = emptySet(), journal: TransferJournal? = null,
-                requireCloudHashes: Boolean = false,
+                incremental: Boolean = false,
                 version: String = plan.catalog.versionId,
                 progress: (PublishProgress) -> Unit = {}): Commit {
         ensure(!scope.needsRecoveryKey || key != null, "请先导入或回读恢复密钥")
@@ -82,22 +103,52 @@ internal class Publication(val dav: WebDav, val library: String) {
         require(plan.catalog.libraryId == library)
         val prefix = "versions/$version/"
         val old = before.latest
-        val refs = (old?.catalog?.items.orEmpty().flatMap { it.files() }.map { it.ref } +
-            old?.commit?.diagnosticImages.orEmpty()).associateBy { it.sha256 to it.path.substringAfterLast('.') }
+        if (old != null) require(old.commit.libraryId == library && old.catalog.libraryId == library)
+        if (plan.tagsOnly) {
+            require(incremental && old != null && old.commit.scope == scope && plan.unique.isEmpty())
+            require(plan.catalog.items.map { it.id to it.files() } == old.catalog.items.map { it.id to it.files() })
+        }
+        val previous = if (incremental && old != null && old.commit.restore != null &&
+            (plan.tagsOnly || (plan.texts.isNotEmpty() && old.commit.keyId == key?.keyId)))
+            readMappings(old,requireNotNull(key),dir) else null
+        val oldTexts = previous?.attachments.orEmpty().filter { it.encrypted }
+            .associateBy { Triple(it.analysisUuid,it.awemeId,it.file) }
+        val reusedText = mutableMapOf<Int,Ref>()
+        val newTexts = plan.texts.filter { (i,d) ->
+            val previousText = oldTexts[Triple(d.uuid,d.work,d.name)]
+            if (previousText != null && previousText.sourceDigest == d.digest) {
+                reusedText[i] = previousText.ref
+                false
+            } else true
+        }
+        // 只能信任当前库最新已发布版本内的确切引用。未完成上传的检查点仍需核验。
+        val media = old?.media().orEmpty()
+        val refs = media.associateBy { it.digest to it.path.substringAfterLast('.') }
+        val trusted = if (incremental) media.toSet() else emptySet()
         val resolved = mutableMapOf<String,Member>()
-        val saved = plan.unique.mapNotNull { src ->
+        val changed = plan.unique.filter { src ->
+            val m = src.member
+            val ref = refs[m.ref.digest to m.path.substringAfterLast('.')]
+            if (ref != null && ref in trusted) {
+                resolved[m.path] = m.copy(path = ref.path)
+                false
+            } else true
+        }
+        val saved = changed.mapNotNull { src ->
             journal?.media(src.member)?.let { src.member.path to it }
         }.toMap()
         val privateSizes = buildMap {
             plan.database?.let { put("database",it.length()) }
-            plan.texts.forEach { (i,d) -> put("attachment-$i",d.digest.size) }
+            newTexts.forEach { (i,d) -> put("attachment-$i",d.digest.size) }
         }
         val completed = privateSizes.filterKeys { journal?.privateFile(it)?.verified == true }
-        val meter = TransferMeter(plan.bytes,saved.size + completed.size,
+        transferCount = changed.size + privateSizes.size
+        transferBytes = changed.sumOf { it.member.size } + privateSizes.values.sum()
+        val meter = TransferMeter(transferBytes,saved.size + completed.size,
             saved.values.sumOf { it.ref.size } + completed.values.sum(),progress)
         val queue = TransferQueue(dav,base,meter)
         fun candidate(m: Member): Ref {
-            val previous = (saved[m.path]?.ref ?: refs[m.sha256 to m.path.substringAfterLast('.')])?.takeIf {
+            val previous = (saved[m.path]?.ref ?: refs[m.ref.digest to m.path.substringAfterLast('.')])?.takeIf {
                 it.digest == m.ref.digest && it.path.substringAfterLast('.') == m.path.substringAfterLast('.')
             }
             val result = m.copy(path = previous?.path ?: m.path)
@@ -109,8 +160,8 @@ internal class Publication(val dav: WebDav, val library: String) {
         val priorIndex = journal?.privateFile("catalog")?.takeIf { it.verified && it.ref.path == indexPath }
         val resume = priorIndex != null && dav.hashes(listOf(base + indexPath))?.single() == priorIndex.ref.digest
         val deferred = mutableMapOf<Ref,Checkpoint>()
-        val (pending, cached) = plan.unique.partition { it.member.path !in saved }
-        meter.emit("上传与校验中",true)
+        val (pending, cached) = changed.partition { it.member.path !in saved }
+        meter.emit(if (plan.tagsOnly) "正在更新标签" else "上传与校验中",true)
         data class MediaTask(val source: Source, val ref: Ref, val queried: Boolean, val remote: Digest?)
         for (items in listOf(pending,cached)) {
             if (resume && items === cached) {
@@ -153,7 +204,7 @@ internal class Publication(val dav: WebDav, val library: String) {
                 val m = task.source.member
                 journal?.save(m.path,checked)
                 resolved[m.path] = m.copy(path = checked.ref.path)
-                if (items === cached) meter.emit("复核云端原件 ${++processed}/${items.size}")
+                if (items === cached) meter.emit("核对续传记录 ${++processed}/${items.size}")
                 else meter.finish(m.size)
             }
         }
@@ -163,17 +214,17 @@ internal class Publication(val dav: WebDav, val library: String) {
         })
         catalog.check()
         val verified = resolved.values.map { it.ref }.toSet()
-        val cloudOnly = catalog.items.filter { it.cloudOnly }.flatMap { it.files() }.map { it.ref }.distinct() - verified
+        val cloudOnly = catalog.items.filter { it.cloudOnly }.flatMap { it.files() }.map { it.ref }.distinct() - verified - trusted
         for (batch in cloudOnly.chunked(32)) {
             val hashes = dav.hashes(batch.map { base + it.path })
-            ensure(!requireCloudHashes || hashes != null, "仅云端原件需要服务端校验，请稍后重试")
+            ensure(!incremental || hashes != null, "仅云端原件需要服务端校验，请稍后重试")
             for ((i,ref) in batch.withIndex()) {
                 if (hashes == null) dav.read(base + ref.path,ref.digest)
                 else ensure(hashes[i] == ref.digest,"仅云端原件校验失败，保留旧版")
             }
         }
         val publishedItems = catalog.items.associateBy { it.id }
-        val mappings = plan.sources.map { (work, sources) ->
+        val mappings = if (plan.tagsOnly) previous?.mappings.orEmpty() else plan.sources.map { (work, sources) ->
             Mapping(work,sources.map { it.original },sources.map { resolve(it.member) })
         } + plan.cloudPaths.map { (work, paths) ->
             Mapping(work,paths,publishedItems.getValue(work).files())
@@ -257,12 +308,12 @@ internal class Publication(val dav: WebDav, val library: String) {
         val db = plan.database?.let {
             encrypted(listOf(PrivateFile("database","database.enc",it)),"上传加密数据库").getValue("database")
         }
-        val privateRefs = encrypted(plan.texts.map { (i,d) ->
+        val privateRefs = encrypted(newTexts.map { (i,d) ->
             PrivateFile("attachment-$i","attachments/" + id() + ".enc",d.file,d.digest)
         },"上传加密诊断文本")
-        val attachments = plan.diagnostics.mapIndexed { i,d ->
-            val ref = d.image?.let { resolve(it).ref } ?: privateRefs.getValue("attachment-$i")
-            AttachmentMap(d.uuid,d.work,d.name,ref)
+        val attachments = if (plan.tagsOnly) previous?.attachments.orEmpty() else plan.diagnostics.mapIndexed { i,d ->
+            val ref = d.image?.let { resolve(it).ref } ?: reusedText[i] ?: privateRefs.getValue("attachment-$i")
+            AttachmentMap(d.uuid,d.work,d.name,ref,d.digest)
         }
         val map = if (scope.needsRecoveryKey)
             RestoreMap(1,library,version,scope,db?.let { 43 },db,mappings,attachments) else null
@@ -272,13 +323,14 @@ internal class Publication(val dav: WebDav, val library: String) {
             val slot = "restore-" + plain.digest().sha256
             encrypted(listOf(PrivateFile(slot,"restore.enc",plain)),"上传加密恢复清单").getValue(slot)
         } else null
+        val (currentTexts, inheritedTexts) = attachments.filter { it.encrypted }.map { it.ref }
+            .partition { it.path.startsWith(prefix) }
         val commit = Commit(1,library,version,(old?.commit?.sequence ?: 0L)+1,old?.commit?.versionId,
-            System.currentTimeMillis(),scope,index,db,restore,attachments.filter { it.encrypted }.map { it.ref },key?.keyId,
-            attachments.filterNot { it.encrypted }.map { it.ref }.ifEmpty { null })
+            System.currentTimeMillis(),scope,index,db,restore,currentTexts,key?.keyId,
+            attachments.filterNot { it.encrypted }.map { it.ref }.ifEmpty { null },inheritedTexts.ifEmpty { null })
         commit.check()
         map?.check(commit,catalog)
-        val dependencies = (catalog.items.flatMap { it.files() }.map { it.ref } + commit.diagnosticImages.orEmpty() +
-            listOfNotNull(index,db,restore) + commit.attachments).distinct()
+        val dependencies = Version(commit,catalog).dependencies() - trusted - inheritedTexts.toSet()
         var inspected = 0
         for (batch in dependencies.chunked(32)) {
             meter.emit("发布前检查 ${inspected+1}/${dependencies.size}")

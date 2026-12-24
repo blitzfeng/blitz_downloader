@@ -116,7 +116,9 @@ internal data class Catalog(val schemaVersion: Int, val libraryId: String, val v
     }
 }
 internal data class Mapping(val id: String, val originals: List<String>, val files: List<Member>)
-internal data class AttachmentMap(val analysisUuid: String, val awemeId: String, val file: String, val ref: Ref) {
+internal data class AttachmentMap(val analysisUuid: String, val awemeId: String, val file: String, val ref: Ref,
+    // 仅写在加密恢复清单内。旧清单没有明文摘要，首次增量时重新归档。
+    val sourceDigest: Digest? = null) {
     // 旧版即使是 JPG 也走版本内的密文路径，不能仅凭本地扩展名决定解密方式。
     val encrypted get() = !ref.path.startsWith("media/")
 }
@@ -125,7 +127,9 @@ internal data class RestoreMap(val schemaVersion: Int, val libraryId: String, va
     fun check(commit: Commit, catalog: Catalog) {
         require(schemaVersion == 1 && libraryId == commit.libraryId && versionId == commit.versionId && scope == commit.scope)
         require(database == commit.database)
-        require(attachments.filter { it.encrypted }.map { it.ref } == commit.attachments)
+        val (current, inherited) = attachments.filter { it.encrypted }.map { it.ref }
+            .partition { it.path.startsWith("versions/$versionId/") }
+        require(current == commit.attachments && inherited == commit.inheritedAttachments.orEmpty())
         require(attachments.filterNot { it.encrypted }.map { it.ref } == commit.diagnosticImages.orEmpty())
         require(attachments.distinctBy { it.analysisUuid to it.file }.size == attachments.size)
         val index = catalog.items.associateBy { it.id }
@@ -145,7 +149,9 @@ internal fun validSource(path: String) = path.matches(Regex("Download/bDouyin/(v
 internal data class Commit(val schemaVersion: Int, val libraryId: String, val versionId: String,
     val sequence: Long, val parentVersionId: String?, val completedAt: Long, val scope: Scope,
     val catalog: Ref, val database: Ref?, val restore: Ref?, val attachments: List<Ref>, val keyId: String?,
-    val diagnosticImages: List<Ref>? = null) {
+    val diagnosticImages: List<Ref>? = null,
+    // 保持 v1 的 attachments 仅包含本版本密文。旧版密文的路径也是解密时的关联数据。
+    val inheritedAttachments: List<Ref>? = null) {
     val name get() = "$sequence-$versionId.json"
     fun check() {
         require(schemaVersion == 1 && safeId.matches(libraryId) && safeId.matches(versionId))
@@ -155,7 +161,12 @@ internal data class Commit(val schemaVersion: Int, val libraryId: String, val ve
         require(catalog.path == root + "catalog.json")
         require((database != null) == scope.database && (restore != null) == (scope.database || scope.attachments))
         val images = diagnosticImages.orEmpty()
-        require(scope.attachments || (attachments.isEmpty() && images.isEmpty()))
+        val inherited = inheritedAttachments.orEmpty()
+        require(scope.attachments || (attachments.isEmpty() && images.isEmpty() && inherited.isEmpty()))
+        inherited.forEach {
+            require(it.path.matches(Regex("versions/[A-Za-z0-9_-]{1,80}/attachments/[a-f0-9-]+\\.enc")) &&
+                !it.path.startsWith(root))
+        }
         // 同一图片可由多个分析引用，路径和摘要必须完全一致。
         require(images.distinct().size == images.distinctBy { it.path }.size)
         images.forEach {
@@ -165,7 +176,7 @@ internal data class Commit(val schemaVersion: Int, val libraryId: String, val ve
         if (database != null) require(database.path == root + "database.enc")
         if (restore != null) require(restore.path == root + "restore.enc" && keyId != null)
         require(attachments.all { it.path.matches(Regex(root + "attachments/[a-f0-9-]+\\.enc")) })
-        val all = listOfNotNull(catalog, database, restore) + attachments
+        val all = listOfNotNull(catalog, database, restore) + attachments + inherited
         require(all.distinctBy { it.path }.size == all.size)
         all.forEach { it.check() }
     }

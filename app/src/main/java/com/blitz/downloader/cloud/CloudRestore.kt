@@ -77,7 +77,7 @@ internal class CloudRestore(private val app: BlitzApp, private val access: Recov
         val volume = generateSequence(root) { it.parentFile }.first { it.exists() }
         ensure(volume.canWrite(),"目标目录不可写")
         val media = version.catalog.items.flatMap { it.files() }
-        val attachmentBytes = (c.attachments + c.diagnosticImages.orEmpty()).sumOf { it.size }
+        val attachmentBytes = (c.attachments + c.inheritedAttachments.orEmpty() + c.diagnosticImages.orEmpty()).sumOf { it.size }
         val total = media.sumOf { it.size } + if (full) attachmentBytes +
             (c.database?.size ?: 0L) * 3 + (c.restore?.size ?: 0L) else 0L
         val required = total * 2 + (if (full) attachmentBytes else 0L) + dbFile.length() * 3 + File(dbFile.path + "-wal").length() * 3 + 16777216L
@@ -231,7 +231,7 @@ internal class CloudRestore(private val app: BlitzApp, private val access: Recov
                     plan.database.inputStream().use { DatabaseBackupManager.restoreFromStream(app,it) }
                 }
                 if (expected == null) journal.delete()
-                store.prefs.edit().putString("state","恢复已完成，自动备份已暂停").commit()
+                store.prefs.edit().putString("state","恢复已完成，网盘备份已暂停").commit()
             } catch (e: Exception) {
                 recoverInterrupted()
                 throw e

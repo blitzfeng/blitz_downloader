@@ -28,6 +28,7 @@ class CloudUploadTest {
     private val dirs = ConcurrentHashMap.newKeySet<String>()
     private val directoryRequests = AtomicInteger()
     private val queries = java.util.concurrent.ConcurrentLinkedQueue<List<String>>()
+    private val fileRequests = java.util.concurrent.ConcurrentLinkedQueue<String>()
     private val paused = AtomicBoolean()
     private var corrupt = false
     private var offline = false
@@ -51,6 +52,7 @@ class CloudUploadTest {
     // 回环网盘只接收合成数据。相同路径的第二次 PUT 会失败，摘要从收到的字节重新计算。
     private fun respond(r: RecordedRequest): MockResponse {
         val path = r.path!!.removePrefix("/dav/")
+        if ("/media/" in path || "/attachments/" in path) fileRequests.add(path)
         val response = MockResponse()
         return when (r.method) {
             "HEAD" -> when {
@@ -279,6 +281,45 @@ class CloudUploadTest {
         }
     }
 
+    @Test fun incrementalChecksOnlyNewAndReplacedFilesAndExplicitAuditFindsDamage() {
+        withServer { dav ->
+            val pub = Publication(dav,"demo")
+            val first = plan(2)
+            pub.publish(first,scope,null,pub.history(),temp.root)
+            val normal = plan(3)
+            val replacement = plan(4).sources.getValue("work4")
+            val next = normal.copy(catalog = normal.catalog.copy(versionId="next",items=normal.catalog.items.map {
+                if (it.id == "work2") it.copy(members = listOf(replacement.single().member)) else it
+            }),sources = normal.sources + ("work2" to replacement))
+            val reused = base + next.sources.getValue("work1").single().member.path
+            val changed = setOf("work2","work3").map { base + next.sources.getValue(it).single().member.path }.toSet()
+            files.getValue(reused)[0] = 0
+            queries.clear()
+            fileRequests.clear()
+            pub.publish(next,scope,null,pub.history(),temp.root,incremental=true)
+            assertEquals(2,pub.transferCount)
+            assertEquals(changed,queries.flatten().filter { "/media/" in it }.toSet())
+            assertFalse(reused in fileRequests)
+            files.remove(changed.first())
+            val saved = puts.toSet()
+            fileRequests.clear()
+            val checks = mutableListOf<Int>()
+            val audit = pub.checkIntegrity("next",false) { n,_ -> checks += n }
+            assertEquals(4,audit.total)
+            assertEquals(1,audit.missing)
+            assertEquals(1,audit.damaged)
+            assertEquals(listOf(0,4),checks)
+            assertTrue(fileRequests.isEmpty())
+            assertThrows(Problem::class.java) { pub.checkIntegrity("test",false) }
+            offline = true
+            assertThrows(Problem::class.java) { pub.checkIntegrity("next",false) }
+            assertTrue(fileRequests.isEmpty())
+            assertEquals(audit,pub.checkIntegrity("next",true))
+            assertEquals(changed + reused,fileRequests.toSet())
+            assertEquals(saved,puts.toSet())
+        }
+    }
+
     @Test fun mismatchedServerDigestStopsPublication() {
         corrupt = true
         withServer { dav ->
@@ -350,6 +391,30 @@ class CloudUploadTest {
             assertEquals(second.count,progress!!.files)
             assertEquals(2,pub.history().versions.size)
             assertArrayEquals(text.file.readBytes(),decrypt(c.attachments.single()))
+            val labels = listOf(Label("t1","收藏"))
+            val tagged = second.catalog.copy(versionId="tags",tags=labels,
+                items=second.catalog.items.map { it.copy(tagKeys=listOf("t1")) })
+            val tags = Plan(tagged,emptyMap(),db,emptyList(),emptyList(),emptyList(),tagsOnly=true)
+            queries.clear()
+            fileRequests.clear()
+            val commit = pub.publish(tags,scope,key,pub.history(),temp.root,incremental=true)
+            assertEquals(next.attachments,commit.inheritedAttachments)
+            assertEquals(next.diagnosticImages,commit.diagnosticImages)
+            assertTrue(commit.attachments.isEmpty())
+            val restored = json.fromJson(decrypt(commit.restore!!).decodeToString(),RestoreMap::class.java)
+            restored.check(commit,tagged)
+            assertEquals(map.mappings,restored.mappings)
+            assertArrayEquals(text.file.readBytes(),decrypt(restored.attachments.single { it.encrypted }.ref))
+            assertArrayEquals(db.readBytes(),decrypt(commit.database!!))
+            assertTrue(fileRequests.isEmpty())
+            assertFalse(queries.flatten().any { "/media/" in it || "/attachments/" in it })
+            assertEquals(0,pub.checkIntegrity("tags",false).damaged)
+            queries.clear()
+            val again = second.copy(catalog=tagged.copy(versionId="again"))
+            val last = pub.publish(again,scope,key,pub.history(),temp.root,incremental=true)
+            assertEquals(next.attachments,last.inheritedAttachments)
+            assertTrue(fileRequests.isEmpty())
+            assertFalse(queries.flatten().any { "/media/" in it || "/attachments/" in it })
         }
     }
 

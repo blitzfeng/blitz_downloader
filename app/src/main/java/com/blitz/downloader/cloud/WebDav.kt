@@ -211,6 +211,11 @@ internal class WebDav(account: Account, builder: OkHttpClient.Builder = OkHttpCl
 
     fun size(path: String) = stat(path)?.size
 
+    // 手动检查明确允许回读时才调用。区分缺件与网络错误，不用旧 ETag 代替实际校验。
+    fun auditDigest(path: String): Digest? = request("GET",path,allow = setOf(404)) {
+        if (it.code == 404) null else it.body!!.byteStream().transfer { guard() }
+    }
+
     fun range(path: String, offset: Long, length: Int, total: Long,
               track: (Call?) -> Unit = {}): ByteArray {
         guard()

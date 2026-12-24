@@ -52,8 +52,11 @@ internal fun RecoveryMediaAccess.releasedVideoMissing(path: String): Boolean {
 
 internal fun fileIdentity(access: RecoveryMediaAccess, path: String, stableOnly: Boolean = true): String? {
     if (!access.canUseFile()) return null
+    return try { fileIdentity(access.local(path),stableOnly) } catch (_: Exception) { null }
+}
+
+internal fun fileIdentity(file: java.io.File, stableOnly: Boolean = true): String? {
     return try {
-        val file = access.local(path)
         val s = Os.lstat(file.path)
         if (!OsConstants.S_ISREG(s.st_mode) || s.st_size <= 0 || s.st_nlink != 1L || !file.canRead()) return null
         // 某些文件系统只能提供秒级时间。写入这一秒内不跨扫描复用。
@@ -126,6 +129,19 @@ internal class VideoIndex(private val app: BlitzApp) {
     @Synchronized fun save(link: VideoLink) {
         write(link)
         revision.update { it + 1 }
+    }
+
+    // 标签版本不检查本机文件，只推进此前已确认的关联。不能给新增或待核对的作品授予已备份状态。
+    @Synchronized fun advanceTags(target: String, parent: String, catalog: Catalog) {
+        val state = scan(target,parent) ?: return
+        val links = catalog.items.mapNotNull { item ->
+            if (item.type != "video") return@mapNotNull null
+            val link = get(item.id) ?: return@mapNotNull null
+            if (link.target != target || link.version != parent || link.released ||
+                link.video.ref != item.members.single().ref) return@mapNotNull null
+            link.copy(version = catalog.versionId)
+        }
+        commit(state.copy(version = catalog.versionId),links)
     }
 
     // 日常发布与旧版本迁移共用提交逻辑。上传检查点不能证明作品已发布。

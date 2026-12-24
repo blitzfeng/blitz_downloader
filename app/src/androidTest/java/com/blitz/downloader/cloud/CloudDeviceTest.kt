@@ -614,11 +614,11 @@ class CloudReleaseTest {
             assertTrue(next.sources.isEmpty())
             assertEquals(listOf(path,cover),next.cloudPaths[work])
             val reads = remote.mediaRead
+            val requests = remote.mediaRequests.toList()
             remote.outage = true
-            assertTrue(runCatching { pub.publish(next,scope,null,pub.history(),dir(),requireCloudHashes=true) }.isFailure)
+            val second = Publication(app.cloudClient(config.account) {},"test").publish(next,scope,null,pub.history(),dir(),incremental=true)
+            assertEquals(requests,remote.mediaRequests.toList())
             remote.outage = false
-            assertEquals(reads,remote.mediaRead)
-            val second = Publication(app.cloudClient(config.account) {},"test").publish(next,scope,null,pub.history(),dir(),requireCloudHashes=true)
             store.prefs.edit().putString("head",second.versionId).commit()
             assertEquals(reads,remote.mediaRead)
             VideoCache.clear(app)
@@ -727,13 +727,18 @@ class CloudDeviceTest {
             return Ref(path,cipher.length(),cipher.digest().sha256)
         }
         val entries = map.attachments.map {
-            if (it.encrypted) it else {
-                plain.writeBytes(remote.data.getValue(prefix + it.ref.path))
+            if (it.encrypted && it.ref.path.startsWith("versions/${c.versionId}/")) it else {
+                val raw = remote.data.getValue(prefix + it.ref.path)
+                if (it.encrypted) {
+                    cipher.writeBytes(raw)
+                    key.decrypt(cipher,plain,pub.base + it.ref.path)
+                } else plain.writeBytes(raw)
                 it.copy(ref = seal("versions/${c.versionId}/attachments/${id()}.enc"))
             }
         }
         plain.writeText(json.toJson(map.copy(attachments = entries)))
-        val old = c.copy(restore = seal(restore.path),attachments = entries.map { it.ref },diagnosticImages = null)
+        val old = c.copy(restore = seal(restore.path),attachments = entries.map { it.ref },
+            diagnosticImages = null,inheritedAttachments = null)
         val marker = json.toJsonTree(old).asJsonObject.apply { remove("diagnosticImages") }
         remote.data[prefix + "commits/" + c.name] = marker.toString().toByteArray()
         return pub
@@ -749,7 +754,7 @@ class CloudDeviceTest {
         CloudStore.transfer.lock()
         try {
             store.save(config)
-            store.enqueue(false)
+            store.onTagsChanged()
             store.pause()
             assertTrue(store.prefs.getBoolean("paused",false))
             assertEquals(config.generation,CloudStore(app).config()!!.generation)
@@ -876,7 +881,12 @@ class CloudDeviceTest {
             assertEquals(verified,memory.media)
             val sent = memory.uploaded
             db.videoTagDao().insert(VideoTagEntity("v","旅行"))
-            pub.publish(scan(),scope,key,pub.history(),dir)
+            val mediaRequests = memory.mediaRequests.toList()
+            val parent = pub.history()
+            val tags = CloudSnapshot(app,source).tags(File(dir,id()).apply { mkdirs() },parent.latest!!.catalog,scope) {}
+            val tagged = pub.publish(tags,scope,key,parent,dir,incremental=true)
+            assertEquals(parent.latest!!.commit.attachments,tagged.inheritedAttachments)
+            assertEquals(mediaRequests,memory.mediaRequests.toList())
             assertEquals(verified,memory.media)
             val delta = memory.uploaded - sent
             // 仅独立验证包中的合成版本，用于在另一台空白模拟器回放。
@@ -1068,15 +1078,25 @@ class CloudShortcutTest {
                     assertTrue(search.collapseActionView())
                 }
                 button.assertIsDisplayed().performClick()
-                compose.waitUntil(10000) { compose.onAllNodesWithText("云备份已关闭").fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(10000) {
+                    compose.onAllNodesWithText("云备份已关闭").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+                }
                 compose.onNodeWithText("关闭").performClick()
-                store.save(Config(account, "shortcut", Scope(false,false,false), null, false, false, false))
+                store.save(Config(account, "shortcut", Scope(false,false,false), null, true, false, false))
                 awaitDone(1)
                 val before = store.prefs.getLong("request", 0)
                 file.parentFile!!.mkdirs()
                 file.writeBytes(instrument.context.assets.open("recovery-one-second.mp4").use { it.readBytes() })
                 db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId="shortcut", userName="合成作者",
                     downloadType="post", filePath=path))
+                app.videoTagRepository.ensureCollectFolderTagLinked("shortcut","收藏夹")
+                // 下载、自动关联收藏夹和重开管理页都不应请求备份。
+                screen.recreate()
+                button.assertIsDisplayed()
+                assertEquals(before,store.prefs.getLong("request",0))
+                assertEquals(BackupAction.START,store.action())
+                assertEquals(0L,remote.media)
+                assertNull(notice())
                 remote.beforeWrite = { check(release.await(30, java.util.concurrent.TimeUnit.SECONDS)) }
                 button.assertIsDisplayed().performClick()
                 compose.waitUntil(20000) {
@@ -1089,7 +1109,9 @@ class CloudShortcutTest {
                 assertEquals(QuickBackup.BUSY, store.backupChanges())
                 assertEquals(before + 1, store.prefs.getLong("request",0))
                 progress.contentIntent.send()
-                compose.waitUntil(10000) { compose.onAllNodesWithText("暂停").fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(10000) {
+                    compose.onAllNodesWithText("暂停").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+                }
                 compose.onNodeWithText("关闭").performClick()
                 release.countDown()
                 awaitDone(before + 1)
@@ -1103,7 +1125,54 @@ class CloudShortcutTest {
                 store.pause()
                 assertEquals(QuickBackup.RESUMED, store.backupChanges())
                 awaitDone(before + 3)
+                assertEquals(2, pub.history().versions.size)
+                val repo = app.videoTagRepository
+                val rolledBack = runCatching {
+                    repo.withTagEdits {
+                        repo.createTag("撤销")
+                        error("模拟编辑失败")
+                    }
+                }
+                assertEquals("模拟编辑失败",rolledBack.exceptionOrNull()?.message)
+                assertFalse("撤销" in repo.getAvailableTags())
+                assertFalse(repo.setTagsAsUserEdit("shortcut", listOf("收藏夹")))
+                val mediaRequests = remote.mediaRequests.toList()
+                db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId="unbacked", userName="新作者",
+                    downloadType="post",filePath="Download/bDouyin/videos/unbacked.mp4"))
+                repo.withTagEdits {
+                    repo.createTag("已看")
+                    assertTrue(repo.setTagsAsUserEdit("shortcut", listOf("已看")))
+                }
+                awaitDone(before + 4)
+                assertEquals(before + 4, store.prefs.getLong("request", 0))
+                assertEquals(3, pub.history().versions.size)
+                assertTrue(pub.history().versions.first().catalog.tags.any { it.name == "已看" })
+                assertEquals("shortcut",pub.history().versions.first().catalog.items.single().id)
+                assertEquals(VideoPlace.BACKED,app.videoIndex.place(db.downloadedVideoDao().getByAwemeId("shortcut")!!))
+                assertEquals(mediaRequests,remote.mediaRequests.toList())
+                assertEquals(file.length(), remote.media)
             }
+            // 管理页退出后单独核对检查入口，避免后台页面的待绘制内容阻塞 Compose 同步。
+            val mediaRequests = remote.mediaRequests.toList()
+            val request = store.prefs.getLong("request",0)
+            val success = store.prefs.getLong("success",0)
+            remote.hashes = true
+            ActivityScenario.launch(CloudActivity::class.java).use {
+                compose.waitUntil(15000) {
+                    compose.onAllNodes(hasText("完整性检查") and isEnabled())
+                        .fetchSemanticsNodes(atLeastOneRootRequired=false).isNotEmpty()
+                }
+                compose.onNodeWithText("完整性检查").performScrollTo().performClick()
+                compose.onNodeWithText("开始检查").performScrollTo().performClick()
+                compose.waitUntil(15000) {
+                    compose.onAllNodesWithText("完整性检查通过",substring=true)
+                        .fetchSemanticsNodes(atLeastOneRootRequired=false).isNotEmpty()
+                }
+            }
+            assertEquals(mediaRequests,remote.mediaRequests.toList())
+            assertEquals(request,store.prefs.getLong("request",0))
+            assertEquals(success,store.prefs.getLong("success",0))
+            assertEquals(3,Publication(app.cloudClient(account) {},"shortcut").history().versions.size)
         } finally {
             release.countDown()
             store.save(null)
@@ -1116,6 +1185,43 @@ class CloudShortcutTest {
 
 class CloudQueueTest {
     @get:Rule val compose = createAndroidComposeRule<CloudActivity>()
+
+    @Test fun oldSchedulesAreRetiredOnceWithoutLosingProgress() = runBlocking<Unit> {
+        val app = compose.activity.application as RecoveryValidationApp
+        val store = CloudStore(app)
+        val prefs = store.prefs
+        val account = Account("https://example.invalid/dav/","fixture","synthetic")
+        CloudStore.transfer.lock()
+        try {
+            store.save(null)
+            val config = Config(account,"old",Scope(false,false,false),null,true,false,false)
+            store.save(config)
+            prefs.edit().remove("tagBackup").putBoolean("auto",true).putBoolean("manual",false)
+                .putString("pending","checkpoint").commit()
+            val epoch = prefs.getLong("epoch",0)
+            store.migrateTagBackups()
+            assertFalse(prefs.contains("auto"))
+            assertTrue(prefs.getBoolean("tagBackup",false))
+            assertEquals(epoch+1,prefs.getLong("epoch",0))
+            assertEquals(BackupAction.RESUME,store.action())
+            assertEquals("checkpoint",prefs.getString("pending",null))
+            assertEquals(config.generation,store.config()!!.generation)
+            store.onTagsChanged()
+            assertEquals(QuickBackup.RESUMED,store.backupChanges())
+            store.migrateTagBackups()
+            assertEquals(BackupAction.PAUSE,store.action())
+            assertEquals(1L,prefs.getLong("request",0))
+            assertFalse(prefs.getBoolean("manual",true))
+            prefs.edit().putBoolean("auto",false).remove("tagBackup").commit()
+            store.migrateTagBackups()
+            store.onTagsChanged()
+            assertEquals(BackupAction.PAUSE,store.action())
+            assertEquals(1L,prefs.getLong("request",0))
+        } finally {
+            store.save(null)
+            CloudStore.transfer.unlock()
+        }
+    }
 
     @Test fun threeUploadsBatchVerificationAndFallback() = runBlocking<Unit> {
         val app = compose.activity.application as RecoveryValidationApp
@@ -1297,19 +1403,25 @@ class CloudQueueTest {
             file.parentFile!!.mkdirs()
             file.writeBytes(InstrumentationRegistry.getInstrumentation().context.assets.open("recovery-one-second.mp4").use { it.readBytes() })
             db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId="test",userName="合成",downloadType="post",filePath=path))
-            db.videoTagDao().insert(VideoTagEntity("test","标签"))
+            db.tagDao().insert(TagEntity(tagName="标签",id=1))
             assertTrue(app.databaseBackupCoordinator.backup().isFile)
+            assertEquals(1L,prefs.getLong("request",0))
+            assertTrue(app.videoTagRepository.setTagsAsUserEdit("test", listOf("标签")))
             waitUntil { prefs.getLong("request",0) > 1 }
-            repeat(3) { store.enqueue(false) }
+            repeat(3) { store.onTagsChanged() }
             resume.countDown()
             waitUntil { prefs.getLong("done",-1) == prefs.getLong("request",0) }
             val publication = Publication(app.cloudClient(account) {},"queue")
+            assertEquals(1,publication.history().versions.size)
+            assertEquals(0L,remote.media)
+            assertEquals(QuickBackup.QUEUED,store.backupChanges())
+            waitUntil { prefs.getLong("done",-1) == prefs.getLong("request",0) }
             val versions = publication.history().versions
             assertEquals(2,versions.size)
             assertEquals("标签",versions.first().catalog.tags.single().name)
             store.pause()
             val previous = prefs.getLong("request",0)
-            store.enqueue(false)
+            store.onTagsChanged()
             assertEquals(previous,prefs.getLong("request",0))
             CloudStore(app).enqueue()
             waitUntil { prefs.getLong("done",-1) > previous }

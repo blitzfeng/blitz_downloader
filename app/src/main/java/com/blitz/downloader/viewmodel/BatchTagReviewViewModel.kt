@@ -93,7 +93,7 @@ sealed interface BatchTagReviewEvent {
     data class ActionFailed(val reason: String) : BatchTagReviewEvent
 }
 
-class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : AndroidViewModel(app) {
+class BatchTagReviewViewModel(app: Application, private val savedState: SavedStateHandle) : AndroidViewModel(app) {
 
     private val db = (getApplication<Application>() as BlitzApp).database
     private val preferenceCases = AiPreferenceCases(db)
@@ -102,6 +102,23 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
     private val selectionKey = savedState.get<String>(BatchReviewSelection.EXTRA)
     private var selectedIds: List<String>? = null
     private val stateMutex = Mutex()
+    private var leaving = false
+    private var savingEdit = false
+
+    // 页面重建、进入后台或打开播放器不会清除 ViewModel。真正离开时等最后一次
+    // 写入结束，再由应用作用域检查自动备份开关和暂停状态。
+    override fun onCleared() {
+        leaving = true
+        backupTagsOnExit()
+        super.onCleared()
+    }
+
+    private fun backupTagsOnExit() {
+        if (leaving && !savingEdit && savedState.remove<Boolean>("pendingTagBackup") == true) {
+            getApplication<BlitzApp>().onUserTagsChanged()
+        }
+    }
+
     private val gson = Gson()
     private var loadedLatestBatchId: Long? = null
     private var loadedSourceBatchIds: String = ""
@@ -535,14 +552,19 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
         if (_uiState.value.busyAction != null) return
         _uiState.value = _uiState.value.copy(busyAction = action)
         viewModelScope.launch {
-            stateMutex.withLock {
+            // 标签保存可能还在等待列表刷新释放锁。退出时要保留这次已接受的写入，
+            // 但后续界面刷新仍随页面关闭取消。
+            val writeContext = if (finishIfClosed) NonCancellable else EmptyCoroutineContext
+            savingEdit = finishIfClosed
+            withContext(writeContext) { stateMutex.lock() }
+            try {
                 val before = reviewState()
                 val oldRows = sessionPendingRows.toMap()
                 val oldSession = currentSession
                 var committed = false
                 try {
-                    withContext(if (finishIfClosed) NonCancellable else EmptyCoroutineContext) {
-                        db.withTransaction {
+                    withContext(writeContext) {
+                        tagRepo.withTagEdits(onTagsCommitted = { savedState["pendingTagBackup"] = true }) {
                             check(currentSession == null || sessionDao.latestSession()?.id == currentSession?.id) {
                                 "分析会话已更新，请重新打开"
                             }
@@ -551,6 +573,7 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
                         }
                     }
                     committed = true
+                    if (leaving) return@launch
                     // Once committed, a refresh failure must not roll back the in-memory decision.
                     val refreshed = try {
                         reloadLocked()
@@ -580,9 +603,12 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
                     }
                     if (e is CancellationException) throw e
                     _events.emit(BatchTagReviewEvent.ActionFailed(e.message.orEmpty()))
-                } finally {
-                    _uiState.value = _uiState.value.copy(busyAction = null)
                 }
+            } finally {
+                stateMutex.unlock()
+                savingEdit = false
+                backupTagsOnExit()
+                _uiState.value = _uiState.value.copy(busyAction = null)
             }
         }
     }
@@ -659,7 +685,7 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
     fun confirmGroup(tagName: String) {
         val group = _uiState.value.groups.find { it.tagName == tagName && !it.isProcessed } ?: return
         var writtenCount = 0
-        edit("confirm", { writtenCount }) {
+        edit("confirm", { writtenCount }, finishIfClosed = true) {
             group.videos.forEach { video -> sessionPendingRows[video.awemeId]?.let { db.thresholdVideoDao().stop(it.analysisId) } }
             val reviewingModifier = tagName == ThresholdComparison.MODIFIER
             val selectedIds = group.selectedAwemeIds
@@ -744,8 +770,8 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
 
                 // 若用户在撤销后取消了某些视频的勾选（纠偏排除误打标签的视频），将该标签从这些视频中删除
                 if (unselectedIds.isNotEmpty()) {
-                    unselectedIds.chunked(500).forEach { videoTagDao.deleteTagFromVideos(it, tagName) }
                     unselectedIds.forEach { recordGroupSource(it, tagName, PreferenceSource.HUMAN_REMOVE) }
+                    tagRepo.removeTagFromVideos(unselectedIds, tagName)
                     if (reviewingModifier) {
                         unselectedIds.forEach { id ->
                             val note = thresholdBelowNotes[id] ?: return@forEach
@@ -767,14 +793,14 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
     /** 跳过某组：不写入标签；若为自动标记的已有标签组，跳过则表示纠偏清除该标签 */
     fun skipGroup(tagName: String) {
         if (_uiState.value.groups.none { it.tagName == tagName && !it.isProcessed }) return
-        edit("skip") {
+        edit("skip", finishIfClosed = true) {
             val group = _uiState.value.groups.find { it.tagName == tagName }
             val groupVideoIds = group?.videos?.map { it.awemeId } ?: emptyList()
 
             withContext(Dispatchers.IO) {
                 if (tagName in tagRepo.getCategoryOnlyTags()) return@withContext
                 if (tagName in autoProcessedGroupNames && groupVideoIds.isNotEmpty()) {
-                    groupVideoIds.chunked(500).forEach { videoTagDao.deleteTagFromVideos(it, tagName) }
+                    tagRepo.removeTagFromVideos(groupVideoIds, tagName)
                 }
                 groupVideoIds.forEach { id ->
                     sessionPendingRows[id]?.let { db.thresholdVideoDao().stop(it.analysisId) }
@@ -793,7 +819,7 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
     /** 撤销已处理（确认或跳过）的标签分组 */
     fun undoGroup(tagName: String) {
         val group = _uiState.value.groups.find { it.tagName == tagName && it.isProcessed } ?: return
-        edit("undo") {
+        edit("undo", finishIfClosed = true) {
             val cascadedAdded = appliedCascadedTagsByGroup.remove(tagName) ?: emptyMap()
             val removed = removedTagsByGroup.remove(tagName).orEmpty()
             val groupVideoIds = group.videos.map { it.awemeId }.toSet()
@@ -809,7 +835,7 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
                 ).filter { it.tagName == tagName }.map { it.awemeId }.toSet()
                 for ((tag, ids) in cascadedAdded - categoryOnly) {
                     if (ids.isNotEmpty()) {
-                        ids.chunked(500).forEach { videoTagDao.deleteTagFromVideos(it, tag) }
+                        tagRepo.removeTagFromVideos(ids, tag)
                         affectedVideoIds.addAll(ids)
                     }
                     // 如果该父标签此前因级联完全打标而自动进入已处理，连带解除其已处理状态
@@ -969,7 +995,7 @@ class BatchTagReviewViewModel(app: Application, savedState: SavedStateHandle) : 
         awemeId: String, newTags: List<String>, thresholdTagId: Long? = null, belowNote: BatchThresholdBelowNote? = null,
         belowEdited: Boolean = false,
     ) {
-        edit("save") {
+        edit("save", finishIfClosed = true) {
             withContext(Dispatchers.IO) {
                 val categoryOnly = tagRepo.getCategoryOnlyTags()
                 val normalizedTags = newTags.map { it.trim() }.filter { it.isNotEmpty() && it !in categoryOnly }.distinct()

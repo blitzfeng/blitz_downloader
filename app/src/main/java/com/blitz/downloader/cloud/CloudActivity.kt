@@ -67,6 +67,52 @@ internal fun Choice(text: String, enabled: Boolean, checked: Boolean, change: (B
 internal fun date(ms: Long) = if (ms == 0L) "暂无" else DateFormat.getDateTimeInstance().format(java.util.Date(ms))
 
 @Composable
+private fun IntegrityPanel(store: CloudStore, enabled: Boolean, lastSuccess: Long, setBusy: (Boolean) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var expanded by remember { mutableStateOf(false) }
+    var readback by remember { mutableStateOf(false) }
+    var task by remember { mutableStateOf<Job?>(null) }
+    var progress by remember { mutableFloatStateOf(0f) }
+    var status by remember(lastSuccess) { mutableStateOf("") }
+    if (task != null) {
+        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+        TextButton(onClick = { task?.cancel() }) { Text("取消检查") }
+    } else if (!expanded) {
+        TextButton(enabled = enabled, onClick = { expanded = true; readback = false }) { Text("完整性检查") }
+    } else {
+        Hint("只读检查已确认备份库的最新版本，包含原件、封面、清单和已备份的数据副本。不会修复或删除文件。检查期间请保留此页面。")
+        Choice("服务不可用时允许手机回读文件（可能消耗大量流量）",enabled,readback) { readback = it }
+        Row {
+            Button(enabled = enabled,onClick = {
+                expanded = false
+                setBusy(true)
+                status = "正在读取备份清单…"
+                progress = 0f
+                task = scope.launch {
+                    try {
+                        val report = store.checkIntegrity(readback) { done,total ->
+                            progress = done.toFloat() / total.coerceAtLeast(1)
+                            status = "正在检查 $done/$total 个文件"
+                        }
+                        status = report.describe()
+                    } catch (e: CancellationException) {
+                        status = "检查已取消"
+                        throw e
+                    } catch (e: Exception) {
+                        status = "未完成检查 · " + e.display()
+                    } finally {
+                        task = null
+                        setBusy(false)
+                    }
+                }
+            }) { Text("开始检查") }
+            TextButton(onClick = { expanded = false }) { Text("取消") }
+        }
+    }
+    if (status.isNotBlank()) Text(status,style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
 internal fun KeyPicker(allowNew: Boolean, onKey: (RecoveryKey?) -> Unit) {
     val resolver = LocalContext.current.contentResolver
     var pending by remember { mutableStateOf<RecoveryKey?>(null) }
@@ -133,11 +179,12 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
     val prefs = store.prefs
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(true) }
+    var checking by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var user by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var auto by remember { mutableStateOf(false) }
+    var tagBackup by remember { mutableStateOf(false) }
     var wifi by remember { mutableStateOf(true) }
     var charging by remember { mutableStateOf(false) }
     var database by remember { mutableStateOf(false) }
@@ -181,7 +228,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
                 filledPassword = true
             }
             if (config != null && (connection == null || connection.destination() == config.account.destination())) {
-                auto = config.auto
+                tagBackup = config.tagBackup
                 wifi = config.wifi
                 charging = config.charging
                 database = config.scope.database
@@ -233,13 +280,14 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
     Text(if (saved) status else "云备份已关闭")
     if (saved) {
         if (activeAttachments) Hint("当前备份包含 AI 诊断附件。新版本的诊断图片可由有权限的网盘账号直接读取，历史密文保持不变。")
-        Hint("继续时会重新扫描本机，优先备份未完成的原件。单个文件未传完时需从头重传。")
+        Hint("立即备份只上传新增和变更的文件。要核对已备份的原件，请使用完整性检查。")
         if (!usingActive) Hint("下方连接与当前备份配置不同。后台任务和立即备份仍使用原配置，确认开始备份后才会切换。")
         TextButton(enabled = !busy,onClick = {
             val expected = action
             if (expected != BackupAction.PAUSE) requestNotifications()
             runJob { action = withContext(Dispatchers.IO) { store.perform(expected) } }
         }) { Text(action.label) }
+        IntegrityPanel(store, !busy && action != BackupAction.PAUSE, lastSuccess) { checking = it; busy = it }
     }
     var space by remember(storageAccount, library) { mutableStateOf<DiskSpace?>(null) }
     storageAccount?.let { connection ->
@@ -296,7 +344,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
                 password = ""
                 filledPassword = false
                 key = null
-                auto = false
+                tagBackup = false
                 wifi = true
                 charging = false
                 database = false
@@ -338,7 +386,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
             remembered = true
             if (active != null && account.destination() != active.destination()) {
                 key = null
-                auto = false
+                tagBackup = false
                 database = false
                 attachments = false
                 summary = false
@@ -352,7 +400,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
         }
     }) { Text("测试读写连接") }
     if (message.isNotBlank()) Text(message)
-    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (busy && !checking) LinearProgressIndicator(Modifier.fillMaxWidth())
     val account = tested
     if (account != null) {
         libraries.forEach { lib ->
@@ -375,10 +423,11 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
                 else secret?.let { Hint("当前密钥编号 " + it.keyId) }
                 KeyPicker(true) { key = it }
             }
-            Choice("自动备份",!busy,auto) { auto = it }
+            Choice("修改标签后自动增量备份",!busy,tagBackup) { tagBackup = it }
+            Hint("自动更新仅同步已备份作品的标签和已启用的数据库副本。AI 批量分析页退出时合并一次。新文件请点管理页顶栏的云上传按钮。")
             Choice("仅 Wi-Fi",!busy,wifi) { wifi = it }
             Choice("仅充电",!busy,charging) { charging = it }
-            var preview by remember(selection,auto,wifi,charging) { mutableStateOf<Preview?>(null) }
+            var preview by remember(selection,tagBackup,wifi,charging) { mutableStateOf<Preview?>(null) }
             var allowGaps by remember(preview) { mutableStateOf(false) }
             var accepted by remember(preview,secret) { mutableStateOf(false) }
             Button(enabled = !busy,onClick = {
@@ -437,7 +486,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
                 Button(enabled = !busy && !needsKey && accepted && p.canPublish && (p.gaps.isEmpty() || allowGaps),onClick = {
                     runJob {
                         withContext(Dispatchers.IO) {
-                            store.save(Config(account,library,selection,secret?.export(),auto,wifi,charging,
+                            store.save(Config(account,library,selection,secret?.export(),tagBackup,wifi,charging,
                                 approvedGaps = p.gaps.map { it.signature }.toSet()),p.head)
                         }
                         requestNotifications()

@@ -2,6 +2,11 @@ package com.blitz.downloader.data
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.blitz.downloader.BlitzApp
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 import com.blitz.downloader.model.PreferenceJudgment
 import com.blitz.downloader.model.PreferenceSource
 import com.blitz.downloader.data.db.AppDatabase
@@ -32,6 +37,37 @@ import com.blitz.downloader.model.ThresholdComparison
  *   否则「用户改过几次标签」的统计会漏计；反过来下载流程走它们则会虚增。
  */
 class VideoTagRepository(context: Context, private val db: AppDatabase = AppDatabase.getInstance(context)) {
+    private val app = context.applicationContext as? BlitzApp
+
+    // 批量审核等操作在同一事务内可反复编辑。只在最外层成功提交后通知一次，
+    // 不监听整张表，避免下载自动关联收藏夹、启动时补齐 ID 或回滚触发上传。
+    private class TagEdits : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<TagEdits>
+        var changed = false
+    }
+
+    internal suspend fun <T> withTagEdits(
+        onTagsCommitted: suspend () -> Unit = { tagsChanged() },
+        block: suspend () -> T,
+    ): T {
+        if (coroutineContext[TagEdits] != null) return db.withTransaction(block)
+        val edits = TagEdits()
+        val result = withContext(edits) { db.withTransaction(block) }
+        if (edits.changed) onTagsCommitted()
+        return result
+    }
+
+    private suspend fun tagsChanged() {
+        val edits = coroutineContext[TagEdits]
+        if (edits != null) edits.changed = true
+        else if (app != null && app.database === db) app.onUserTagsChanged()
+    }
+
+    private suspend fun editTag(block: suspend () -> Unit) {
+        db.withTransaction(block)
+        tagsChanged()
+    }
+
     private val preferenceCases = AiPreferenceCases(db)
     private val sourceInvalidation = PreferenceSourceInvalidation(db)
 
@@ -52,7 +88,9 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
      * sortOrder 自动设为当前最大值 + 1，新标签排在末尾。
      * 创建后可通过 [getAvailableTags] 查到，与任何视频无关。
      */
-    suspend fun createTag(tagName: String) = db.withTransaction {
+    suspend fun createTag(tagName: String) = editTag { insertTag(tagName) }
+
+    private suspend fun insertTag(tagName: String) {
         val nextOrder = tagDao.getMaxSortOrder() + 1
         val nextId = tagDao.getMaxId() + 1
         tagDao.insert(TagEntity(tagName = tagName.trim(), sortOrder = nextOrder, id = nextId))
@@ -82,7 +120,7 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
      *   为该视频直接打上所映射的本地标签，**不创建**、也**不添加**收藏夹原名标签。
      * - 若未命中任何映射（兜底既有逻辑）：
      *   若 [folderName] 已在 `tags` 表中：仅为该视频写入 `video_tags` 关联；
-     *   若不存在：先 [createTag] 再 [addTag]（两者均为幂等）。
+     *   若不存在则先建标签再关联，自动写入不触发网盘备份。
      */
     suspend fun ensureCollectFolderTagLinked(awemeId: String, folderName: String) = db.withTransaction {
         val name = folderName.trim()
@@ -95,7 +133,7 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         }.map { it.tagName }
 
         val assigned = assignable(matchedTags.ifEmpty {
-            createTag(name)
+            insertTag(name)
             listOf(name)
         })
         val before = videoTagDao.getTagsForVideo(awemeId).toSet()
@@ -109,7 +147,7 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
      * 删除标签：同步从 `tags` 名册和 `video_tags` 所有视频关联中移除。
      * 若有其他标签把它设为上级，那些标签的上级引用被清空（回到顶层），**不级联删除**它们本身。
      */
-    suspend fun deleteTag(tagName: String) = db.withTransaction {
+    suspend fun deleteTag(tagName: String) = editTag {
         tagDao.getAllEntities().firstOrNull { it.tagName == tagName && it.id > 0 }?.let { tag ->
             db.tagThresholdDao().deleteExamples(tag.id)
             db.tagThresholdDao().deleteLearningExamples(tag.id)
@@ -128,7 +166,7 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
      * 注意：若同一视频已同时持有旧名和新名两个标签，`video_tags` 的批量
      * UPDATE 会触发主键冲突；UI 层应提前提示用户避免此情况。
      */
-    suspend fun renameTag(oldName: String, newName: String) = db.withTransaction<Unit> {
+    suspend fun renameTag(oldName: String, newName: String) = editTag {
         val trimmed = newName.trim()
         tagDao.rename(oldName, trimmed)
         videoTagDao.renameTag(oldName, trimmed)
@@ -172,7 +210,7 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         }
         invalidateTagSemantics()
         null
-    }
+    }.also { if (it == null) tagsChanged() }
 
     /**
      * 全量标签实体（含 [TagEntity.id]/[TagEntity.description]/[TagEntity.parentTagName]），
@@ -185,7 +223,7 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
      * 批量更新标签排序：将 [orderedNames] 的下标写入各标签的 `sortOrder`。
      * 由标签管理页在用户拖拽结束后调用。
      */
-    suspend fun reorderTags(orderedNames: List<String>) {
+    suspend fun reorderTags(orderedNames: List<String>) = editTag {
         orderedNames.forEachIndexed { index, name ->
             tagDao.updateSortOrder(name, index)
         }
@@ -232,18 +270,14 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
      */
     suspend fun setParentTag(tagName: String, parentTagName: String): Boolean = db.withTransaction {
         val parent = parentTagName.trim()
-        if (parent.isEmpty()) {
-            clearParentTag(tagName)
-            return@withTransaction true
-        }
-        if (parent == tagName || parent in getDescendants(tagName)) return@withTransaction false
+        if (parent.isNotEmpty() && (parent == tagName || parent in getDescendants(tagName))) return@withTransaction false
         tagDao.updateParentTagName(tagName, parent)
         invalidateTagSemantics()
         true
-    }
+    }.also { if (it) tagsChanged() }
 
     /** 清除 [tagName] 的上级，使其回到顶层标签。 */
-    suspend fun clearParentTag(tagName: String) = db.withTransaction {
+    suspend fun clearParentTag(tagName: String) = editTag {
         tagDao.updateParentTagName(tagName, "")
         invalidateTagSemantics()
     }
@@ -267,7 +301,7 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
      * 这是标签名册本身的元数据编辑，**不计入** `downloaded_videos.tagEditCount`——
      * 那个字段统计的是"打标签"操作被编辑的次数，与标签描述完全是两个维度。
      */
-    suspend fun setTagDescription(tagName: String, description: String) = db.withTransaction {
+    suspend fun setTagDescription(tagName: String, description: String) = editTag {
         tagDao.updateDescription(tagName, description.trim())
         invalidateTagSemantics()
     }
@@ -292,16 +326,17 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
     suspend fun setTagCollectFolders(tagName: String, folderNames: String) {
         val normalized = parseFolderNames(folderNames).joinToString(";")
         tagDao.updateCollectFolderNames(tagName, normalized)
+        tagsChanged()
     }
 
     /** 设置单个标签的 AI 分析参与状态。 */
-    suspend fun setTagEnableAi(tagName: String, enableAi: Boolean) = db.withTransaction {
+    suspend fun setTagEnableAi(tagName: String, enableAi: Boolean) = editTag {
         tagDao.updateEnableAi(tagName, enableAi)
         invalidateTagSemantics()
     }
 
     /** 设置单个标签的互斥单选状态（仅对父标签有效）。 */
-    suspend fun setTagIsExclusive(tagName: String, isExclusive: Boolean) = db.withTransaction {
+    suspend fun setTagIsExclusive(tagName: String, isExclusive: Boolean) = editTag {
         tagDao.updateIsExclusive(tagName, isExclusive)
         invalidateTagSemantics()
     }
@@ -309,7 +344,15 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
     // ──────────────────── 视频打标签（video_tags 表） ────────────────────
 
     /** 为视频添加单个标签；重复调用幂等。 */
-    suspend fun addTag(awemeId: String, tagName: String) = addTags(awemeId, listOf(tagName))
+    suspend fun addTag(awemeId: String, tagName: String) {
+        addTags(awemeId, listOf(tagName))
+        tagsChanged()
+    }
+
+    internal suspend fun removeTagFromVideos(ids: Collection<String>, tagName: String) {
+        val removed = ids.chunked(500).sumOf { videoTagDao.deleteTagFromVideos(it, tagName) }
+        if (removed > 0) tagsChanged()
+    }
 
     /** 为视频批量添加标签；已存在的自动跳过。 */
     suspend fun addTags(awemeId: String, tagNames: Collection<String>) = db.withTransaction {
@@ -397,7 +440,7 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
             }
         }
         changed
-    }
+    }.also { if (it) tagsChanged() }
 
     /** 批量人工判断可以归因给任一可赋值的已保留属性。 */
     internal suspend fun recordBatchThresholdJudgment(
@@ -468,7 +511,7 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         }
         if (changedIds.isNotEmpty()) incrementTagEditCount(changedIds)
         changedIds.size
-    }
+    }.also { if (it > 0) tagsChanged() }
 
     /**
      * `tagEditCount` 的原子累加（`SET tagEditCount = tagEditCount + 1`），
@@ -498,12 +541,12 @@ class VideoTagRepository(context: Context, private val db: AppDatabase = AppData
         incrementTagEditCount(awemeIds.distinct())
 
     /** 删除某视频的某个标签。 */
-    suspend fun removeTag(awemeId: String, tagName: String) {
+    suspend fun removeTag(awemeId: String, tagName: String) = editTag {
         videoTagDao.delete(awemeId, tagName)
     }
 
     /** 清空某视频的所有标签。 */
-    suspend fun clearTags(awemeId: String) {
+    suspend fun clearTags(awemeId: String) = editTag {
         videoTagDao.deleteAllForVideo(awemeId)
     }
 

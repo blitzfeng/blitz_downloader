@@ -64,7 +64,7 @@ internal class VideoHistory(private val app: BlitzApp, private val index: VideoI
                 val member = item.members.single()
                 try {
                     if (access.metadata(path).first != member.size) continue
-                    val local = scanner.source(path,1,"video",{ context.ensureActive() },video = true)
+                    val local = scanner.source(path,1,"video") { context.ensureActive() }
                     if (local.member.ref.digest != member.ref.digest) continue
                     links += VideoLink(item.id,target,version,member,path,RecoveryNames.logical(row.coverPath),false)
                 } catch (e: CancellationException) { throw e }

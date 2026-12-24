@@ -335,10 +335,10 @@ internal class TagThresholdRepository(
     }
 
     suspend fun confirm(id: String): ThresholdApproval = withContext(Dispatchers.IO) {
-        db.withTransaction {
+        tags.withTagEdits {
             val row = checkNotNull(dao.review(id)) { "找不到该次优选" }
             val review = decode(row)
-            review.approved?.let { return@withTransaction ThresholdApproval(it.size, 0) }
+            review.approved?.let { return@withTagEdits ThresholdApproval(it.size, 0) }
             check(review.complete) { "请先完成全部比较" }
             check(!row.tagDeleted) { "该次优选使用的普通标签已删除" }
             val tag = requireTag(row.tagId)

@@ -14,6 +14,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.blitz.downloader.config.AppSettings
 import com.blitz.downloader.BlitzApp
 import com.blitz.downloader.activity.BatchTagReviewActivity
+import com.blitz.downloader.cloud.CloudStore
 import com.blitz.downloader.data.db.*
 import com.blitz.downloader.llm.TagCandidate
 import com.blitz.downloader.viewmodel.BatchTagReviewViewModel
@@ -182,6 +183,75 @@ class BatchTagReviewIntegrationTest {
         compose.onNodeWithText("关闭").performClick()
         act { it.undoGroup("夯") }
         assertNull(runBlocking { db.tagThresholdDao().judgment(901, "success") })
+    }
+
+    // 仅在独立验证包里观察真实队列。锁住传输阶段，不配置账号或连接网盘。
+    private fun withBackupQueue(test: (CloudStore) -> Unit) = runBlocking<Unit> {
+        val app = BlitzApp.instance
+        check(app.packageName.endsWith(".recoveryvalidation"))
+        val store = CloudStore(app)
+        CloudStore.transfer.lock()
+        try {
+            store.save(null)
+            store.prefs.edit().putString("generation", "review-test")
+                .putBoolean("tagBackup", true).putBoolean("paused", false).commit()
+            test(store)
+        } finally {
+            scenario?.close()
+            store.save(null)
+            CloudStore.transfer.unlock()
+        }
+    }
+
+    @Test fun tagBackupRunsOnceOnExitAfterMultipleReviewEdits() = withBackupQueue { store ->
+        fun requests() = store.prefs.getLong("request", 0)
+        seed()
+        open()
+        act { it.confirmGroup("review-a") }
+        act { it.confirmGroup("review-b") }
+        act { it.undoGroup("review-b") }
+        act { it.saveSingleVideoTags("failure", listOf("review-a")) }
+        assertEquals(listOf("review-a"), runBlocking { db.videoTagDao().getTagsForVideo("failure") })
+        scenario!!.recreate()
+        scenario!!.moveToState(Lifecycle.State.CREATED)
+        scenario!!.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        assertEquals(0L, requests())
+        scenario!!.close()
+        compose.waitUntil(10_000) { requests() > 0 }
+        assertEquals(1L, requests())
+        assertFalse(store.prefs.getBoolean("manual", true))
+
+        // 其他页面的普通标签编辑不受批量分析页影响。
+        runBlocking { BlitzApp.instance.videoTagRepository.setTagsAsUserEdit("failure", listOf("review-b")) }
+        compose.waitUntil(10_000) { requests() > 1 }
+        assertEquals(2L, requests())
+    }
+
+    @Test fun noBackupAfterUnchangedOrRolledBackReview() = withBackupQueue { store ->
+        seed()
+        open()
+        act { it.saveSingleVideoTags("failure", emptyList()) }
+        db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_review BEFORE INSERT ON video_tags BEGIN SELECT RAISE(ABORT, 'injected failure'); END")
+        try {
+            act { it.confirmGroup("review-a") }
+            assertFalse(vm.uiState.value.groups.first { it.tagName == "review-a" }.isProcessed)
+        } finally { db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_review") }
+        scenario!!.close()
+        assertEquals(0L, store.prefs.getLong("request", 0))
+    }
+
+    @Test fun closingDuringSaveIncludesTheLastTagEdit() = withBackupQueue { store ->
+        seed()
+        open()
+        scenario!!.onActivity {
+            vm.saveSingleVideoTags("failure", listOf("review-b"))
+            it.finish()
+        }
+        compose.waitUntil(20_000) { scenario!!.state == Lifecycle.State.DESTROYED && vm.uiState.value.busyAction == null }
+        assertEquals(listOf("review-b"), runBlocking { db.videoTagDao().getTagsForVideo("failure") })
+        compose.waitUntil(10_000) { store.prefs.getLong("request", 0) > 0 }
+        assertEquals(1L, store.prefs.getLong("request", 0))
     }
 
     @Test fun validation_automaticallyMarksAfterConfirmationAndRechecksAfterSave() {
