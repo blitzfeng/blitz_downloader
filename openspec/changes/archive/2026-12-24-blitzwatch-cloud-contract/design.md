@@ -2,7 +2,7 @@
 
 ## Context
 
-[下载器协议](../../../app/src/main/java/com/blitz/downloader/cloud/Protocol.kt)同时定义展示对象、完整发布、恢复密钥和私有映射。[发布逻辑](../../../app/src/main/java/com/blitz/downloader/cloud/Publication.kt)先写索引，最后写完成标记。标签增量也生成完整展示目录。[网页端](../../../web/src/catalog.ts)独立实现 v1 读取。三方使用同一套[样例](../../../docs/cloud-v1/)，原始索引含图集、实况和云端视频，长度 2,172 字节。
+[下载器协议](../../../../app/src/main/java/com/blitz/downloader/cloud/Protocol.kt)同时定义展示对象、完整发布、恢复密钥和私有映射。[发布逻辑](../../../../app/src/main/java/com/blitz/downloader/cloud/Publication.kt)先写索引，最后写完成标记。标签增量也生成完整展示目录。[网页端](../../../../web/src/catalog.ts)独立实现 v1 读取。三方使用同一套[样例](../../../../docs/cloud-v1/)，原始索引含图集、实况和云端视频，长度 2,172 字节。
 
 ## Goals / Non-Goals
 
@@ -46,7 +46,7 @@
 | JSON 反射导致字段变名或缺失值静默填充 | 对照原样例和下载器输出，覆盖必填字段、可空值与扩展字段，检查现有混淆设置 |
 | 只读校验被误用来批准恢复 | 下载器保持完整发布与恢复入口，核对私有引用异常仍会失败 |
 | 图集错误阻断视频展示 | 整版失败，后续同步层负责保留上一份有效快照 |
-| 上限附近的内存和解码成本 | 读取前先限长，避免不必要的全量拷贝。分片和协议升级见[容量规划](../../../blitzwatch/docs/catalog-capacity.md) |
+| 上限附近的内存和解码成本 | 读取前先限长，避免不必要的全量拷贝。分片和协议升级见[容量规划](../../../../blitzwatch/docs/catalog-capacity.md) |
 
 ## Migration Plan
 

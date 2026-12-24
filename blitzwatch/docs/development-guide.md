@@ -49,7 +49,7 @@ P0.1 交给 `blitzwatch-foundation` 实施会话。允许修改东看看外壳�
 
 ## P0.2 派发内容
 
-`blitzwatch-cloud-contract` 按[任务清单](../../openspec/changes/blitzwatch-cloud-contract/tasks.md)实施。可修改必要的 Gradle 配置、公共协议模块、下载器云端协议适配、东看看只读入口及对应测试和本变更交接材料。三方复用原始 v1 样例，网页只做回归。主会话复核格式兼容、损坏数据拒绝、私有边界和两端构建。本阶段无需设备或真实网盘。后续连接、入库和播放另行派发。
+`blitzwatch-cloud-contract` 按[任务清单](../../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/tasks.md)实施。可修改必要的 Gradle 配置、公共协议模块、下载器云端协议适配、东看看只读入口及对应测试和本变更交接材料。三方复用原始 v1 样例，网页只做回归。主会话复核格式兼容、损坏数据拒绝、私有边界和两端构建。本阶段无需设备或真实网盘。后续连接、入库和播放另行派发。
 
 ## 交接记录格式
 

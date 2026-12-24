@@ -24,5 +24,5 @@
 ## Impact
 
 - 影响 Gradle 模块注册、两个应用的依赖、下载器云端协议与测试、东看看离线样例读取测试。仅复用必要构建配置和现有 JSON 技术栈。
-- 兼容基准为 [v1 样例](../../../docs/cloud-v1/)、[接口约定](../../../blitzwatch/docs/api-contract.md)和[实施计划](../../../blitzwatch/docs/implementation-plan.md)。保留下载器及网页端现有变更的职责。
+- 兼容基准为 [v1 样例](../../../../docs/cloud-v1/)、[接口约定](../../../../blitzwatch/docs/api-contract.md)和[实施计划](../../../../blitzwatch/docs/implementation-plan.md)。保留下载器及网页端现有变更的职责。
 - 本包无需访问真实网盘、设备或用户媒体。OpenList 登录与请求、索引同步入库、Media3、车机验证、列表服务和网页功能改造按后续计划处理。

@@ -4,9 +4,9 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 已归档，归档提交 `08b70f1`。P0.2 已验收并集成本地 `master`，待归档。P0.3 尚未派发。
+- **阶段**　P0.1、P0.2 已归档并集成本地 `master`。P0.3 尚未派发。
 - **P0.2 基线**　`b2dd806`。实施会话 `01a2a782-dd7c-7362-a11a-863220c028b0` 使用独立工作树 `a3c7/BlitzDownloader` 和分支 `bw/p0-2-cloud-contract`。
-- **P0.2**　[提案](../../openspec/changes/blitzwatch-cloud-contract/proposal.md) · [公开协议规范](../../openspec/changes/blitzwatch-cloud-contract/specs/cloud-catalog-v1/spec.md) · [技术设计](../../openspec/changes/blitzwatch-cloud-contract/design.md) · [任务](../../openspec/changes/blitzwatch-cloud-contract/tasks.md)。实施任务 **14 / 14**。交付 `657c8d2`，详见[验收报告](verification/p0.2/README.md)。本地字节校验及视频候选读取已验证，实际网盘连接与入库仍待后续实施。
+- **P0.2**　[提案](../../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/proposal.md) · [公开协议规范](../../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/specs/cloud-catalog-v1/spec.md) · [技术设计](../../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/design.md) · [任务](../../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/tasks.md)。实施任务 **14 / 14**。交付 `657c8d2`，详见[验收报告](verification/p0.2/README.md)。本地字节校验及视频候选读取已验证，实际网盘连接与入库仍待后续实施。
 - **P0.1 基线**　`3ba3920`。实施会话 `01a2a757-8a23-7c82-a822-518db4684cda` 使用独立工作树 `6c2a/BlitzDownloader` 和分支 `bw/p0-1-foundation`。
 - **P0.1**　[提案](../../openspec/changes/archive/2026-12-24-blitzwatch-foundation/proposal.md) · [应用外壳](../../openspec/changes/archive/2026-12-24-blitzwatch-foundation/specs/blitzwatch-app-shell/spec.md) · [公共设计系统](../../openspec/changes/archive/2026-12-24-blitzwatch-foundation/specs/shared-compose-design-system/spec.md) · [设计](../../openspec/changes/archive/2026-12-24-blitzwatch-foundation/design.md) · [任务](../../openspec/changes/archive/2026-12-24-blitzwatch-foundation/tasks.md)。实施任务 **19 / 19**。已归档并同步[应用外壳](../../openspec/specs/blitzwatch-app-shell/spec.md)与[共享设计系统](../../openspec/specs/shared-compose-design-system/spec.md)正式规范。
 - **P0.1 验证范围**　[验收报告与截图](verification/p0.1/README.md)。双应用构建、8 项 JVM 测试、4 项 Android 14 模拟器测试和下载器四组视觉对照通过。实体手机、实车及真实媒体尚未验证。
@@ -18,7 +18,7 @@
 | 编号 | 交付 | 状态 | OpenSpec 变更 | 实施会话 / 分支 | 交付提交 / 验证 |
 | --- | --- | --- | --- | --- | --- |
 | P0.1 | 工程与设计系统 | 已归档 | `blitzwatch-foundation` | `01a2a757` / `bw/p0-1-foundation` | `8ff442a` · [验收通过](verification/p0.1/README.md) |
-| P0.2 | 公共 v1 协议 | 已集成 | `blitzwatch-cloud-contract` | `01a2a782` / `bw/p0-2-cloud-contract` | `657c8d2` · [验收通过](verification/p0.2/README.md) |
+| P0.2 | 公共 v1 协议 | 已归档 | `blitzwatch-cloud-contract` | `01a2a782` / `bw/p0-2-cloud-contract` | `657c8d2` · [验收通过](verification/p0.2/README.md) |
 | P0.3 | 旋转、按键、样片验证 | 待规划 | — | — | — |
 | P1.1 | OpenList 手动配置 | 待规划 | — | — | — |
 | P1.2 | Room 视频库 | 待规划 | — | — | — |
@@ -56,4 +56,5 @@
 | P0.1 验收 | `0d8deac` 实现，`5085cec` 修复 48 dp 触控，`8ff442a` 交接。主会话复测通过后快进合入 | P0.3 校准实车尺寸，后续设备回归留意下载器首次权限弹窗响应 |
 | P0.1 归档 | `08b70f1` 同步应用外壳和共享设计系统两份正式规范，归档目录为 `2026-12-24-blitzwatch-foundation` | 两款应用继续独立构建 |
 | P0.2 派发 | `b2dd806` 固定公开 v1 协议抽取、下载器兼容接入与东看看只读入口的范围，分配 14 项任务 | 主会话核对原始样例、异常数据、私有恢复边界、两端构建和网页回归 |
-| P0.2 验收 | `657c8d2` 已快进集成。两端 Debug 构建、449 项 JVM 测试、网页 6 项与生产构建、16 组独立样本复核通过 | 待归档。后续用真实环境验证连接、索引入库及设备表现 |
+| P0.2 验收 | `657c8d2` 已快进集成。两端 Debug 构建、449 项 JVM 测试、网页 6 项与生产构建、16 组独立样本复核通过 | 后续用真实环境验证连接、索引入库及设备表现 |
+| P0.2 归档 | `226f522` 验收后归档至 `2026-12-24-blitzwatch-cloud-contract`，同步[公共 v1 正式规范](../../openspec/specs/cloud-catalog-v1/spec.md) | 6 条需求和 14 个场景均已核对 |

@@ -20,10 +20,10 @@
 
 ## 场景与证据
 
-- **公开发布与原字节。** [公共测试](../../../core/cloud-contract/src/test/kotlin/com/blitz/core/cloud/)逐项覆盖首版、后续版、额外私有字段、文件名与库不符、非法父版本、序号和时间、错误路径、缺字段、重复字段和数字溢出。按标记、字节、目录三个阶段断言异常，解析错误无底层异常和原始字段。原始样例、恰好 16 MiB 的合法索引及 2 GiB 媒体引用通过。空索引、超限 1 字节、截断、同长度替换、无效摘要、非法 UTF-8 和 JSON 均失败。
+- **公开发布与原字节。** [公共测试](../../../../core/cloud-contract/src/test/kotlin/com/blitz/core/cloud/)逐项覆盖首版、后续版、额外私有字段、文件名与库不符、非法父版本、序号和时间、错误路径、缺字段、重复字段和数字溢出。按标记、字节、目录三个阶段断言异常，解析错误无底层异常和原始字段。原始样例、恰好 16 MiB 的合法索引及 2 GiB 媒体引用通过。空索引、超限 1 字节、截断、同长度替换、无效摘要、非法 UTF-8 和 JSON 均失败。
 - **混合目录。** 语义负例在内存重算索引长度和 SHA-256，断言失败阶段为目录。覆盖身份、重复键、悬空引用、缺失或类型错误的字段、封面、图集与实况次序、视频数量及路径。保留旧版省略摘要、可空字段、毫秒与秒、字符串 ID、同名异键、原序和冲突后缀。
-- **下载器。** [兼容测试](../../../app/src/test/java/com/blitz/downloader/cloud/PublicCompatibilityTest.kt)对照原样例和 Gson 输出的字段、显式 null 与新摘要。公开读取有效时，完整校验仍拒绝错误范围、私有文件、附件归属、诊断图、标签基线和恢复映射。[回环发布测试](../../../app/src/test/java/com/blitz/downloader/cloud/CloudUploadTest.kt)读取实际写出的完整发布和标签增量，检查损坏私有范围、字符串序号、缺失布尔字段无法进入可恢复版本。继续通过密文认证、错误密钥、增量依赖、历史清理和断点续传测试。
-- **东看看。** [只读入口](../../../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/data/VideoCatalog.kt)与[对应测试](../../../blitzwatch/src/test/java/com/blitzfeng/blitzwatch/data/VideoCatalogTest.kt)直接使用预期库、文件名和两份原始字节。样例为 `demo / 1 / v1`，唯一候选是仅云端视频 `10002`，匹配作者 `a2`、标签 `legacyA` 和对应 MP4 原件。纯图集返回空集合，多视频保留顺序，私有扩展不影响结果，末尾图集损坏也不交付前面的视频。
+- **下载器。** [兼容测试](../../../../app/src/test/java/com/blitz/downloader/cloud/PublicCompatibilityTest.kt)对照原样例和 Gson 输出的字段、显式 null 与新摘要。公开读取有效时，完整校验仍拒绝错误范围、私有文件、附件归属、诊断图、标签基线和恢复映射。[回环发布测试](../../../../app/src/test/java/com/blitz/downloader/cloud/CloudUploadTest.kt)读取实际写出的完整发布和标签增量，检查损坏私有范围、字符串序号、缺失布尔字段无法进入可恢复版本。继续通过密文认证、错误密钥、增量依赖、历史清理和断点续传测试。
+- **东看看。** [只读入口](../../../../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/data/VideoCatalog.kt)与[对应测试](../../../../blitzwatch/src/test/java/com/blitzfeng/blitzwatch/data/VideoCatalogTest.kt)直接使用预期库、文件名和两份原始字节。样例为 `demo / 1 / v1`，唯一候选是仅云端视频 `10002`，匹配作者 `a2`、标签 `legacyA` 和对应 MP4 原件。纯图集返回空集合，多视频保留顺序，私有扩展不影响结果，末尾图集损坏也不交付前面的视频。
 
 ## 联合验证与限制
 

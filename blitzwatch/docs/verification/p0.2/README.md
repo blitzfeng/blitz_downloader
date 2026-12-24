@@ -1,10 +1,10 @@
 # 东看看 P0.2 公共网盘 v1 协议验收
 
-[实施进度](../../progress.md) · [提案](../../../../openspec/changes/blitzwatch-cloud-contract/proposal.md) · [规范](../../../../openspec/changes/blitzwatch-cloud-contract/specs/cloud-catalog-v1/spec.md) · [设计](../../../../openspec/changes/blitzwatch-cloud-contract/design.md) · [任务](../../../../openspec/changes/blitzwatch-cloud-contract/tasks.md) · [实施会话记录](../../../../openspec/changes/blitzwatch-cloud-contract/verification.md)
+[实施进度](../../progress.md) · [提案](../../../../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/proposal.md) · [规范](../../../../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/specs/cloud-catalog-v1/spec.md) · [设计](../../../../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/design.md) · [任务](../../../../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/tasks.md) · [实施会话记录](../../../../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/verification.md)
 
 ## 主会话复核
 
-基线 `b2dd806`，实施会话 `01a2a782-dd7c-7362-a11a-863220c028b0`，工作树 `a3c7/BlitzDownloader`，分支 `bw/p0-2-cloud-contract`。交付提交 `657c8d2`。主会话复核后快进集成本地 `master`，本变更保留在活动目录。
+基线 `b2dd806`，实施会话 `01a2a782-dd7c-7362-a11a-863220c028b0`，工作树 `a3c7/BlitzDownloader`，分支 `bw/p0-2-cloud-contract`。交付提交 `657c8d2`。主会话复核后快进集成本地 `master`，已归档并同步[公共 v1 正式规范](../../../../openspec/specs/cloud-catalog-v1/spec.md)。
 
 | 维度 | 结论 | 复核依据 |
 | --- | --- | --- |
@@ -41,7 +41,8 @@ Windows，JBR 17，使用现有 Gradle 缓存和网页依赖。主会话先在�
 .\gradlew.bat :core:cloud-contract:dependencies --configuration runtimeClasspath :core:cloud-contract:test :core:designsystem:testDebugUnitTest :blitzwatch:testDebugUnitTest :app:testDebugUnitTest :blitzwatch:assembleDebug :app:assembleDebug --max-workers=3 --console=plain --continue
 npm.cmd --prefix web test
 npm.cmd --prefix web run build -- --outDir ../build/blitzwatch-p02/web
-openspec.cmd validate blitzwatch-cloud-contract --strict
+# 归档前使用 openspec.cmd validate blitzwatch-cloud-contract --strict
+openspec.cmd validate cloud-catalog-v1 --type spec --strict
 openspec.cmd validate --specs --strict
 git diff --check b2dd806 657c8d2
 ```
