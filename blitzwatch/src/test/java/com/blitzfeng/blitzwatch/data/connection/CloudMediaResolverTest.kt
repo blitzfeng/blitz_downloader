@@ -125,7 +125,7 @@ internal class CloudMediaResolverTest : LocalSite() {
                 assertEquals("/mount/path/api/fs/list", request.path)
                 val params = JsonParser.parseString(request.body.readUtf8()).asJsonObject
                 assertEquals(200L, params.integer("per_page"))
-                assertEquals(true, params.boolean("refresh"))
+                assertEquals(false, params.boolean("refresh"))
                 assertEquals(if (index == 1 || index == 3) 2L else 1L, params.integer("page"))
                 assertTrue(request.getHeader("Authorization") == secret)
             }

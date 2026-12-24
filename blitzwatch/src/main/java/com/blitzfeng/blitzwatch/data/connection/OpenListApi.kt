@@ -54,7 +54,8 @@ internal class OpenListApi(private val http: OkHttpClient) {
             addProperty("path", path)
             addProperty("page", page)
             addProperty("per_page", 200)
-            addProperty("refresh", true)
+            // OpenList 强制刷新目录缓存需要写权限，播放账号只列目录。
+            addProperty("refresh", false)
         })
 
     suspend fun file(session: Session, path: String, limit: Long): ByteArray {
