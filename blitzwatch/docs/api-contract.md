@@ -8,7 +8,13 @@
 
 P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.readCommit` 和 `CloudV1.readCatalog`。东看看的 [readVideoCatalog](../src/main/java/com/blitzfeng/blitzwatch/data/VideoCatalog.kt) 接收预期库 ID、标记文件名、标记与索引两份原始字节，返回 `VideoCatalog`。结果包含公开标记及按原序排列的视频，每条视频按稳定键关联作者和标签。结果可以为空。
 
-读取失败抛出 `InvalidPublication`，区分标记、字节完整性、目录内容三个阶段。调用方不得把失败当作空库。后续网络层在下载前先校验完成标记并限制接收长度，入库层在整版验证成功后才可更新快照。下载器的私有恢复判断仍由下载器独立承担。
+读取失败抛出 `InvalidPublication`，区分标记、字节完整性、目录内容三个阶段。调用方不得把失败当作空库。入库层在整版验证成功后才可更新快照。下载器的私有恢复判断仍由下载器独立承担。
+
+## P1.1 连接交接
+
+[连接仓库](../src/main/java/com/blitzfeng/blitzwatch/data/connection/CloudConnectionRepository.kt)的 `restore` 只恢复已保存的 `LibraryScope`。`login` 与 `recheck` 通过服务端身份校验后返回 `ConnectionCheck`。`discover` 取得候选，`verify` 仅验证所选库并返回 `VerifiedConnection`。页面主动保存时才提交，候选和令牌不进入导航参数。重检时若账号 ID 变化或原库消失，不自动替换原库。
+
+[资源读取](../src/main/java/com/blitzfeng/blitzwatch/data/connection/CloudMediaResolver.kt)只允许公开标记和索引。标记单独限制在 16 MiB，索引按已验证的声明长度接收并遵循 v1 的 16 MiB 约束。当前结果只含发布摘要，P1.2 需通过同一可信读取路径取得完整资料，在作用域和版本核对后再提交 Room。未入库前重复测试可能重复传输索引。
 
 ## 标识与版本
 
