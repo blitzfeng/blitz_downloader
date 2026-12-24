@@ -1,5 +1,7 @@
 # 私人网盘换机交接
 
+家庭存储试验见[家庭媒体库与东看看直连验证](home-media-storage.md)。先用独立测试目录验证路由器插件，现有云端部署保持不变。
+
 **2026-12-18 交接状态**　OpenList 和 HTTPS 已部署。Android 已接入「设置 → 网盘备份与恢复」，默认关闭。[操作、数据范围和隔离验收](cloud-backup.md)。未在正式网盘执行备份。[只读媒体库](../web/README.md) 已上线，使用网盘普通账号登录同源的 `/library/`。网页不使用数据库恢复密钥。[联调和回退记录](web-media-library.md)。
 
 [提案](../openspec/changes/blitz-cloud-backup-and-web-library/proposal.md) · [设计与数据格式](../openspec/changes/blitz-cloud-backup-and-web-library/design.md) · [Android 验收规范](../openspec/changes/blitz-cloud-backup-and-web-library/specs/cloud-media-backup/spec.md) · [网页验收规范](../openspec/changes/blitz-cloud-backup-and-web-library/specs/web-media-library/spec.md) · [实施清单](../openspec/changes/blitz-cloud-backup-and-web-library/tasks.md)
