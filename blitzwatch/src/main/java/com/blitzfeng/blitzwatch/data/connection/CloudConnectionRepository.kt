@@ -1,0 +1,92 @@
+package com.blitzfeng.blitzwatch.data.connection
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+internal data class LibraryScope(val site: String, val accountId: Long, val libraryId: String)
+
+internal class SavedConnection(val session: Session, id: String) {
+    val scope = LibraryScope(session.site.toString(), session.accountId, id)
+}
+
+/** 只暴露可展示身份和受控读取操作。界面无须接触会话。 */
+internal interface ConnectionCheck {
+    val accountId: Long
+    suspend fun discover(): List<Publication>
+    suspend fun verify(libraryId: String): VerifiedConnection
+}
+
+internal class VerifiedConnection(
+    val scope: LibraryScope,
+    val publication: Publication,
+    val save: suspend () -> Unit,
+)
+
+internal interface Connections {
+    suspend fun restore(): LibraryScope?
+    suspend fun login(site: String, username: String, password: String): ConnectionCheck
+    suspend fun recheck(saved: LibraryScope): ConnectionCheck
+}
+
+internal class CloudConnectionRepository(
+    private val store: ConnectionStore,
+    client: OpenListApi? = null,
+) : Connections {
+    private val api by lazy { client ?: OpenListApi(openListClient()) }
+    private val writes = Mutex()
+
+    private suspend fun read() = withContext(Dispatchers.IO) {
+        try {
+            store.read()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            fail(Problem.UNLOCK)
+        }
+    }
+
+    override suspend fun restore() = read()?.scope
+
+    override suspend fun login(site: String, username: String, password: String) = withContext(Dispatchers.IO) {
+        checkSession(api.login(parseSite(site), username, password))
+    }
+
+    override suspend fun recheck(saved: LibraryScope) = withContext(Dispatchers.IO) {
+        val original = read()?.takeIf { it.scope == saved } ?: fail(Problem.UNLOCK)
+        checkSession(api.recheck(original.session))
+    }
+
+    private fun checkSession(session: Session): ConnectionCheck = object : ConnectionCheck {
+        override val accountId = session.accountId
+        private val resolver = CloudMediaResolver(api, session)
+        private var candidates = emptyMap<String, Candidate>()
+
+        override suspend fun discover() = withContext(Dispatchers.IO) {
+            val found = resolver.discover()
+            candidates = found.associateBy { it.marker.libraryId }
+            found.map { it.publication }
+        }
+
+        override suspend fun verify(libraryId: String) = withContext(Dispatchers.IO) {
+            val chosen = candidates[libraryId] ?: fail(Problem.MISSING)
+            val result = resolver.verify(chosen)
+            val connection = SavedConnection(session, result.libraryId)
+            VerifiedConnection(connection.scope, result) {
+                writes.withLock {
+                    withContext(Dispatchers.IO) {
+                        try {
+                            store.write(connection)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            fail(Problem.STORAGE)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,145 @@
+package com.blitzfeng.blitzwatch.data.connection
+
+import com.blitzfeng.blitzwatch.ui.ConnectionEditor
+import com.blitzfeng.blitzwatch.ui.Step
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import org.junit.Assert.*
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class ConnectionEditorTest {
+    private val original = LibraryScope("https://local.test/a/", 1, "a")
+    private val a = Publication("a", 10, 1, false)
+    private val b = Publication("b", 20, 2, false)
+
+    private inner class Fake : Connections, ConnectionCheck {
+        var saved: LibraryScope? = original
+        var choices = listOf(a, b)
+        var pause: CompletableDeferred<Unit>? = null
+        var failWrite = false
+        var saves = 0
+        val reads = mutableListOf<String>()
+        override val accountId = 1L
+        override suspend fun restore() = saved
+        override suspend fun login(site: String, username: String, password: String) = this
+        override suspend fun recheck(saved: LibraryScope) = this
+        override suspend fun discover() = choices
+        override suspend fun verify(libraryId: String): VerifiedConnection {
+            reads += libraryId
+            val gate = pause
+            if (gate != null) withContext(NonCancellable) { gate.await() }
+            val next = original.copy(libraryId = libraryId)
+            return VerifiedConnection(next, choices.single { it.libraryId == libraryId }) {
+                saves++
+                if (failWrite) fail(Problem.STORAGE)
+                saved = next
+            }
+        }
+    }
+
+    @Test fun singleAutomaticAndEditsCancelEligibility() = runTest {
+        val repo = Fake().apply { choices = listOf(a) }
+        val editor = ConnectionEditor(this, repo)
+        runCurrent()
+        editor.test(true)
+        runCurrent()
+        assertTrue(editor.state.value.canSave)
+        assertEquals(listOf("a"), repo.reads)
+        editor.edit(password = "temporary")
+        assertFalse(editor.state.value.toString().contains("temporary"))
+        editor.save()
+        editor.leave()
+        assertEquals("", editor.state.value.password)
+        assertEquals(0, repo.saves)
+    }
+
+    @Test fun changingEitherIdentityFieldRequiresFreshPassword() = runTest {
+        val repo = Fake().apply { choices = listOf(a) }
+        val editor = ConnectionEditor(this, repo)
+        runCurrent()
+        editor.edit(username = "reader")
+        for (changeAddress in listOf(true, false)) {
+            editor.edit(password = "temporary")
+            editor.test()
+            runCurrent()
+            assertTrue(editor.state.value.canSave)
+            if (changeAddress) editor.edit(address = "https://local.test/b/") else editor.edit(username = "next")
+            assertEquals("", editor.state.value.password)
+            assertFalse(editor.state.value.canTest)
+            assertFalse(editor.state.value.canSave)
+        }
+    }
+
+    @Test fun lateResultsCannotReenableSaveOrReplaceAnotherSelection() = runTest {
+        val repo = Fake()
+        val editor = ConnectionEditor(this, repo)
+        runCurrent()
+        editor.test(true)
+        runCurrent()
+        assertEquals(Step.CHOOSE, editor.state.value.step)
+        assertTrue(repo.reads.isEmpty())
+        val pending = CompletableDeferred<Unit>()
+        repo.pause = pending
+        editor.select("a")
+        runCurrent()
+        repo.pause = null
+        editor.select("b")
+        runCurrent()
+        pending.complete(Unit)
+        runCurrent()
+        assertEquals(b, editor.state.value.verified)
+        editor.select("a")
+        runCurrent()
+        assertEquals(listOf("a","b","a"), repo.reads)
+        for (leaving in listOf(false, true)) {
+            val late = CompletableDeferred<Unit>()
+            repo.pause = late
+            editor.test(true)
+            runCurrent()
+            editor.select("b")
+            runCurrent()
+            if (leaving) editor.leave() else editor.edit(username = "updated")
+            late.complete(Unit)
+            runCurrent()
+            editor.save()
+            assertFalse(editor.state.value.canSave)
+            assertEquals(0, repo.saves)
+        }
+    }
+
+    @Test fun switchRequiresConfirmationAndWriteFailureKeepsOriginal() = runTest {
+        val repo = Fake()
+        val editor = ConnectionEditor(this, repo)
+        runCurrent()
+        editor.test(true)
+        runCurrent()
+        editor.select("b")
+        runCurrent()
+        editor.save(true)
+        editor.save()
+        assertEquals(Step.CONFIRM, editor.state.value.step)
+        editor.cancelConfirmation()
+        assertEquals(0, repo.saves)
+        editor.save()
+        repo.failWrite = true
+        editor.save(true)
+        editor.save(true)
+        editor.edit(username = "ignored")
+        runCurrent()
+        assertEquals(1, repo.saves)
+        assertEquals(original, repo.saved)
+        assertEquals(original, editor.state.value.saved)
+        assertEquals(Problem.STORAGE, editor.state.value.problem)
+        repo.failWrite = false
+        editor.save()
+        editor.save(true)
+        runCurrent()
+        assertEquals(2, repo.saves)
+        assertEquals("b", editor.state.value.saved?.libraryId)
+    }
+}

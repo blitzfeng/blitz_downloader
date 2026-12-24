@@ -57,7 +57,12 @@ private enum class Destination(val title: String, val icon: Int) {
 }
 
 @Composable
-internal fun HomeScreen(car: Boolean, onSettings: () -> Unit) {
+internal fun HomeScreen(
+    car: Boolean,
+    cloud: ConnectionState = ConnectionState(Step.IDLE),
+    onConfigure: () -> Unit = {},
+    onSettings: () -> Unit,
+) {
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(
@@ -82,10 +87,10 @@ internal fun HomeScreen(car: Boolean, onSettings: () -> Unit) {
         if (car) {
             Row(Modifier.fillMaxSize()) {
                 CarRail(onSettings)
-                LibraryContent(car, onSettings)
+                LibraryContent(car, cloud, onConfigure)
             }
         } else {
-            Box(Modifier.weight(1f)) { LibraryContent(car, onSettings) }
+            Box(Modifier.weight(1f)) { LibraryContent(car, cloud, onConfigure) }
             Row(Modifier.fillMaxWidth().padding(vertical = BlitzSpacing.inline)) {
                 listOf(
                     Destination.All, Destination.Authors, Destination.Tags,
@@ -173,7 +178,7 @@ private fun NavigationItem(
 }
 
 @Composable
-private fun LibraryContent(car: Boolean, onSettings: () -> Unit) {
+private fun LibraryContent(car: Boolean, cloud: ConnectionState, onConfigure: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val showSortLabel = maxWidth >= 300.dp * LocalDensity.current.fontScale
         val emptyHeight = (maxHeight - BlitzSpacing.touchTarget).coerceAtLeast(0.dp)
@@ -219,13 +224,13 @@ private fun LibraryContent(car: Boolean, onSettings: () -> Unit) {
                     }
                 }
             }
-            EmptyLibrary(car, onSettings, Modifier.heightIn(min = emptyHeight))
+            EmptyLibrary(car, cloud, onConfigure, Modifier.heightIn(min = emptyHeight))
         }
     }
 }
 
 @Composable
-private fun EmptyLibrary(car: Boolean, onSettings: () -> Unit, modifier: Modifier = Modifier) {
+private fun EmptyLibrary(car: Boolean, cloud: ConnectionState, onConfigure: () -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier.fillMaxWidth().padding(end = BlitzSpacing.inline, top = BlitzSpacing.section, bottom = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -233,20 +238,22 @@ private fun EmptyLibrary(car: Boolean, onSettings: () -> Unit, modifier: Modifie
     ) {
         LibraryIllustration(Modifier.width(if (car) 216.dp else 176.dp))
         Text(
-            "尚未配置媒体库", Modifier.padding(top = BlitzSpacing.content), textAlign = TextAlign.Center,
+            cloud.summary, Modifier.padding(top = BlitzSpacing.content), textAlign = TextAlign.Center,
             style = if (car) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
         )
         Text(
-            "媒体库连接暂未开放，可先调整布局和外观。", Modifier.padding(top = BlitzSpacing.inline),
+            if (cloud.saved == null) "使用 OpenList 只读账号连接视频库。"
+            else "连接已保存在本机，视频资料尚未同步。",
+            Modifier.padding(top = BlitzSpacing.inline),
             textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = if (car) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
         )
         Button(
-            onClick = onSettings,
+            onClick = onConfigure, enabled = cloud.step != Step.RESTORE,
             modifier = Modifier.padding(top = BlitzSpacing.section).heightIn(min = BlitzSpacing.touchTarget),
         ) {
-            Text("布局与外观", style = MaterialTheme.typography.titleMedium)
+            Text("网盘配置", style = MaterialTheme.typography.titleMedium)
         }
     }
 }

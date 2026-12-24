@@ -1,0 +1,219 @@
+package com.blitzfeng.blitzwatch
+
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import androidx.test.platform.app.InstrumentationRegistry
+import com.blitzfeng.blitzwatch.data.WatchSettings
+import com.blitzfeng.blitzwatch.data.connection.*
+import com.blitzfeng.blitzwatch.ui.*
+import com.google.gson.JsonParser
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+
+@OptIn(ExperimentalTestApi::class)
+internal class ConnectionScreenTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    private val name = "p11-ui-test"
+    private val secret = UUID.randomUUID().toString()
+    private val catalogs = AtomicInteger()
+    @Volatile private var empty = false
+    @Volatile private var expired = false
+    private var keepForRestart = false
+
+    @After fun clean() {
+        if (keepForRestart) return
+        File(compose.activity.noBackupFilesDir, name).delete()
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("com.blitzfeng.blitzwatch.$name.v1") }
+    }
+
+    // 所有请求在进程内终止。重建编辑器和仓库后从 Keystore 恢复，不依赖测试对象的内存。
+    private fun render() {
+        val client = openListClient().newBuilder().addInterceptor { chain ->
+            val request = chain.request()
+            val url = request.url.encodedPath.removePrefix("/proxy/")
+            val data = okio.Buffer().also { request.body?.writeTo(it) }.readUtf8()
+            val path = if (url.startsWith("api/fs/")) JsonParser.parseString(data).asJsonObject.get("path").asString else ""
+            val body = when (url) {
+                "api/auth/login" -> """{"token":"$secret"}"""
+                "api/me" -> """{"id":3,"disabled":false,"permission":0,"role":0}"""
+                "api/fs/list" -> {
+                    val rows = when (path) {
+                        "/" -> if (empty) emptyList() else listOf("v1")
+                        "/v1" -> listOf("first", "second")
+                        "/v1/first", "/v1/second" -> listOf("commits")
+                        else -> listOf("1-v1.json")
+                    }
+                    val content = rows.joinToString { """{"name":"$it","is_dir":${!it.endsWith(".json")}}""" }
+                    """{"total":${rows.size},"content":[$content]}"""
+                }
+                "api/fs/get" -> """{"is_dir":false,"raw_url":"d$path?sign=test"}"""
+                else -> {
+                    val id = url.split('/')[2]
+                    val catalog = """{"schemaVersion":1,"libraryId":"$id","versionId":"v1","authors":[],"tags":[],"items":[]}"""
+                    if (url.endsWith("catalog.json")) {
+                        catalogs.incrementAndGet()
+                        catalog
+                    } else {
+                        val sha = MessageDigest.getInstance("SHA-256").digest(catalog.toByteArray()).joinToString("") { "%02x".format(it) }
+                        """{"schemaVersion":1,"libraryId":"$id","versionId":"v1","sequence":1,"parentVersionId":null,"completedAt":1700000000000,"catalog":{"path":"versions/v1/catalog.json","size":${catalog.length},"sha256":"$sha"}}"""
+                    }
+                }
+            }
+            val reply = when {
+                expired && url == "api/me" -> """{"code":401}"""
+                url.startsWith("api/") -> """{"code":200,"data":$body}"""
+                else -> body
+            }
+            Response.Builder().request(request).code(200).protocol(Protocol.HTTP_1_1).message("OK")
+                .body(reply.toResponseBody()).build()
+        }.build()
+        compose.runOnUiThread {
+            val activity = compose.activity
+            val repository = CloudConnectionRepository(KeystoreConnectionStore(activity, name), OpenListApi(client))
+            val editor = ConnectionEditor(activity.lifecycleScope, repository)
+            activity.setContent {
+                WatchTheme(false) {
+                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        key(editor) {
+                            WatchNavigation(
+                                WatchState(WatchSettings()), DisplayMode(false, false), {}, {}, false, {}, {}, {},
+                                Modifier.windowInsetsPadding(WindowInsets.systemBars).imePadding(), editor,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun waitFor(text: String) = compose.waitUntilExactlyOneExists(hasText(text, substring = true), 15000)
+    private fun click(text: String) = compose.onNodeWithText(text).performScrollTo().assertIsDisplayed().performClick()
+    private fun input(label: String, text: String) =
+        compose.onNodeWithText(label).performScrollTo().performTextReplacement(text)
+
+    @Test fun manualLoginSelectionSaveRestartExpiredSessionAndSwitch() {
+        val restart = InstrumentationRegistry.getArguments().getString("p11Restart")
+        render()
+        if (restart == "read") {
+            waitFor("已配置视频库 · second")
+            compose.onNodeWithText("已同步", substring = true).assertDoesNotExist()
+            assertEquals(0, catalogs.get())
+            return
+        }
+        waitFor("尚未配置媒体库")
+        click("网盘配置")
+        input("服务地址", "https://localhost:8044/proxy")
+        input("普通账号", "reader")
+        input("密码", secret)
+        compose.onNodeWithText("密码").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
+        compose.onNodeWithText("保存配置").assertIsNotEnabled()
+        empty = true
+        click("测试连接")
+        waitFor("BlitzDownloader")
+        compose.onNodeWithText("保存配置").assertIsNotEnabled()
+        empty = false
+        click("测试连接")
+        compose.waitUntilExactlyOneExists(hasText("选择视频库"), 15000)
+        assertEquals(0, catalogs.get())
+        compose.onNodeWithText("保存配置").assertIsNotEnabled()
+        click("first")
+        waitFor("视频库可读")
+        compose.onNodeWithText("权限未检测", substring = true).assertExists()
+        click("保存配置")
+        waitFor("配置已保存到本机")
+        render()
+        waitFor("已配置视频库 · first")
+        compose.onNodeWithText("已同步", substring = true).assertDoesNotExist()
+        click("网盘配置")
+        assertTrue(compose.onNodeWithText("密码").fetchSemanticsNode().config[SemanticsProperties.EditableText].isEmpty())
+        expired = true
+        click("已配置视频库 · first")
+        waitFor("会话失效")
+        compose.onNodeWithText("保存配置").assertIsNotEnabled()
+        expired = false
+        click("已配置视频库 · first")
+        compose.waitUntilExactlyOneExists(hasText("选择视频库"), 15000)
+        click("second")
+        waitFor("视频库可读")
+        click("保存配置")
+        click("取消")
+        compose.onNodeWithText("已配置视频库 · first").assertExists()
+        click("保存配置")
+        click("确认切换")
+        waitFor("配置已保存到本机")
+        render()
+        waitFor("已配置视频库 · second")
+        assertEquals(2, catalogs.get())
+        keepForRestart = restart == "write"
+    }
+
+    @Test fun navigateFromBothEntrancesAndKeepDraftOnlyDuringRecreation() {
+        waitFor("尚未配置媒体库")
+        click("网盘配置")
+        input("普通账号", "reader")
+        input("密码", secret)
+        compose.activityRule.scenario.recreate()
+        waitFor("普通账号")
+        compose.onNodeWithText("reader").assertExists()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("尚未配置媒体库")
+        compose.onNode(hasText("设置") or hasContentDescription("设置")).performClick()
+        click("网盘配置")
+        compose.onNodeWithText("reader").assertDoesNotExist()
+        compose.onNodeWithContentDescription("返回").performScrollTo().performClick()
+        compose.onNodeWithText("布局模式").assertExists()
+    }
+
+    @Test fun bothThemesAndWindowsAllowScrollingToEveryFieldAndAction() {
+        var size by mutableStateOf(DpSize(360.dp, 800.dp))
+        var dark by mutableStateOf(false)
+        compose.runOnUiThread {
+            val editor = ConnectionEditor(compose.activity.lifecycleScope,
+                CloudConnectionRepository(KeystoreConnectionStore(compose.activity, name)))
+            compose.activity.setContent {
+                DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size) then
+                    DeviceConfigurationOverride.FontScale(if (size.width == 320.dp) 1.6f else 1f)) {
+                    WatchTheme(dark) {
+                        ConnectionScreen(ConnectionState(Step.IDLE), editor, size.width != 360.dp) {}
+                    }
+                }
+            }
+        }
+        for ((w,h) in listOf(360 to 800, 720 to 1100, 1024 to 600, 320 to 640)) {
+            for (night in listOf(false, true)) {
+                compose.runOnIdle { size = DpSize(w.dp, h.dp); dark = night }
+                for (field in listOf("服务地址", "普通账号", "密码", "测试连接", "保存配置")) {
+                    compose.onNodeWithText(field).performScrollTo().assertIsDisplayed()
+                        .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+                }
+            }
+        }
+    }
+}

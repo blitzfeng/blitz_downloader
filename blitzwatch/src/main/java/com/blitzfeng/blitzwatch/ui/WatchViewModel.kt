@@ -9,6 +9,8 @@ import com.blitzfeng.blitzwatch.data.LayoutMode
 import com.blitzfeng.blitzwatch.data.SettingsRepository
 import com.blitzfeng.blitzwatch.data.WatchSettings
 import com.blitzfeng.blitzwatch.data.watchStore
+import com.blitzfeng.blitzwatch.data.connection.CloudConnectionRepository
+import com.blitzfeng.blitzwatch.data.connection.KeystoreConnectionStore
 import java.io.IOException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +29,7 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
     private val current = MutableStateFlow(WatchState())
     val state = current.asStateFlow()
     val orientation = OrientationPolicy()
+    val connection = ConnectionEditor(viewModelScope, CloudConnectionRepository(KeystoreConnectionStore(application)))
 
     private var observation: Job = observeSettings()
 

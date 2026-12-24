@@ -46,6 +46,8 @@ internal fun SettingsScreen(
     portrait: Boolean,
     onPortrait: (Boolean) -> Unit,
     onSteering: (Boolean) -> Unit,
+    cloud: ConnectionState,
+    onConfigure: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     titleModifier: Modifier = Modifier,
@@ -81,6 +83,9 @@ internal fun SettingsScreen(
             }
             if (state.writeFailed) {
                 Text("设置未保存，请重新选择。", color = MaterialTheme.colorScheme.error)
+            }
+            Surface(shape = MaterialTheme.shapes.medium) {
+                SettingsRow("网盘配置", cloud.summary, enabled = cloud.step != Step.RESTORE, onClick = onConfigure)
             }
             val layouts: @Composable (Modifier) -> Unit = { modifier ->
                 SettingsGroup("布局模式", modifier) {
@@ -145,7 +150,7 @@ internal fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsGroup(
+internal fun SettingsGroup(
     title: String,
     modifier: Modifier,
     singleChoice: Boolean = true,

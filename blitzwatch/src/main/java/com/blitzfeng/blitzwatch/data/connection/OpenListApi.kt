@@ -1,0 +1,141 @@
+package com.blitzfeng.blitzwatch.data.connection
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonNull
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.InputStreamReader
+
+// OpenList internal/model/user.go 中的查看隐藏、免密访问、WebDAV/FTP 读取和压缩包读取。
+private const val READ_BITS = 1L or 2L or 256L or 1024L or 4096L
+private const val API_LIMIT = 1024L * 1024
+
+internal class Session(val site: HttpUrl, val accountId: Long, val token: String)
+
+internal class OpenListApi(private val http: OkHttpClient) {
+    suspend fun login(site: HttpUrl, username: String, password: String): Session {
+        if (username.isBlank() || password.isEmpty()) fail(Problem.LOGIN)
+        val data = api(site, "auth/login", null, JsonObject().apply {
+            addProperty("username", username)
+            addProperty("password", password)
+        })
+        val token = data.string("token")
+        if (!validToken(token)) fail(Problem.LOGIN)
+        return identify(site, token)
+    }
+
+    suspend fun recheck(session: Session): Session {
+        val checked = identify(session.site, session.token)
+        if (checked.accountId != session.accountId) fail(Problem.EXPIRED)
+        return checked
+    }
+
+    private suspend fun identify(site: HttpUrl, token: String): Session {
+        val me = api(site, "me", token, null)
+        val id = me.integer("id") ?: fail(Problem.ACCOUNT)
+        val permission = me.integer("permission") ?: fail(Problem.ACCOUNT)
+        if (id <= 0 || me.integer("role") != 0L || me.boolean("disabled") != false ||
+            permission and READ_BITS.inv() != 0L
+        ) fail(Problem.ACCOUNT)
+        return Session(site, id, token)
+    }
+
+    suspend fun list(session: Session, path: String, page: Int): JsonObject =
+        api(session.site, "fs/list", session.token, JsonObject().apply {
+            addProperty("path", path)
+            addProperty("page", page)
+            addProperty("per_page", 200)
+            addProperty("refresh", true)
+        })
+
+    suspend fun file(session: Session, path: String, limit: Long): ByteArray {
+        checkPublicResource(path)
+        repeat(2) { attempt ->
+            val data = api(session.site, "fs/get", session.token, JsonObject().apply { addProperty("path", path) })
+            if (data.boolean("is_dir") != false) fail(Problem.SIGNATURE)
+            val url = session.site.signedFile(data.string("raw_url"), path)
+            try {
+                return http.read(Request.Builder().url(url).build(), limit, file = true)
+            } catch (e: ConnectionFailure) {
+                if (e.problem != Problem.SIGN_EXPIRED || attempt != 0) throw e
+            }
+        }
+        fail(Problem.SIGN_EXPIRED)
+    }
+
+    private suspend fun api(site: HttpUrl, endpoint: String, token: String?, body: JsonObject?): JsonObject {
+        val request = Request.Builder().url(requireNotNull(site.resolve("api/$endpoint"))).apply {
+            if (body != null) post(body.toString().toRequestBody("application/json".toMediaType()))
+            if (token != null) header("Authorization", token)
+        }.build()
+        val result = parseResponse(http.read(request, API_LIMIT, login = token == null))
+        val code = result.integer("code") ?: fail(Problem.RESPONSE)
+        if (code == 200L) return result.get("data") as? JsonObject ?: fail(Problem.RESPONSE)
+        val message = (result.get("message") as? JsonPrimitive)?.asString.orEmpty().lowercase()
+        fail(when {
+            code == 429L -> Problem.NETWORK
+            token == null -> Problem.LOGIN
+            code == 401L || "token" in message || "unauthorized" in message -> Problem.EXPIRED
+            code == 403L || "permission denied" in message || "access denied" in message -> Problem.DENIED
+            code == 404L || "object not found" in message || "file not found" in message -> Problem.MISSING
+            else -> Problem.RESPONSE
+        })
+    }
+}
+
+internal fun validToken(value: String) = value.length in 1..8192 && value.all { it in '!'..'~' }
+
+internal fun JsonObject.string(key: String): String =
+    (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.asString ?: fail(Problem.RESPONSE)
+
+internal fun JsonObject.integer(key: String) =
+    (get(key) as? JsonPrimitive)?.takeIf { it.isNumber }?.asString?.toLongOrNull()
+
+internal fun JsonObject.boolean(key: String) =
+    (get(key) as? JsonPrimitive)?.takeIf { it.isBoolean }?.asBoolean
+
+private fun parseResponse(bytes: ByteArray): JsonObject = try {
+    JsonReader(InputStreamReader(bytes.inputStream(), Charsets.UTF_8.newDecoder())).use {
+        it.strictness = Strictness.STRICT
+        val root = it.element(0) as JsonObject
+        require(it.peek() == JsonToken.END_DOCUMENT)
+        root
+    }
+} catch (_: Exception) {
+    fail(Problem.RESPONSE)
+}
+
+// 拒绝重复字段、类型强转及过深嵌套，尤其避免权限位被覆盖或舍入。
+private fun JsonReader.element(depth: Int): JsonElement {
+    require(depth < 32)
+    return when (peek()) {
+        JsonToken.BEGIN_OBJECT -> JsonObject().also {
+            beginObject()
+            while (hasNext()) {
+                val key = nextName()
+                require(!it.has(key))
+                it.add(key, element(depth + 1))
+            }
+            endObject()
+        }
+        JsonToken.BEGIN_ARRAY -> JsonArray().also {
+            beginArray()
+            while (hasNext()) it.add(element(depth + 1))
+            endArray()
+        }
+        JsonToken.STRING -> JsonPrimitive(nextString())
+        JsonToken.NUMBER -> nextString().toLongOrNull()?.let(::JsonPrimitive) ?: JsonNull.INSTANCE
+        JsonToken.BOOLEAN -> JsonPrimitive(nextBoolean())
+        JsonToken.NULL -> JsonNull.INSTANCE.also { nextNull() }
+        else -> fail(Problem.RESPONSE)
+    }
+}
