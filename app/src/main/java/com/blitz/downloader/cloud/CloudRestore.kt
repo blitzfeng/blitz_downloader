@@ -98,7 +98,8 @@ internal class CloudRestore(private val app: BlitzApp, private val access: Recov
         val media = version.catalog.items.flatMap { it.files() }
         val attachmentBytes = (c.attachments + c.inheritedAttachments.orEmpty() + c.diagnosticImages.orEmpty()).sumOf { it.size }
         val total = media.sumOf { it.size } + if (full) attachmentBytes +
-            (c.database?.size ?: 0L) * 3 + (c.restore?.size ?: 0L) else 0L
+            (c.database?.size ?: 0L) * 3 + (c.restore?.size ?: 0L) +
+            (c.tagBase?.files.orEmpty().sumOf { it.size } * 3) else 0L
         val required = total * 2 + (if (full) attachmentBytes else 0L) + dbFile.length() * 3 + File(dbFile.path + "-wal").length() * 3 + 16777216L
         ensure(available(store.root) > required && available(volume) > total,"本机空间不足，预检和回退需要 " + required + " 字节")
         val dir = File(store.root,"restore-" + id())
@@ -115,8 +116,18 @@ internal class CloudRestore(private val app: BlitzApp, private val access: Recov
                 } else check(raw.renameTo(staged))
                 return staged
             }
-            val map = if (full) fetch(c.restore!!,true).reader().use {
-                json.fromJson(it,RestoreMap::class.java).also { data -> data.check(c,version.catalog) }
+            val source = if (full) pub.original(version) else version
+            val patch = if (full && c.tagBase != null) {
+                notify("核验标签增量与完整数据库 #" + c.tagBase.sequence)
+                fetch(requireNotNull(c.restore),true).reader().use {
+                    json.fromJson(it,TagDescriptor::class.java).check(c)
+                }
+                fetch(requireNotNull(c.database),true).reader().use {
+                    json.fromJson(it,TagPatch::class.java).also { data -> data.check(version.catalog) }
+                }
+            } else null
+            val map = if (full) fetch(source.commit.restore!!,true).reader().use {
+                json.fromJson(it,RestoreMap::class.java).also { data -> data.check(source.commit,source.catalog) }
             } else null
             val db = map?.database?.let {
                 ensure(map.dbVersion in 43..46,"数据库版本不兼容")
@@ -126,6 +137,7 @@ internal class CloudRestore(private val app: BlitzApp, private val access: Recov
                 val info = incoming.verifyCloudDatabase()
                 ensure(info.version==map.dbVersion && compatibleSnapshot(template,local,incoming,info),
                     "数据库结构不兼容")
+                patch?.applyTo(incoming,version.catalog)
                 incoming
             }
             val placements = linkedMapOf<File,Placement>()

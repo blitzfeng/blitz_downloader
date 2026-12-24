@@ -151,7 +151,8 @@ internal data class Commit(val schemaVersion: Int, val libraryId: String, val ve
     val catalog: Ref, val database: Ref?, val restore: Ref?, val attachments: List<Ref>, val keyId: String?,
     val diagnosticImages: List<Ref>? = null,
     // 保持 v1 的 attachments 仅包含本版本密文。旧版密文的路径也是解密时的关联数据。
-    val inheritedAttachments: List<Ref>? = null) {
+    val inheritedAttachments: List<Ref>? = null,
+    val tagBase: TagBase? = null) {
     val name get() = "$sequence-$versionId.json"
     fun check() {
         require(schemaVersion == 1 && safeId.matches(libraryId) && safeId.matches(versionId))
@@ -175,6 +176,7 @@ internal data class Commit(val schemaVersion: Int, val libraryId: String, val ve
         }
         if (database != null) require(database.path == root + "database.enc")
         if (restore != null) require(restore.path == root + "restore.enc" && keyId != null)
+        tagBase?.check(this)
         require(attachments.all { it.path.matches(Regex(root + "attachments/[a-f0-9-]+\\.enc")) })
         val all = listOfNotNull(catalog, database, restore) + attachments + inherited
         require(all.distinctBy { it.path }.size == all.size)

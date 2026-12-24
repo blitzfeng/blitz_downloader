@@ -175,6 +175,15 @@ internal class WebDav(account: Account, builder: OkHttpClient.Builder = OkHttpCl
 
     fun list(path: String, optional: Boolean = false): List<String> = list(path, optional, http)
 
+    fun inventory(path: String): List<DavChild> {
+        val xml = """<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/>
+            <D:getcontentlength/><D:getlastmodified/></D:prop></D:propfind>"""
+        return request("PROPFIND",path,xml.toRequestBody("application/xml; charset=utf-8".toMediaType())) {
+            ensure(it.code == 207,"网盘未返回完整的目录属性")
+            parseInventory(url(path),it.body!!.source().readByteStringAtMost(8388608))
+        }
+    }
+
     private fun list(path: String, optional: Boolean, client: OkHttpClient): List<String> =
         request("PROPFIND", path, ByteArray(0).toRequestBody(), if (optional) setOf(404) else emptySet(), client) { response ->
             if (response.code == 404) return@request emptyList()

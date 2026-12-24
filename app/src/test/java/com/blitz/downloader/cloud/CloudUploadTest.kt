@@ -348,6 +348,68 @@ class CloudUploadTest {
         return Diagnostic(id(),"work1",if (image) "images/${d.sha256}.jpg" else "snapshot.json",file,d)
     }
 
+    @Test fun restorePagesLeaveOlderVersionsReachableAfterBrokenMarkers() {
+        withServer { dav ->
+            val pub = Publication(dav,"demo")
+            val first = pub.publish(plan(1),scope,null,pub.history(),temp.root)
+            for (sequence in 2..(RESTORE_PAGE_SIZE+1)) {
+                files[base+"commits/$sequence-incomplete.json"] = "{".toByteArray()
+            }
+            val page = pub.restorePage()
+            assertTrue(page.markers.isEmpty())
+            assertEquals(RESTORE_PAGE_SIZE,page.skipped)
+            val older = pub.restorePage(page.names,page.next)
+            assertEquals(older.names.size,older.next)
+            assertEquals(first,pub.loadVersion(older.markers.single()).commit)
+        }
+    }
+
+    @Test fun dailyTagDeltaIsBoundToOneFullBackupAndItsKey() {
+        val config = Scope(true,false,false)
+        val full = plan(1).copy(database=temp.newFile().apply { writeBytes(ByteArray(131072) { 7 }) })
+        val key = RecoveryKey.generate()
+        withServer { dav ->
+            val pub = Publication(dav,"demo")
+            val c = pub.publish(full,config,key,pub.history(),temp.root)
+            val zone = java.util.TimeZone.getTimeZone("GMT+08:00")
+            val midnight = startOfDay(c.completedAt,zone)
+            assertTrue(c.useTagDelta(midnight+86_399_999L,zone))
+            assertFalse(c.useTagDelta(midnight+86_400_000L,zone))
+            assertFalse(c.copy(scope=scope,database=null).useTagDelta(c.completedAt))
+            val catalog = full.catalog.copy(versionId="labels",tags=listOf(Label("t1","新标签")),
+                items=full.catalog.items.map { it.copy(tagKeys=listOf("t1")) })
+            val payload = TagPatch(1,listOf(com.blitz.downloader.data.db.TagEntity(tagName="新标签",id=1)),
+                emptyList(),mapOf("work1" to WorkTags(listOf("新标签"),1)))
+            val patch = temp.newFile().apply { writeText(json.toJson(payload)) }
+            val change = Plan(catalog,emptyMap(),patch,emptyList(),emptyList(),emptyList(),
+                tagsOnly=true,tagBase=c.fullBase())
+            fileRequests.clear()
+            queries.clear()
+            val delta = pub.publish(change,config,key,pub.history(),temp.root,incremental=true)
+            assertTrue(delta.database!!.size < c.database!!.size)
+            assertTrue(fileRequests.isEmpty())
+            assertFalse(queries.flatten().any { it.contains("/media/") || it.contains("/versions/test/") })
+            val originalIndex = files.remove(base + c.catalog.path)!!
+            val page = pub.restorePage()
+            assertEquals(listOf(delta,c),page.markers)
+            assertEquals(0,page.skipped)
+            val latest = pub.loadVersion(page.markers.first())
+            assertThrows(Problem::class.java) { pub.loadVersion(c) }
+            files[base + c.catalog.path] = originalIndex
+            assertEquals(payload,pub.tagInput(latest,key,temp.root).previous)
+            val link = delta.tagBase!!
+            assertEquals(c.fullBase(),link)
+            assertThrows(IllegalArgumentException::class.java) { delta.copy(tagBase=link.copy(sequence=2)).check() }
+            assertThrows(IllegalArgumentException::class.java) { delta.copy(tagBase=link.copy(database=delta.database)).check() }
+            assertThrows(Problem::class.java) { link.verify(c.copy(libraryId="other"),delta) }
+            assertThrows(Problem::class.java) { link.verify(c.copy(keyId="other"),delta) }
+            assertThrows(Problem::class.java) { pub.tagInput(latest,RecoveryKey.generate(),temp.root) }
+            assertEquals(0,pub.checkIntegrity("labels",false).missing)
+            files.remove(base + c.database.path)
+            assertEquals(1,pub.checkIntegrity("labels",false).missing)
+        }
+    }
+
     @Test fun imagesSharedAcrossVersionsAndAnalysesButTextRemainsSealed() {
         val jpg = byteArrayOf(-1,-40,-1,-32,1,2,3,-1,-39)
         val photo = diagnostic(jpg,true)

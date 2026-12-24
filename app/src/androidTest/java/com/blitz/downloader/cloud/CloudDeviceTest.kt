@@ -228,9 +228,26 @@ private class MemoryDav : Interceptor {
     val mediaRequests = java.util.Collections.synchronizedList(mutableListOf<String>())
     var fail = ""
     var beforeWrite: (() -> Unit)? = null
+    var readOnly = false
+    var changeAfterInventory = false
+    private fun inventory(path: String): String {
+        val children = data.keys.filter { it.startsWith("$path/") }
+            .map { it.removePrefix("$path/").substringBefore('/') }.distinct()
+        return children.joinToString("") { name ->
+            val child = "$path/$name"
+            val bytes = data[child]
+            val kind = if (bytes == null) "<D:collection/>" else ""
+            """<D:response><D:href>$child</D:href><D:propstat><D:prop>
+                <D:resourcetype>$kind</D:resourcetype>
+                <D:getlastmodified>Tue, 02 Jan 2024 12:30:00 GMT</D:getlastmodified>
+                <D:getcontentlength>${bytes?.size ?: 0}</D:getcontentlength>
+                </D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>"""
+        }
+    }
     override fun intercept(chain: Interceptor.Chain): Response {
         val r = chain.request()
         val path = r.url.encodedPath
+        if (readOnly) check(r.method == "PROPFIND" || (r.method == "GET" && "/commits/" in path))
         if ("/media/" in path) mediaRequests += r.method + " " + path
         var status = 200
         var body = ByteArray(0)
@@ -274,7 +291,12 @@ private class MemoryDav : Interceptor {
             "MKCOL" -> status = 201
             "HEAD","GET" -> if (path in data) body = data.getValue(path) else status = 404
             "PROPFIND" -> {
-                val entries = data.keys.filter { it.startsWith("$path/") }.joinToString("") { "<D:href>$it</D:href>" }
+                val entries = if (r.body!!.contentLength() > 0) inventory(path)
+                    else data.keys.filter { it.startsWith("$path/") }.joinToString("") { "<D:href>$it</D:href>" }
+                if (changeAfterInventory && path.endsWith("/versions")) {
+                    changeAfterInventory = false
+                    data["$path/new/catalog.json"] = byteArrayOf(1)
+                }
                 body = ("<D:multistatus xmlns:D=\"DAV:\">" + entries + "</D:multistatus>").toByteArray()
                 status = 207
             }
@@ -454,6 +476,123 @@ class CloudHistoryTest {
 
 class CloudReleaseTest {
     @get:Rule val compose = createAndroidComposeRule<CloudActivity>()
+
+    @Test fun releasedBlankVideoSurvivesCumulativeTagsAndNewFullBackup() = runBlocking<Unit> {
+        val app = compose.activity.application as RecoveryValidationApp
+        check(app.packageName.endsWith(".recoveryvalidation"))
+        val db = app.database
+        val remote = MemoryDav().apply { hashes = true }
+        app.cloudFixture = remote
+        val store = CloudStore(app)
+        val path = "Download/bDouyin/videos/" + id() + ".mp4"
+        val cover = path.replace("/videos/","/covers/").replace(".mp4",".jpg")
+        val access = app.mediaRecovery.access
+        val video = access.local(path)
+        val image = access.local(cover)
+        val dir = File(app.cacheDir,id()).apply { mkdirs() }
+        val key = RecoveryKey.generate()
+        val config = Config(Account("https://example.invalid/dav/","fixture","synthetic"),"tags",
+            Scope(true,false,false),key.export(),true,false,false)
+        val pub = Publication(app.cloudClient(config.account) {},config.library)
+        fun completed(): Version {
+            compose.waitUntil(45000) {
+                check(!store.prefs.getBoolean("paused",false)) { store.prefs.getString("state","").orEmpty() }
+                store.action() == BackupAction.START
+            }
+            return pub.history().latest!!
+        }
+        val restore = CloudRestore(app,RecoveryMediaAccess(app,File(dir,"fresh")))
+        suspend fun checkTags(version: Version, vararg expected: String) {
+            val prepared = restore.prepare(pub,version,true,key)
+            try {
+                SQLiteDatabase.openDatabase(prepared.database!!.path,null,SQLiteDatabase.OPEN_READONLY).use { sql ->
+                    assertEquals(expected.toList(),sql.rows("SELECT tagName FROM video_tags WHERE awemeId='' ORDER BY tagName") { getString(0) })
+                    assertEquals("",sql.rows("SELECT awemeId FROM downloaded_videos") { getString(0) }.single())
+                }
+                assertEquals(2,prepared.placements.size)
+            } finally { prepared.directory.deleteRecursively() }
+        }
+        try {
+            store.save(null)
+            db.clearAllTables()
+            video.parentFile!!.mkdirs()
+            val bytes = InstrumentationRegistry.getInstrumentation().context.assets.open("recovery-one-second.mp4").use { it.readBytes() }
+            video.writeBytes(bytes)
+            image.parentFile!!.mkdirs()
+            image.outputStream().use {
+                android.graphics.Bitmap.createBitmap(8,8,android.graphics.Bitmap.Config.ARGB_8888)
+                    .compress(android.graphics.Bitmap.CompressFormat.JPEG,90,it)
+            }
+            val dao = db.downloadedVideoDao()
+            val row = dao.insert(DownloadedVideoEntity(awemeId="",downloadType="recovered",userName="合成",
+                restoredFromFiles=true,filePath=path,coverPath=cover))
+            db.tagDao().insert(TagEntity("旧名",id=1))
+            db.videoTagDao().insert(VideoTagEntity("","旧名"))
+            store.save(config)
+            val full = completed()
+            val storage = VideoStorage(app)
+            val ids = listOf(row)
+            val release = storage.run(ids,false)
+            assertEquals(release.skipped.toString(),1,release.ready.size)
+            assertEquals(1,storage.run(ids,false,release.ready).ready.size)
+            assertFalse(video.exists())
+            val reads = remote.mediaRequests.toList()
+            val uploaded = remote.uploaded
+            suspend fun edit(vararg names: String): Version {
+                db.videoTagDao().deleteAllForVideo("")
+                names.forEach { db.videoTagDao().insert(VideoTagEntity("",it)) }
+                store.onTagsChanged()
+                return completed().also {
+                    assertEquals(full.commit.fullBase(),it.commit.tagBase)
+                    assertEquals(full.catalog.items.single().files(),it.catalog.items.single().files())
+                }
+            }
+            db.tagDao().rename("旧名","改名")
+            db.tagDao().insert(TagEntity("新增",id=2))
+            val both = edit("改名","新增")
+            db.tagDao().rename("改名","新名")
+            db.tagDao().delete("新增")
+            val one = edit("新名")
+            val clear = edit()
+            assertEquals(reads,remote.mediaRequests.toList())
+            assertTrue(remote.uploaded-uploaded < full.commit.database!!.size)
+            assertTrue(app.videoIndex.link(dao.getByRowId(row)!!)!!.released)
+            assertTrue(access.readableCover(cover))
+            checkTags(full,"旧名")
+            checkTags(both,"改名","新增")
+            // 所选增量直接依赖完整库，不依赖上一份增量密文。
+            val middle = "/dav/" + pub.base + both.commit.database!!.path
+            val earlier = remote.data.remove(middle)!!
+            checkTags(one,"新名")
+            checkTags(clear)
+            remote.data[middle] = earlier
+            val basePath = "/dav/" + pub.base + full.commit.database!!.path
+            val original = remote.data.remove(basePath)!!
+            assertTrue(runCatching { restore.prepare(pub,clear,true,key) }.isFailure)
+            assertEquals(1,pub.checkIntegrity(clear.commit.versionId,false).missing)
+            remote.data[basePath] = original
+            CloudVideo.open(app,dao.getByRowId(row)!!.videoKey,true).use {
+                val block = ByteArray(12)
+                assertEquals(12,it.readAt(0,block,0,12))
+                assertArrayEquals(bytes.copyOf(12),block)
+            }
+            store.backupDatabase()
+            val fresh = completed()
+            assertNull(fresh.commit.tagBase)
+            assertTrue(fresh.commit.sequence > clear.commit.sequence)
+            checkTags(fresh)
+            val back = storage.run(ids,true)
+            assertEquals(1,storage.run(ids,true,back.ready).ready.size)
+            assertArrayEquals(bytes,video.readBytes())
+        } finally {
+            store.save(null)
+            video.delete()
+            image.delete()
+            dir.deleteRecursively()
+            app.cloudFixture = null
+            db.clearAllTables()
+        }
+    }
 
     @Test fun blankLegacyRowsAndIdenticalContentAreIndependent() = runBlocking<Unit> {
         val app = compose.activity.application as RecoveryValidationApp
@@ -710,7 +849,7 @@ class CloudDeviceTest {
     // 从合成版本另建旧格式网盘，旧版连 JPG 一起加密且完成标记没有 diagnosticImages。
     private fun legacyCopy(source: MemoryDav, version: Version, key: RecoveryKey, dir: File): Publication {
         val remote = MemoryDav()
-        remote.data.putAll(source.data)
+        remote.data.putAll(source.data.filterKeys { "/commits/" !in it || it.endsWith("/" + version.commit.name) })
         val pub = Publication(WebDav(Account("https://example.invalid/dav/","legacy","fixture"),
             OkHttpClient.Builder().addInterceptor(remote)),"demo")
         val c = version.commit
@@ -883,8 +1022,10 @@ class CloudDeviceTest {
             db.videoTagDao().insert(VideoTagEntity("v","旅行"))
             val mediaRequests = memory.mediaRequests.toList()
             val parent = pub.history()
-            val tags = CloudSnapshot(app,source).tags(File(dir,id()).apply { mkdirs() },parent.latest!!.catalog,scope) {}
+            val tags = CloudSnapshot(app,source).tags(File(dir,id()).apply { mkdirs() },parent.latest!!.catalog,
+                scope,pub.tagInput(parent.latest!!,key,dir))
             val tagged = pub.publish(tags,scope,key,parent,dir,incremental=true)
+            assertEquals(parent.latest!!.commit.fullBase(),tagged.tagBase)
             assertEquals(parent.latest!!.commit.attachments,tagged.inheritedAttachments)
             assertEquals(mediaRequests,memory.mediaRequests.toList())
             assertEquals(verified,memory.media)
@@ -956,7 +1097,7 @@ class CloudDeviceTest {
             File(DiagnosticStorage.root(app),uuid).deleteRecursively()
             val imageRef = latest.commit.diagnosticImages!!.single()
             assertArrayEquals(photo,memory.data.getValue("/dav/" + pub.base + imageRef.path))
-            val legacyPub = legacyCopy(memory,latest,key,dir)
+            val legacyPub = legacyCopy(memory,parent.latest!!,key,dir)
             val old = legacyPub.history().latest!!
             assertNull(old.commit.diagnosticImages)
             val oldPlan = restore.prepare(legacyPub,old,true,key)
@@ -1007,14 +1148,16 @@ class CloudReceiverTest {
         val dav = WebDav(Account("https://example.invalid/dav/","synthetic","fixture"),
             OkHttpClient.Builder().addInterceptor(memory))
         val pub = Publication(dav,"demo")
-        val history = pub.history()
-        assertEquals(2,history.versions.size)
+        val page = pub.restorePage()
+        assertEquals(2,page.markers.size)
+        val selected = pub.loadVersion(page.markers.first())
+        assertEquals(page.markers.last().fullBase(),selected.commit.tagBase)
         val access = RecoveryMediaAccess(app,File(app.noBackupFilesDir,"receiver"))
         val restore = CloudRestore(app,access)
         assertNull(app.database.downloadedVideoDao().getByAwemeId("v"))
-        restore.apply(restore.prepare(pub,history.latest!!,false,null))
+        restore.apply(restore.prepare(pub,selected,false,null))
         assertNull(app.database.downloadedVideoDao().getByAwemeId("v"))
-        val plan = restore.prepare(pub,history.latest!!,true,key)
+        val plan = restore.prepare(pub,selected,true,key)
         assertEquals(0,plan.missing)
         restore.apply(plan)
         val installed = app.getDatabasePath(AppDatabase.DB_NAME)
@@ -1027,7 +1170,7 @@ class CloudReceiverTest {
                 json.fromJson(getString(0),com.blitz.downloader.model.RecoveryInputs::class.java)
             }.single()
             assertEquals(listOf("set_01.jpg","set_01.mp4","set_02.jpg"),input.members.map { access.local(it).name })
-            assertEquals(history.latest!!.catalog.items.single { it.id == "r" }.members.map { it.ref.digest },
+            assertEquals(selected.catalog.items.single { it.id == "r" }.members.map { it.ref.digest },
                 input.members.map { access.local(it).digest() })
             val path = sql.rows("SELECT filePath FROM downloaded_videos WHERE watched=1 AND exportCount=2") { getString(0) }.single()
             assertTrue(access.videoSize(path)!!.width > 0)
@@ -1168,6 +1311,22 @@ class CloudShortcutTest {
                     compose.onAllNodesWithText("完整性检查通过",substring=true)
                         .fetchSemanticsNodes(atLeastOneRootRequired=false).isNotEmpty()
                 }
+                val root = "/dav/v1/shortcut/versions/"
+                repeat(8) { index -> remote.data[root+"orphan$index/database.enc"] = byteArrayOf(1,2) }
+                remote.readOnly = true
+                compose.onNodeWithText("清理预览").performScrollTo().performClick()
+                compose.waitUntil(15000) {
+                    compose.onAllNodesWithText("预计可清理 · 8 个文件",substring=true)
+                        .fetchSemanticsNodes(atLeastOneRootRequired=false).isNotEmpty()
+                }
+                compose.onNodeWithText("下一页").performScrollTo().performClick()
+                compose.onNodeWithText("versions/orphan7/database.enc").assertExists()
+                compose.onNodeWithText("收起清理预览").performScrollTo().performClick()
+                remote.changeAfterInventory = true
+                assertTrue(runCatching { store.previewRetention { _,_ -> } }.isFailure)
+                assertTrue(runCatching { store.previewRetention { _,_ -> throw kotlinx.coroutines.CancellationException() } }.isFailure)
+                assertEquals(8,store.previewRetention { _,_ -> }.incomplete.size)
+                remote.readOnly = false
             }
             assertEquals(mediaRequests,remote.mediaRequests.toList())
             assertEquals(request,store.prefs.getLong("request",0))

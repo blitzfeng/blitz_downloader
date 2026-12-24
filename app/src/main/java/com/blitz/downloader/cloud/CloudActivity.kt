@@ -200,6 +200,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
     var saved by remember { mutableStateOf(prefs.contains("generation")) }
     var remembered by remember { mutableStateOf(false) }
     var activeAttachments by remember { mutableStateOf(false) }
+    var activeDatabase by remember { mutableStateOf(false) }
     var activeAccount by remember { mutableStateOf<Account?>(null) }
     var filledPassword by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -217,6 +218,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
             val (config, connection) = withContext(Dispatchers.IO) { store.config() to store.testedAccount() }
             activeAccount = config?.account
             activeAttachments = config?.scope?.attachments == true
+            activeDatabase = config?.scope?.database == true
             remembered = connection != null
             (connection ?: activeAccount)?.let {
                 if (config != null && config.account.destination() == it.destination()) library = config.library
@@ -287,7 +289,18 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
             if (expected != BackupAction.PAUSE) requestNotifications()
             runJob { action = withContext(Dispatchers.IO) { store.perform(expected) } }
         }) { Text(action.label) }
+        if (activeDatabase) {
+            Hint("同日标签修改使用加密增量。跨日首次同步会更新一次整库。下方按钮只更新整库和标签，新媒体请用立即备份。")
+            TextButton(enabled = !busy && action == BackupAction.START && prefs.contains("head"),onClick = {
+                requestNotifications()
+                runJob { withContext(Dispatchers.IO) { store.backupDatabase() }; action = store.action() }
+            }) { Text("备份完整数据库") }
+        }
         IntegrityPanel(store, !busy && action != BackupAction.PAUSE, lastSuccess) { checking = it; busy = it }
+        RetentionPanel(store, !busy && action != BackupAction.PAUSE && prefs.contains("head"), lastSuccess) {
+            checking = it
+            busy = it
+        }
     }
     var space by remember(storageAccount, library) { mutableStateOf<DiskSpace?>(null) }
     storageAccount?.let { connection ->
@@ -424,7 +437,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
                 KeyPicker(true) { key = it }
             }
             Choice("修改标签后自动增量备份",!busy,tagBackup) { tagBackup = it }
-            Hint("自动更新仅同步已备份作品的标签和已启用的数据库副本。AI 批量分析页退出时合并一次。新文件请点管理页顶栏的云上传按钮。")
+            Hint("自动同步已备份作品的标签。勾选数据库后每天最多自动备份一次整库，同日其余修改使用加密增量。AI 批量分析页退出时合并一次。新媒体请手动备份。")
             Choice("仅 Wi-Fi",!busy,wifi) { wifi = it }
             Choice("仅充电",!busy,charging) { charging = it }
             var preview by remember(selection,tagBackup,wifi,charging) { mutableStateOf<Preview?>(null) }
@@ -494,6 +507,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
                         action = store.action()
                         activeAccount = account
                         activeAttachments = selection.attachments
+                        activeDatabase = selection.database
                         remembered = false
                         preview = null
                         message = "已保存并安排备份，进度见页首"

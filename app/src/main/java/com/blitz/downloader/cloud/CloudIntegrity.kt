@@ -23,6 +23,7 @@ internal fun Publication.checkIntegrity(expectedVersion: String, allowReadback: 
         return version
     }
     val version = latest()
+    original(version)
     val files = version.dependencies()
     val titles = mutableMapOf<String,String>()
     for (item in version.catalog.items) for (file in item.files()) {
@@ -52,6 +53,9 @@ internal fun Publication.checkIntegrity(expectedVersion: String, allowReadback: 
 }
 
 internal suspend fun CloudStore.checkIntegrity(allowReadback: Boolean, progress: (Int,Int) -> Unit) =
+    readOnlyCloud { pub,version -> pub.checkIntegrity(version,allowReadback,progress) }
+
+internal suspend fun <T> CloudStore.readOnlyCloud(block: (Publication,String) -> T) =
     withContext(Dispatchers.IO) {
         ensure(CloudStore.transfer.tryLock(),"网盘任务正在运行，请稍后检查")
         try {
@@ -73,6 +77,6 @@ internal suspend fun CloudStore.checkIntegrity(allowReadback: Boolean, progress:
             }
             guard()
             val pub = Publication(app.cloudClient(config.account,::guard),config.library)
-            pub.checkIntegrity(version,allowReadback,progress).also { guard() }
+            block(pub,version).also { guard() }
         } finally { CloudStore.transfer.unlock() }
     }

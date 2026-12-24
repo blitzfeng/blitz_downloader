@@ -170,7 +170,13 @@ internal class CloudStore(val app: BlitzApp) {
         Unit
     }
 
-    private enum class Trigger { FULL, SHORTCUT, TAG_EDIT }
+    private enum class Trigger { FULL, SHORTCUT, TAG_EDIT, DATABASE }
+
+    fun backupDatabase() = synchronized(lock) {
+        ensure(action() == BackupAction.START && config()?.scope?.database == true && prefs.contains("head"),
+            "请先启用加密数据库并完成文件备份")
+        enqueue(Trigger.DATABASE)
+    }
 
     fun onTagsChanged() = enqueue(Trigger.TAG_EDIT)
     fun enqueue() = enqueue(Trigger.FULL)
@@ -184,8 +190,9 @@ internal class CloudStore(val app: BlitzApp) {
         val next = if (continuing) current else current+1
         val edit = prefs.edit().putLong("request",next)
         // 记录最近一次文件请求，避免标签事件覆盖待处理的增量备份。旧版未分类的请求按文件处理。
-        if (!continuing && trigger != Trigger.TAG_EDIT) edit.putLong("fileRequest",next)
-        else if (trigger == Trigger.TAG_EDIT && !prefs.contains("fileRequest")) edit.putLong("fileRequest",current)
+        if (!continuing && trigger in listOf(Trigger.FULL,Trigger.SHORTCUT)) edit.putLong("fileRequest",next)
+        else if (!prefs.contains("fileRequest")) edit.putLong("fileRequest",current)
+        if (trigger == Trigger.DATABASE) edit.putLong("databaseRequest",next)
         // 旧字段 manual 表示强制完整核验。继续未完成任务时沿用原扫描模式。
         // 上传中再改标签时，保留当前任务的核验模式和进度，完成后再增量检查。
         if (trigger != Trigger.TAG_EDIT || !pending) {
@@ -292,9 +299,14 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                     update(prefs.edit().putLong("done",request).putString("state","暂无已备份作品，请先手动备份"),true)
                     return@withLock Result.success()
                 }
+                val key = config.recovery?.let(RecoveryKey::parse)
+                val forceDatabase = tagsOnly && prefs.getLong("databaseRequest",0) > prefs.getLong("done",0)
                 val plan = if (tagsOnly) {
                     update(prefs.edit().putString("state","正在整理已备份作品的标签"))
-                    scanner.tags(dir,requireNotNull(parent),config.scope,::guard)
+                    val old = requireNotNull(history.latest)
+                    val input = if (!forceDatabase && config.scope.database && old.commit.useTagDelta(System.currentTimeMillis()))
+                        pub.tagInput(old,requireNotNull(key),dir) else null
+                    scanner.tags(dir,old.catalog,config.scope,input,::guard)
                 } else scanner.scan(dir,config.library,config.scope,parent,
                     scanning = { n,total ->
                         val now = android.os.SystemClock.elapsedRealtime()
@@ -307,14 +319,19 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                 val approved = config.approvedGaps.orEmpty()
                 plan.requireApproved(approved)
                 val skipped = if (plan.gaps.isEmpty()) "" else "，跳过 ${plan.gaps.size} 部缺件作品，可补齐后重试"
-                val key = config.recovery?.let(RecoveryKey::parse)
-                val fingerprint = hash((if (tagsOnly) "tags:" else "") + json.toJson(plan.catalog.copy(versionId = "pending")) +
+                val mode = when {
+                    plan.tagBase != null -> "delta:" + json.toJson(plan.tagBase)
+                    tagsOnly && plan.database != null -> "database:" + head?.versionId
+                    tagsOnly -> "tags:"
+                    else -> ""
+                }
+                val fingerprint = hash(mode + json.toJson(plan.catalog.copy(versionId = "pending")) +
                     json.toJson(config.scope) + json.toJson(plan.gaps) + plan.database?.digest()?.sha256 +
                     json.toJson(plan.sources.mapValues { it.value.map(Source::original) }) + json.toJson(plan.cloudPaths) +
                     json.toJson(plan.diagnostics.map { listOf(it.uuid,it.work,it.name,it.digest.sha256) }) +
                     config.generation + key?.keyId)
                 val sameCatalog = parent != null && parent == plan.catalog.copy(versionId = parent.versionId)
-                if (incremental && head != null && (prefs.getString("fingerprint",null) == fingerprint ||
+                if (!forceDatabase && incremental && head != null && (prefs.getString("fingerprint",null) == fingerprint ||
                         (sameCatalog && head.scope == config.scope && plan.database == null &&
                             (tagsOnly || (!config.scope.attachments && plan.gaps.isEmpty()))))) {
                     if (!tagsOnly) app.videoIndex.published(config.destination, checkNotNull(parent), plan)
@@ -346,7 +363,12 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                 val catalog = checkNotNull(pub.committedCatalog)
                 if (tagsOnly) app.videoIndex.advanceTags(config.destination,requireNotNull(parent).versionId,catalog)
                 else app.videoIndex.published(config.destination,catalog,plan)
-                val completedState = if (tagsOnly) "标签已更新，新文件请手动备份" else "备份完成$skipped"
+                val completedState = when {
+                    !tagsOnly -> "备份完成$skipped"
+                    plan.tagBase != null -> "标签增量已同步，沿用完整数据库 #" + plan.tagBase.sequence
+                    plan.database != null -> "已备份完整数据库和标签，新文件请手动备份"
+                    else -> "标签已更新，新文件请手动备份"
+                }
                 update(journal.clearPrivate().putString("fingerprint",fingerprint).putBoolean("manual",false)
                     .putString("head",result.versionId).putLong("success",result.completedAt)
                     .putLong("done",request).putString("state",completedState),true)

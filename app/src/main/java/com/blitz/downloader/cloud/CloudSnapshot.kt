@@ -2,6 +2,7 @@ package com.blitz.downloader.cloud
 
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import androidx.room.withTransaction
 import com.blitz.downloader.BlitzApp
 import com.blitz.downloader.data.*
 import com.blitz.downloader.data.db.DatabaseSnapshot
@@ -80,7 +81,8 @@ internal data class MediaGap(val work: String, val type: String, val reason: Str
 }
 internal data class Plan(val catalog: Catalog, val sources: Map<String,List<Source>>, val database: File?,
     val diagnostics: List<Diagnostic>, val review: List<String>, val gaps: List<MediaGap>,
-    val cloudPaths: Map<String,List<String>> = emptyMap(), val tagsOnly: Boolean = false) {
+    val cloudPaths: Map<String,List<String>> = emptyMap(), val tagsOnly: Boolean = false,
+    val tagBase: TagBase? = null) {
     fun requireApproved(approved: Set<String>) {
         gaps.firstOrNull { it.signature !in approved }?.let {
             throw Problem(it.description + "，请重新预览并确认范围")
@@ -208,38 +210,32 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
         }.flatten()
     }
 
-    private fun tagKeys(db: SQLiteDatabase, tags: MutableMap<String,Label>, include: Set<String>? = null) =
+    private fun tagKeys(db: SQLiteDatabase, tags: MutableMap<String,Label>) =
         db.rows("SELECT v.awemeId,v.tagName,t.id FROM video_tags v LEFT JOIN tags t ON v.tagName=t.tagName") {
             val work = getString(0)
-            if (include != null && work !in include) return@rows null
             val name = getString(1)
-            val key = if (getLong(2) > 0) "t" + getLong(2) else "legacy" + hash(name)
+            val key = tagKey(name,getLong(2))
             tags[key] = Label(key,clean(name))
             work to key
-        }.filterNotNull().groupBy({ it.first }, { it.second })
+        }.groupBy({ it.first }, { it.second })
 
     // 从已发布清单出发，只替换已有作品的标签。新下载、已被替换和仅云端的文件都不打开。
-    suspend fun tags(dir: File, parent: Catalog, scope: Scope, guard: () -> Unit = {}): Plan {
+    suspend fun tags(dir: File, parent: Catalog, scope: Scope, input: TagInput? = null,
+                     guard: () -> Unit = {}): Plan {
+        val patch = File(dir,"tags.json")
+        guard()
+        if (input != null || !scope.database) {
+            return app.database.withTransaction {
+                val db = app.database.openHelper.readableDatabase
+                tagPlan(parent,input,patch,::clean) { sql -> db.query(sql) }
+            }.also { guard() }
+        }
         val file = File(dir,"snapshot.db")
         app.databaseBackupCoordinator.privateSnapshot(file)
-        if (scope.database) sanitize(file)
+        sanitize(file)
         guard()
         return SQLiteDatabase.openDatabase(file.path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
-            val published = parent.items.mapTo(hashSetOf()) { it.id }
-            val works = db.rows("SELECT awemeId,id,createdAtMillis,mediaType FROM downloaded_videos") {
-                val raw = getString(0)
-                val id = if (getString(3) == "video") videoKey(raw,getLong(1),getLong(2)) else raw
-                if (id in published) id to raw else null
-            }.filterNotNull().toMap()
-            val labels = parent.tags.associateByTo(linkedMapOf()) { it.key }
-            val keys = tagKeys(db,labels,works.values.toSet())
-            val items = parent.items.map { item ->
-                val raw = works[item.id] ?: return@map item
-                item.copy(tagKeys = keys[raw].orEmpty())
-            }
-            val catalog = parent.copy(versionId = id(), tags = labels.values.toList(), items = items)
-            catalog.check()
-            Plan(catalog,emptyMap(),file.takeIf { scope.database },emptyList(),emptyList(),emptyList(),tagsOnly = true)
+            tagPlan(parent,null,patch,::clean) { sql -> db.rawQuery(sql,null) }.copy(database = file)
         }
     }
 

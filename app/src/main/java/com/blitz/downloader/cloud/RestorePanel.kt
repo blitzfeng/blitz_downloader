@@ -1,6 +1,7 @@
 package com.blitz.downloader.cloud
 
 import android.text.format.Formatter
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import com.blitz.downloader.BlitzApp
@@ -11,7 +12,7 @@ import kotlinx.coroutines.sync.withLock
 internal fun RestorePanel(app: BlitzApp, pub: Publication, busy: Boolean, setBusy: (Boolean) -> Unit, restart: () -> Unit) {
     val scope = rememberCoroutineScope()
     val restore = remember { CloudRestore(app) }
-    var history by remember { mutableStateOf<History?>(null) }
+    var history by remember { mutableStateOf<RestorePage?>(null) }
     var selected by remember { mutableStateOf<Version?>(null) }
     var full by remember(selected) { mutableStateOf(false) }
     var key by remember(selected) { mutableStateOf<RecoveryKey?>(null) }
@@ -25,30 +26,51 @@ internal fun RestorePanel(app: BlitzApp, pub: Publication, busy: Boolean, setBus
             try { block() } catch (e: Exception) { message = e.display() } finally { setBusy(false) }
         }
     }
-    OutlinedButton(enabled = !busy && plan == null,onClick = {
+    fun showPage(names: List<String>? = null, offset: Int = 0) {
         run {
             selected = null
-            history = withContext(Dispatchers.IO) { pub.history() }
+            message = "正在读取恢复版本…"
+            val result = withContext(Dispatchers.IO) { pub.restorePage(names,offset) }
+            history = result
             message = when {
-                history!!.skipped > 0 -> "已跳过 " + history!!.skipped + " 个无效版本，请选择较早的完整版本"
-                history!!.versions.isEmpty() -> "暂无完整版本"
-                else -> "选择要恢复的版本"
+                result.skipped > 0 -> "本页已跳过 " + result.skipped + " 个无效版本标记"
+                result.names.isEmpty() -> "暂无完整版本"
+                else -> "选择要恢复的版本，选中后读取作品清单"
             }
         }
+    }
+    OutlinedButton(enabled = !busy && plan == null,onClick = {
+        history = null
+        showPage()
     }) { Text("查看历史与恢复") }
     if (message.isNotEmpty()) Text(message)
-    history?.versions?.forEach { v ->
-        val c = v.commit
-        val bytes = v.catalog.items.sumOf { it.files().sumOf { m -> m.size } } +
-            (c.database?.size ?: 0) + c.attachments.sumOf { it.size }
-        TextButton(enabled = !busy && plan == null,onClick = { selected = v }) {
-            Text((if (selected == v) "✓ " else "") + "#" + c.sequence + " · " + date(c.completedAt) + " · " +
-                v.catalog.items.size + " 部作品 · " + Formatter.formatFileSize(app,bytes) +
-                (if (c.database != null) " · 数据库" else "") + (if (c.scope.attachments) " · 诊断" else ""))
+    history?.let { page ->
+        for (c in page.markers) {
+            TextButton(enabled = !busy && plan == null,onClick = {
+                run {
+                    selected = null
+                    message = "正在核验作品清单…"
+                    selected = withContext(Dispatchers.IO) { pub.loadVersion(c) }
+                    message = "已选择版本 #" + c.sequence
+                }
+            }) {
+                Text((if (selected?.commit == c) "✓ " else "") + "#" + c.sequence + " · " + date(c.completedAt) +
+                    (c.tagBase?.let { " · 标签增量，基线 #${it.sequence}" }
+                        ?: if (c.database != null) " · 完整数据库" else "") + (if (c.scope.attachments) " · 诊断" else ""))
+            }
+        }
+        if (page.names.size > RESTORE_PAGE_SIZE) Row {
+            TextButton(enabled = !busy && plan == null && page.offset > 0,
+                onClick = { showPage(page.names,page.offset - RESTORE_PAGE_SIZE) }) { Text("较新版本") }
+            TextButton(enabled = !busy && plan == null && page.next < page.names.size,
+                onClick = { showPage(page.names,page.next) }) { Text("较早版本") }
         }
     }
     selected?.let { version ->
         val c = version.commit
+        val bytes = remember(version) { version.dependencies().sumOf { it.size } }
+        Text("#" + c.sequence + " · " + version.catalog.items.size + " 部作品 · " + Formatter.formatFileSize(app,bytes))
+        c.tagBase?.let { Hint("完整恢复将读取 #" + it.sequence + " 的数据库和此版本标签。其他业务数据以基线为准。") }
         if (c.restore != null) {
             Choice("同时恢复此版本的数据库或诊断附件",!busy && plan == null,full) { full = it }
             if (full && plan == null && !busy) {

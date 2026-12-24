@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { catalog, defaults, select, published, type Item } from '../src/catalog'
 import { chooseVersion, signedUrl } from '../src/openlist'
 
@@ -116,4 +117,36 @@ test('兼容带诊断图片引用的版本，网页只读取完成标记和作�
   })
   assert.deepEqual(version?.data, index)
   assert.deepEqual(requests, ['commits/1-v1.json', 'versions/v1/catalog.json'])
+})
+
+test('增量版网页可按新标签筛选仅云端作品，无需读取基线或密文', async () => {
+  const updated = {
+    ...index,
+    versionId: 'v2',
+    tags: [...index.tags, { key: 't100', name: '旅行' }],
+    items: index.items.map((item) => item.id === '10002' ? { ...item, tagKeys: ['t100'] } : item),
+  }
+  const bytes = Buffer.from(JSON.stringify(updated))
+  const privateFile = (version: string, name: string) => ({
+    path: 'versions/' + version + '/' + name + '.enc', size: 120, sha256: 'd'.repeat(64),
+  })
+  const delta = {
+    ...m, versionId: 'v2', parentVersionId: 'v1', sequence: 2,
+    scope: { ...m.scope, database: true }, keyId: 'fixture',
+    catalog: { path: 'versions/v2/catalog.json', size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') },
+    database: privateFile('v2', 'database'), restore: privateFile('v2', 'restore'),
+    tagBase: {
+      versionId: 'v1', sequence: 1, completedAt: m.completedAt,
+      database: privateFile('v1', 'database'), restore: privateFile('v1', 'restore'),
+    },
+  }
+  const requests: string[] = []
+  const version = await chooseVersion('demo', ['2-v2.json', '1-v1.json'], async (path) => {
+    requests.push(path)
+    return path.startsWith('commits/') ? Buffer.from(JSON.stringify(delta)) : bytes
+  })
+  assert.deepEqual(requests, ['commits/2-v2.json', 'versions/v2/catalog.json'])
+  assert.ok(version)
+  const items = select(version.data, { ...defaults(), tags: ['t100'], cloudOnly: true })
+  assert.deepEqual(items.map((item) => item.id), ['10002'])
 })

@@ -6,7 +6,7 @@ import java.io.IOException
 internal data class Version(val commit: Commit, val catalog: Catalog) {
     fun media() = (catalog.items.flatMap { it.files() }.map { it.ref } + commit.diagnosticImages.orEmpty()).distinct()
     fun dependencies() = (media() + listOfNotNull(commit.catalog,commit.database,commit.restore) +
-        commit.attachments + commit.inheritedAttachments.orEmpty()).distinct()
+        commit.attachments + commit.inheritedAttachments.orEmpty() + commit.tagBase?.files.orEmpty()).distinct()
 }
 internal data class History(val names: List<String>, val versions: List<Version>, val latestOnly: Boolean = false) {
     val latest get() = versions.firstOrNull()
@@ -31,6 +31,12 @@ internal data class History(val names: List<String>, val versions: List<Version>
     }
 }
 
+internal data class RestorePage(val names: List<String>, val offset: Int, val markers: List<Commit>, val skipped: Int) {
+    val next get() = offset + markers.size + skipped
+}
+
+internal const val RESTORE_PAGE_SIZE = 8
+
 internal class Publication(val dav: WebDav, val library: String) {
     var committedCatalog: Catalog? = null
         private set
@@ -42,25 +48,43 @@ internal class Publication(val dav: WebDav, val library: String) {
     val base = "v1/$library/"
     private fun names() = dav.list(base + "commits",true).filter { it.endsWith(".json") }.sorted()
 
+    internal fun marker(name: String): Commit {
+        require(name.matches(Regex("""[0-9]+-[A-Za-z0-9_-]{1,80}\.json""")))
+        val commit = json.fromJson(dav.text(base + "commits/" + name),Commit::class.java)
+        commit.check()
+        require(commit.name == name && commit.libraryId == library)
+        return commit
+    }
+
+    internal fun loadVersion(commit: Commit): Version {
+        require(commit.libraryId == library)
+        val catalog = json.fromJson(dav.text(base + commit.catalog.path,commit.catalog.digest),Catalog::class.java)
+        catalog.check()
+        require(catalog.libraryId == library && catalog.versionId == commit.versionId)
+        return Version(commit,catalog)
+    }
+
+    private fun <T> skipInvalid(read: () -> T): T? = try {
+        read()
+    } catch (e: Problem) {
+        if (!e.reason.contains("校验") && !e.reason.contains("404") && !e.reason.contains("长度")) throw e
+        null
+    } catch (e: IOException) { throw e }
+    catch (_: RuntimeException) { null }
+
+    // 换机列表只读一页完成标记，选中后才下载并校验这一版索引。
+    fun restorePage(snapshot: List<String>? = null, offset: Int = 0): RestorePage {
+        val all = snapshot ?: names().sortedByDescending { it.substringBefore('-').toLongOrNull() ?: 0L }
+        val page = all.drop(offset).take(RESTORE_PAGE_SIZE)
+        val markers = page.mapNotNull { name -> skipInvalid { marker(name) } }
+        return RestorePage(all,offset,markers,page.size-markers.size)
+    }
+
     fun history(latestOnly: Boolean = false): History {
         val all = names()
         val candidates = if (latestOnly) listOfNotNull(all.maxByOrNull { it.substringBefore('-').toLongOrNull() ?: 0L }) else all
-        val versions = candidates.mapNotNull { name ->
-            try {
-                require(name.matches(Regex("[0-9]+-[A-Za-z0-9_-]+\\.json")))
-                val commit = json.fromJson(dav.text(base + "commits/" + name),Commit::class.java)
-                commit.check()
-                require(commit.name == name && commit.libraryId == library)
-                val catalog = json.fromJson(dav.text(base + commit.catalog.path, commit.catalog.digest), Catalog::class.java)
-                catalog.check()
-                require(catalog.libraryId == library && catalog.versionId == commit.versionId)
-                Version(commit,catalog)
-            } catch (e: Problem) {
-                if (!e.reason.contains("校验") && !e.reason.contains("404") && !e.reason.contains("长度")) throw e
-                null
-            } catch (e: IOException) { throw e }
-            catch (_: RuntimeException) { null }
-        }.sortedByDescending { it.commit.sequence }
+        val versions = candidates.mapNotNull { name -> skipInvalid { loadVersion(marker(name)) } }
+            .sortedByDescending { it.commit.sequence }
         return History(all,versions,latestOnly)
     }
 
@@ -78,17 +102,11 @@ internal class Publication(val dav: WebDav, val library: String) {
         return if (read.digest == ref.digest) Checkpoint(ref,read.strongTag) else null
     }
 
-    private fun readMappings(old: Version, key: RecoveryKey, dir: File): RestoreMap {
+    private fun readMappings(version: Version, key: RecoveryKey, dir: File): RestoreMap {
+        val old = original(version)
         val ref = requireNotNull(old.commit.restore)
         ensure(old.commit.keyId == key.keyId,"恢复密钥与上次备份不符")
-        val raw = File.createTempFile("old-map", ".enc",dir)
-        val plain = File.createTempFile("old-map", ".json",dir)
-        try {
-            raw.outputStream().use { dav.read(base + ref.path,ref.digest,it) }
-            key.decrypt(raw,plain,base + ref.path)
-            return plain.reader().use { json.fromJson(it,RestoreMap::class.java) }
-                .also { it.check(old.commit,old.catalog) }
-        } finally { raw.delete(); plain.delete() }
+        return privateJson(ref,key,dir,RestoreMap::class.java).also { it.check(old.commit,old.catalog) }
     }
 
     suspend fun publish(plan: Plan, scope: Scope, key: RecoveryKey?, before: History, dir: File,
@@ -106,9 +124,12 @@ internal class Publication(val dav: WebDav, val library: String) {
         if (old != null) require(old.commit.libraryId == library && old.catalog.libraryId == library)
         if (plan.tagsOnly) {
             require(incremental && old != null && old.commit.scope == scope && plan.unique.isEmpty())
+            require(old.commit.keyId == key?.keyId || !scope.needsRecoveryKey)
             require(plan.catalog.items.map { it.id to it.files() } == old.catalog.items.map { it.id to it.files() })
         }
-        val previous = if (incremental && old != null && old.commit.restore != null &&
+        val delta = plan.tagBase
+        if (delta != null) require(plan.tagsOnly && delta == old?.commit?.fullBase())
+        val previous = if (delta == null && incremental && old != null && old.commit.restore != null &&
             (plan.tagsOnly || (plan.texts.isNotEmpty() && old.commit.keyId == key?.keyId)))
             readMappings(old,requireNotNull(key),dir) else null
         val oldTexts = previous?.attachments.orEmpty().filter { it.encrypted }
@@ -306,7 +327,8 @@ internal class Publication(val dav: WebDav, val library: String) {
             return results
         }
         val db = plan.database?.let {
-            encrypted(listOf(PrivateFile("database","database.enc",it)),"上传加密数据库").getValue("database")
+            encrypted(listOf(PrivateFile("database","database.enc",it)),
+                if (delta == null) "上传加密数据库" else "上传加密标签增量").getValue("database")
         }
         val privateRefs = encrypted(newTexts.map { (i,d) ->
             PrivateFile("attachment-$i","attachments/" + id() + ".enc",d.file,d.digest)
@@ -315,22 +337,28 @@ internal class Publication(val dav: WebDav, val library: String) {
             val ref = d.image?.let { resolve(it).ref } ?: reusedText[i] ?: privateRefs.getValue("attachment-$i")
             AttachmentMap(d.uuid,d.work,d.name,ref,d.digest)
         }
-        val map = if (scope.needsRecoveryKey)
+        val map = if (scope.needsRecoveryKey && delta == null)
             RestoreMap(1,library,version,scope,db?.let { 46 },db,mappings,attachments) else null
-        val restore = if (map != null) {
+        val description = delta?.let { TagDescriptor(2,library,version,scope,index,requireNotNull(db),it) }
+        val restore = if (map != null || description != null) {
             val plain = File(dir,"mapping")
-            plain.writeText(json.toJson(map))
+            plain.writeText(json.toJson(description ?: map))
             val slot = "restore-" + plain.digest().sha256
             encrypted(listOf(PrivateFile(slot,"restore.enc",plain)),"上传加密恢复清单").getValue(slot)
         } else null
-        val (currentTexts, inheritedTexts) = attachments.filter { it.encrypted }.map { it.ref }
+        val (currentTexts, priorTexts) = attachments.filter { it.encrypted }.map { it.ref }
             .partition { it.path.startsWith(prefix) }
+        val inheritedTexts = if (delta == null) priorTexts else
+            requireNotNull(old).commit.let { it.attachments + it.inheritedAttachments.orEmpty() }
+        val images = if (delta == null) attachments.filterNot { it.encrypted }.map { it.ref }.ifEmpty { null }
+            else old?.commit?.diagnosticImages
         val commit = Commit(1,library,version,(old?.commit?.sequence ?: 0L)+1,old?.commit?.versionId,
             System.currentTimeMillis(),scope,index,db,restore,currentTexts,key?.keyId,
-            attachments.filterNot { it.encrypted }.map { it.ref }.ifEmpty { null },inheritedTexts.ifEmpty { null })
+            images,inheritedTexts.ifEmpty { null },delta)
         commit.check()
+        description?.check(commit)
         map?.check(commit,catalog)
-        val dependencies = Version(commit,catalog).dependencies() - trusted - inheritedTexts.toSet()
+        val dependencies = Version(commit,catalog).dependencies() - trusted - inheritedTexts.toSet() - delta?.files.orEmpty()
         var inspected = 0
         for (batch in dependencies.chunked(32)) {
             meter.emit("发布前检查 ${inspected+1}/${dependencies.size}")
