@@ -47,7 +47,12 @@
 
 主会话的 `core/designsystem/build/outputs/androidTest-results/connected/debug/` 报告显示，Android 14 的 `WatchP01` 模拟器上 `SettingsRowTest` 两项均通过，无跳过。已验证标题和说明、可用及禁用语义、单次回调、禁用触摸、最小 48 dp 触控范围。
 
-同一模拟器首轮 `WatchShellTest` 的 320 × 640 dp、1.6 倍字体、横竖窗口切换及恢复自动用例通过。另一项在进入设置时实测手机齿轮语义宽度为 40 dp。为齿轮和返回按钮显式指定 48 × 48 dp，并对返回按钮追加同等断言。修正后联合构建、JVM 测试、两组测试 APK 和 Lint 通过，设备结果以主会话复测为准。
+同一模拟器首轮 `WatchShellTest` 的 320 × 640 dp、1.6 倍字体、横竖窗口切换及恢复自动用例通过。另一项在进入设置时实测手机齿轮语义宽度为 40 dp。修复提交 `5085cec` 为齿轮和返回按钮显式指定 48 × 48 dp，并对返回按钮追加同等断言。修正后联合构建、JVM 测试、两组测试 APK 和 Lint 通过。
+
+复查主会话生成的 `blitzwatch/build/outputs/androidTest-results/connected/debug/` 报告（2026-12-24 09:46:35 UTC）。`WatchShellTest` 两项全部通过，耗时 12.967 秒，无失败或跳过。
+
+- `realPreferencesSurviveRecreationAndBothBackActions` 使用实际 Activity 进入设置，选择手机与深色，重建后核对选中项，页面返回，双击齿轮，切换车机与浅色，系统返回并核对首页，再切回跟随系统、自动布局。覆盖返回和设置按钮尺寸、搜索位置及禁用状态。
+- `rotationAndLargeTextKeepSettingsReachableInNarrowCarPreview` 在测试内容内模拟 320 × 640 和 640 × 320 dp 窗口、1.6 倍字体及系统明暗，验证车机设置可达、选择保留、滚动和切回自动。该用例不代表实车物理旋转或实际系统栏截图检查。
 
 安装上表对应调试包后，由主会话使用以下命令分别运行两组测试。先单独启动东看看验证离线入口，安装下载器后复核共存。下载器原包不作为 instrumentation 的目标。
 
