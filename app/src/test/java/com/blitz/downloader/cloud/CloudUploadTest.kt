@@ -1,6 +1,7 @@
 package com.blitz.downloader.cloud
 
 import android.content.SharedPreferences
+import com.blitz.core.cloud.CloudV1
 import kotlinx.coroutines.*
 import okhttp3.Connection
 import okhttp3.OkHttpClient
@@ -123,6 +124,37 @@ class CloudUploadTest {
                                 report: (PublishProgress) -> Unit = {}) =
         Publication(dav,"demo").publish(plan,scope,null,History(emptyList(),emptyList()),temp.root,
             journal = journal,progress = report)
+
+    @Test fun productionReaderRejectsCoercedFieldsAndBrokenPrivateScope() {
+        withServer { dav ->
+            val publication = Publication(dav, "demo")
+            val commit = publish(dav, plan(1))
+            val name = base + "commits/" + commit.name
+            val index = base + commit.catalog.path
+            val original = files.getValue(name)
+            val publicPart = CloudV1.readCommit("demo", commit.name, original)
+            assertEquals(publication.loadVersion(commit).catalog, CloudV1.readCatalog(publicPart, files.getValue(index)))
+
+            files[name] = json.toJson(commit.copy(scope = Scope(true, false, false))).toByteArray()
+            assertEquals(publicPart, CloudV1.readCommit("demo", commit.name, files.getValue(name)))
+            assertEquals(1, publication.restorePage().skipped)
+            files[name] = json.toJsonTree(commit).asJsonObject.apply {
+                addProperty("sequence", "1")
+            }.toString().toByteArray()
+            assertEquals(1, publication.restorePage().skipped)
+
+            val data = com.google.gson.JsonParser.parseString(files.getValue(index).decodeToString()).asJsonObject
+            data.getAsJsonArray("items")[0].asJsonObject.remove("liked")
+            val damaged = data.toString().toByteArray()
+            val digest = damaged.inputStream().transfer()
+            files[index] = damaged
+            files[name] = json.toJson(commit.copy(catalog = commit.catalog.copy(
+                size = digest.size, sha256 = digest.sha256
+            ))).toByteArray()
+            assertEquals(0, publication.restorePage().skipped)
+            assertEquals(1, publication.history().skipped)
+        }
+    }
 
     @Test fun notificationCountsInFlightBytesOnceAndWaitsForVerification() {
         val updates = mutableListOf<PublishProgress>()
@@ -386,6 +418,8 @@ class CloudUploadTest {
             fileRequests.clear()
             queries.clear()
             val delta = pub.publish(change,config,key,pub.history(),temp.root,incremental=true)
+            val marker = CloudV1.readCommit("demo", delta.name, files.getValue(base + "commits/" + delta.name))
+            assertEquals(catalog, CloudV1.readCatalog(marker, files.getValue(base + marker.catalog.path)))
             assertTrue(delta.database!!.size < c.database!!.size)
             assertTrue(fileRequests.isEmpty())
             assertFalse(queries.flatten().any { it.contains("/media/") || it.contains("/versions/test/") })

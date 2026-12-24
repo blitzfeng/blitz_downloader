@@ -1,5 +1,7 @@
 package com.blitz.downloader.cloud
 
+import com.blitz.core.cloud.CloudV1
+import com.blitz.core.cloud.MAX_CATALOG_BYTES
 import java.io.File
 import java.io.IOException
 
@@ -50,18 +52,24 @@ internal class Publication(val dav: WebDav, val library: String) {
 
     internal fun marker(name: String): Commit {
         require(name.matches(Regex("""[0-9]+-[A-Za-z0-9_-]{1,80}\.json""")))
-        val commit = json.fromJson(dav.text(base + "commits/" + name),Commit::class.java)
-        commit.check()
-        require(commit.name == name && commit.libraryId == library)
-        return commit
+        val bytes = dav.metadata(base + "commits/" + name)
+        val publicPart = CloudV1.readCommit(library, name, bytes)
+        // 公开字段通过后仍需独立核对私有依赖，避免将解析器的原始错误带出。
+        return try {
+            val commit = bytes.inputStream().reader().use { json.fromJson(it, Commit::class.java) }
+            require(commit.publicPart == publicPart)
+            commit.check()
+            commit
+        } catch (_: RuntimeException) {
+            throw Problem("完成标记校验失败")
+        }
     }
 
     internal fun loadVersion(commit: Commit): Version {
         require(commit.libraryId == library)
-        val catalog = json.fromJson(dav.text(base + commit.catalog.path,commit.catalog.digest),Catalog::class.java)
-        catalog.check()
-        require(catalog.libraryId == library && catalog.versionId == commit.versionId)
-        return Version(commit,catalog)
+        commit.check()
+        val bytes = dav.metadata(base + commit.catalog.path, commit.catalog.digest)
+        return Version(commit, CloudV1.readCatalog(commit.publicPart, bytes))
     }
 
     private fun <T> skipInvalid(read: () -> T): T? = try {
@@ -251,7 +259,7 @@ internal class Publication(val dav: WebDav, val library: String) {
             Mapping(work,paths,publishedItems.getValue(work).files())
         }
         val catalogBytes = json.toJson(catalog).toByteArray()
-        ensure(catalogBytes.size <= 16777216, "索引超过 16 MiB")
+        ensure(catalogBytes.size <= MAX_CATALOG_BYTES, "索引超过 16 MiB")
         val indexDigest = catalogBytes.inputStream().transfer()
         val index = when {
             resume -> {

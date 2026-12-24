@@ -1,5 +1,6 @@
 package com.blitz.downloader.cloud
 
+import com.blitz.core.cloud.MAX_CATALOG_BYTES
 import com.google.gson.JsonParser
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -258,11 +259,11 @@ internal class WebDav(account: Account, builder: OkHttpClient.Builder = OkHttpCl
             RemoteDigest(actual,it.strongTag())
         }
 
-    fun text(path: String, expected: Digest? = null): String {
+    fun metadata(path: String, expected: Digest? = null): ByteArray {
+        ensure((expected?.size ?: 0) <= MAX_CATALOG_BYTES, "索引过大")
         val bytes = ByteArrayOutputStream()
-        ensure((expected?.size ?: 0) <= 16777216, "索引过大")
-        read(path, expected, bytes, 16777216)
-        return bytes.toString("UTF-8")
+        read(path, expected, bytes, MAX_CATALOG_BYTES)
+        return bytes.toByteArray()
     }
 
     fun put(path: String, digest: Digest, open: () -> InputStream, tick: (Long) -> Unit = {}): String? {

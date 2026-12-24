@@ -23,3 +23,4 @@ rootProject.name = "Blitz Downloader"
 include(":app")
 include(":blitzwatch")
 include(":core:designsystem")
+include(":core:cloud-contract")

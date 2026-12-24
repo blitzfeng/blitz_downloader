@@ -85,6 +85,7 @@ tasks.configureEach {
 
 dependencies {
     implementation(project(":core:designsystem"))
+    implementation(project(":core:cloud-contract"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
@@ -102,7 +103,7 @@ dependencies {
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.google.code.gson:gson:2.11.0")
+    implementation(libs.gson)
     // ai-tag-suggestions 关键帧优选：免费、设备端处理、无用量计费；bundled 版本避免 unbundled
     // 依赖运行时联网下载模型导致离线场景下第一次人脸检测就不可用，见 openspec design.md Decision 4
     implementation("com.google.android.gms:play-services-mlkit-face-detection:17.1.0")
