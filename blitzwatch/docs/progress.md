@@ -4,8 +4,9 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 已归档并集成本地 `master`。P0.2 公共 v1 协议待规划，尚未派发。
-- **基线**　`3ba3920`。实施会话 `01a2a757-8a23-7c82-a822-518db4684cda` 使用独立工作树 `6c2a/BlitzDownloader` 和分支 `bw/p0-1-foundation`。
+- **阶段**　P0.1 已归档并集成本地 `master`，归档提交 `08b70f1`。P0.2 已完成规划，待派发。
+- **P0.2**　[提案](../../openspec/changes/blitzwatch-cloud-contract/proposal.md) · [公开协议规范](../../openspec/changes/blitzwatch-cloud-contract/specs/cloud-catalog-v1/spec.md) · [技术设计](../../openspec/changes/blitzwatch-cloud-contract/design.md) · [任务](../../openspec/changes/blitzwatch-cloud-contract/tasks.md)。
+- **P0.1 基线**　`3ba3920`。实施会话 `01a2a757-8a23-7c82-a822-518db4684cda` 使用独立工作树 `6c2a/BlitzDownloader` 和分支 `bw/p0-1-foundation`。
 - **P0.1**　[提案](../../openspec/changes/archive/2026-12-24-blitzwatch-foundation/proposal.md) · [应用外壳](../../openspec/changes/archive/2026-12-24-blitzwatch-foundation/specs/blitzwatch-app-shell/spec.md) · [公共设计系统](../../openspec/changes/archive/2026-12-24-blitzwatch-foundation/specs/shared-compose-design-system/spec.md) · [设计](../../openspec/changes/archive/2026-12-24-blitzwatch-foundation/design.md) · [任务](../../openspec/changes/archive/2026-12-24-blitzwatch-foundation/tasks.md)。实施任务 **19 / 19**。已归档并同步[应用外壳](../../openspec/specs/blitzwatch-app-shell/spec.md)与[共享设计系统](../../openspec/specs/shared-compose-design-system/spec.md)正式规范。
 - **验证范围**　[验收报告与截图](verification/p0.1/README.md)。双应用构建、8 项 JVM 测试、4 项 Android 14 模拟器测试和下载器四组视觉对照通过。实体手机、实车及真实媒体尚未验证。
 
@@ -16,7 +17,7 @@
 | 编号 | 交付 | 状态 | OpenSpec 变更 | 实施会话 / 分支 | 交付提交 / 验证 |
 | --- | --- | --- | --- | --- | --- |
 | P0.1 | 工程与设计系统 | 已归档 | `blitzwatch-foundation` | `01a2a757` / `bw/p0-1-foundation` | `8ff442a` · [验收通过](verification/p0.1/README.md) |
-| P0.2 | 公共 v1 协议 | 待规划 | — | — | — |
+| P0.2 | 公共 v1 协议 | 待实施 | `blitzwatch-cloud-contract` | — | — |
 | P0.3 | 旋转、按键、样片验证 | 待规划 | — | — | — |
 | P1.1 | OpenList 手动配置 | 待规划 | — | — | — |
 | P1.2 | Room 视频库 | 待规划 | — | — | — |
