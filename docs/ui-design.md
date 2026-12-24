@@ -15,6 +15,8 @@
 
 ### 居中对话框的实现
 
+- 已由 Compose 页面管理显示状态、需要在不同 Activity 复用的选帧弹窗，使用同一公共文件内的 `BlitzComposeDialog`，继承页面的 `BlitzTheme`，复用 `DialogContainer`、`DialogHeadline` 和 `DialogActions`。媒体预览区使用黑底等比显示，等待解码时保留上一帧，操作区固定在可滚动正文之外。
+
 - 继承 [ComposeDialogFragment](../app/src/main/java/com/blitz/downloader/dialog/ComposeDialogFragment.kt)，在 `DialogContent()` 内使用 `DialogContainer`。窗口保持透明，圆角和背景仅由容器绘制。禁止嵌套 `Dialog` 或 `AlertDialog`，避免双层遮罩和圆角外露白边。
 - 容器已提供上下各 24dp 内边距。标题使用 `DialogHeadline`（`headlineSmall`），正文使用 `bodyMedium`，正文左右各留 24dp。标题与正文间距 16dp，正文与操作区间距 24dp。长内容只滚动正文，确保操作可见。
 - 使用 `DialogActions`，沿用左右各 16dp 的内边距。取消在前，确认在后，使用文字按钮。删除等破坏性操作使用明确动词和 `error` 文字色，保留统一的弹窗背景。

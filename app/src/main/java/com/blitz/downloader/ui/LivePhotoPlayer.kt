@@ -147,7 +147,7 @@ fun LivePhotoPlayer(
  * 把 [TextureView] 的内容按 `ContentScale.Fit` 居中缩放到视频原始宽高比。
  * TextureView 默认把内容拉伸填满自身，这里以视图中心为轴反算缩放系数还原比例。
  */
-private fun applyFitTransform(tv: TextureView, videoW: Int, videoH: Int) {
+internal fun applyFitTransform(tv: TextureView, videoW: Int, videoH: Int) {
     if (videoW <= 0 || videoH <= 0) return
     val viewW = tv.width.toFloat()
     val viewH = tv.height.toFloat()

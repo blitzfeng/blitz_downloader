@@ -99,6 +99,22 @@ internal fun RoundedDialogTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleLarge)
 }
 
+/** 已在 Compose 内管理显示状态的弹窗与 Fragment 共用容器、透明窗口和遮罩。 */
+@Composable
+internal fun BlitzComposeDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        val view = androidx.compose.ui.platform.LocalView.current
+        androidx.compose.runtime.LaunchedEffect(view) {
+            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.setDimAmount(0.6f)
+            clearInheritedWindowBackgrounds(view)
+        }
+        DialogContainer(content)
+    }
+}
+
 private fun clearInheritedWindowBackgrounds(content: View) {
     var parent: View? = content
     while (parent != null) {

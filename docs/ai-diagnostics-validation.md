@@ -111,6 +111,16 @@
 
 交付 `build/diagnostics/BlitzDownloader-diagnostics-comparison-v42-debug.apk`，23,036,047 字节，包名 `com.blitz.downloader`。已核对 DEX 包含新布局与文本处理代码，V2 签名验证通过，证书与此前留存的手机安装包一致。SHA-256 为 `8ADA10F253EBB9E75BA3E85A0E7198620A8EC4B7D80BEFE1E0F28B7846D4EAAB`。
 
+## 2026-12-23 本地选帧播放和拖动
+
+- 诊断补图、手动替换和门槛选图共用本地选帧器。静音播放器通过 TextureView 在弹窗内等比显示，首帧到达前保留截图，暂停后等最终截图可用再替换视频画面。连续拖动串行解码、跳过积压位置，临时图不落盘，确认仅使用最终位置的 JPEG。
+- 本轮仅用 `adb devices -l` 确认小米 10 在线。未安装、卸载或运行手机测试，未接触用户视频、学习进度或真实 AI 接口。合成视频界面测试 `LocalFramePickerTest` 已编译，实际渲染与拖动流畅度尚待真机确认。
+- 默认输出目录遇到其他构建切换到独立测试包，编译中断。改为用 Gradle 初始化脚本将 app 输出和项目缓存分别隔离到 `build/framecheck` 和 `build/framecheck-cache`，避免互相覆盖。离线执行 `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin -PrecoveryValidation=false -PdiagnosticValidation=true --offline --console=plain --max-workers=2`。
+- 3 项选帧单测验证连续拖动、在解码期间积压 99 个位置再松手、播放后旧截图晚到。初次全量运行时 1 项学习测试无法打开临时 SQLite 文件，将测试 JVM 临时路径缩短到 `build/fpt` 后通过。随后 2 项网盘协议测试连接本机模拟服务超时。
+- 在同一隔离目录原样复跑 `:app:testDebugUnitTest`，67 个套件共 421 项全部通过，零失败、零错误、零跳过。OpenSpec 严格校验通过，50/50 项完成。
+
+交付 `build/diagnostics/BlitzDownloader-diagnostics-frame-picker-v46-debug.apk`，23,385,820 字节，包名 `com.blitz.downloader`。已检查包内包含选帧播放器、预览调度与公共弹窗，V2 签名验证通过，证书与此前留存的手机安装包一致。SHA-256 为 `414A3302370EB1AB34A488BE8B6DD881F0EFFE6B7656A0AB3C907B424F5EAE65`。
+
 ## 数据安全
 
 - 开始时 master 有未提交的恢复、备份、文档、IDE 等改动，且本变更目录尚未跟踪。保留原有改动。12 月 14 日隔离阶段小米 10 只执行 ADB 连接检查。12 月 15 日覆盖安装见上文。未对正式包执行 instrumentation 或 connected 任务。
