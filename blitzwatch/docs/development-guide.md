@@ -55,6 +55,8 @@ P0.1 交给 `blitzwatch-foundation` 实施会话。允许修改东看看外壳�
 
 `blitzwatch-vehicle-playback-probe` 按[任务清单](../../openspec/changes/blitzwatch-vehicle-playback-probe/tasks.md)实施。可修改东看看及必要版本目录、测试与[实车验证表](steering-wheel.md)，公共样式如需调整先协调。测试版样片只读取仓库现有合成素材。测试仅定向到主会话指定的专用模拟器，实车验证单独记录。主会话复核标准媒体键、控制器、前后台、方向与正式包隔离情况。
 
+P0.3 审查时已协调最小扩展 `:core:designsystem` 的设置行及全局 UI 规范，统一开关与原有行的样式。见[集成验收](verification/p0.3/README.md)。后续验证需继续区分前台按键、控制器、系统全局分发及实车事件。
+
 ## 交接记录格式
 
 | 字段 | 内容 |

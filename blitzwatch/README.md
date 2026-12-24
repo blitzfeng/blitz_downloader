@@ -2,7 +2,7 @@
 
 东看看是面向比亚迪汉 EV 竖屏中控和 Android 手机的网盘短视频播放器。OpenList 提供视频，独立的 BlitzWatch Server 同步自建播放列表。**观看进度只保存在本机**，各端独立续播。首页恢复最近一次播放，每张自建列表独立续播。播放历史可在本机查看和清除。
 
-**当前可离线使用首页和设置。** 桌面名称“东看看”，应用 ID 为 `com.blitzfeng.blitzwatch`，可与下载器同时安装。两款应用各自依赖 `:core:designsystem` 和 `:core:cloud-contract`。P0.2 已实现接收本地 v1 原始字节、校验索引和筛出视频的接口。界面尚未接入网盘、视频库、播放、同步、媒体键或物理旋转。
+**当前可离线使用首页、设置和 Debug 样片检测。** 桌面名称“东看看”，应用 ID 为 `com.blitzfeng.blitzwatch`，可与下载器同时安装。两款应用各自依赖 `:core:designsystem` 和 `:core:cloud-contract`。已有本地 v1 索引读取、车机启动方向策略与前台媒体命令验证。界面尚未接入网盘、真实视频库、正式播放和同步。实车物理旋转和方向盘路由仍待验证。
 
 ## 运行与试用
 
@@ -10,8 +10,11 @@
 2. 从手机右上齿轮、车机左下“设置”或空态“布局与外观”进入。选择“车机”预览左栏，选“手机”预览底栏。点左上返回或按系统返回，一次回到首页。
 3. 切回“自动”后，可用窗口短边至少 600 dp 时使用车机布局，其余使用手机布局。外观默认跟随系统，可固定深色或浅色。冷启动从首页读取本机偏好，切换不影响下载器。
 4. 首页搜索、排序、作者、标签、播放列表和已离线暂时禁用。[界面说明](docs/ui.md#shell)列出判定细节和测试窗口。
+5. 在设置的「车机控制」调整启动竖屏和方向盘切换。Debug 包长按顶部「设置」标题进入「按键检测」。三项使用同一段无声测试视频，按顶部序号观察切换。详见[检测说明与实车记录表](docs/steering-wheel.md)。
 
 ## 实施入口
+
+[P0.3 车机验证](../openspec/changes/blitzwatch-vehicle-playback-probe/proposal.md)已通过[工程验收](docs/verification/p0.3/README.md)。Android 14 模拟器的前台按键和直接控制器均可切片，系统全局分发未送达。
 
 P0.1 已通过 Android 14 模拟器验收并归档，查看[实际运行截图、测试证据与限制](docs/verification/p0.1/README.md)。[P0.2 公共 v1 协议](../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/proposal.md)已通过[本地兼容与构建验收](docs/verification/p0.2/README.md)，两款应用共享展示索引模型和读取校验，下载器保留私有恢复流程。
 
