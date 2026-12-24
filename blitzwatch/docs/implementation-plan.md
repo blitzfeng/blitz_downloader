@@ -15,7 +15,7 @@
 
 ## 工作包和验收
 
-下表共 19 个工作包。首个变更为 [blitzwatch-foundation](../../openspec/changes/blitzwatch-foundation/proposal.md)。后续按依赖准备近期 OpenSpec，编号用于排期，实际变更名、分支和负责人见[进度](progress.md)。A 编号引用 [43 个验收场景](decisions.md)。跨阶段场景在满足全部条件后才能通过。
+下表共 19 个工作包。首个变更为 [blitzwatch-foundation](../../openspec/changes/archive/2026-12-24-blitzwatch-foundation/proposal.md)。后续按依赖准备近期 OpenSpec，编号用于排期，实际变更名、分支和负责人见[进度](progress.md)。A 编号引用 [43 个验收场景](decisions.md)。跨阶段场景在满足全部条件后才能通过。
 
 | 编号 | 交付内容和边界 | 依赖 | 主要验收 |
 | --- | --- | --- | --- |

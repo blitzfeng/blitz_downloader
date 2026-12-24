@@ -25,6 +25,6 @@
 
 ## Impact
 
-- 涉及根构建配置与版本目录、`:blitzwatch`、新 Android Library `:core:designsystem`、`:app` 的主题和通用组件适配，以及 [项目 UI 规范](../../../docs/ui-design.md)。
+- 涉及根构建配置与版本目录、`:blitzwatch`、新 Android Library `:core:designsystem`、`:app` 的主题和通用组件适配，以及 [项目 UI 规范](../../../../docs/ui-design.md)。
 - 复用工程已选的 Kotlin、Compose 与 Material 3 版本。按需增加导航、偏好持久化及测试依赖。两个应用之间无 Gradle 依赖，无协议、数据迁移或部署变更。
-- 验收以[最终首页图](../../../blitzwatch/docs/ui.md#home)的导航与主题、[场景 A01、A24、A34](../../../blitzwatch/docs/decisions.md)中对应部分和下载器浅色回归为准。
+- 验收以[最终首页图](../../../../blitzwatch/docs/ui.md#home)的导航与主题、[场景 A01、A24、A34](../../../../blitzwatch/docs/decisions.md)中对应部分和下载器浅色回归为准。

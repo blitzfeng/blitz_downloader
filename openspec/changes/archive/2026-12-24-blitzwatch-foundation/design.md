@@ -2,7 +2,7 @@
 
 ## Context
 
-参见[动机与范围](proposal.md)。现有 `:blitzwatch` 已注册，包名和应用 ID 均为 `com.blitzfeng.blitzwatch`，minSdk 24、compileSdk / targetSdk 36，尚无启动 Activity。下载器的 [BlitzTheme](../../../app/src/main/java/com/blitz/downloader/ui/theme/BlitzTheme.kt) 与 XML 保持固定浅色，[SettingsRow](../../../app/src/main/java/com/blitz/downloader/ui/SettingsRow.kt) 接收标题、说明和回调。DiLink 3.0 的可用窗口与密度待测，手机需要能主动预览车机布局。
+参见[动机与范围](proposal.md)。现有 `:blitzwatch` 已注册，包名和应用 ID 均为 `com.blitzfeng.blitzwatch`，minSdk 24、compileSdk / targetSdk 36，尚无启动 Activity。下载器的 [BlitzTheme](../../../../app/src/main/java/com/blitz/downloader/ui/theme/BlitzTheme.kt) 与 XML 保持固定浅色，[SettingsRow](../../../../app/src/main/java/com/blitz/downloader/ui/SettingsRow.kt) 接收标题、说明和回调。DiLink 3.0 的可用窗口与密度待测，手机需要能主动预览车机布局。
 
 ## Goals / Non-Goals
 
@@ -28,7 +28,7 @@
 
 共享 `BlitzTheme` 接收配色和基础样式，提供 Material 3 颜色角色、字阶、形状和间距。设置行使用相同层级，暴露标题、说明、可用状态和回调。下载器保留原包下的薄封装，传入既有浅色表，保留 `primary=#667EEA`、`surfaceContainerHigh=#F1F3FC` 和原设置行留白。原弹窗从原入口获得主题。
 
-东看看在主题入口集中映射[首页配色](../../../blitzwatch/docs/ui.md#home)，选中和主操作使用各自的角色。两端均关闭壁纸动态取色。系统栏图标与实际表面协调，低 API 不可用的图标模式用对比背景处理。同步修订[项目规范](../../../docs/ui-design.md)，将固定浅色规则明确限定到下载器，避免业务页面硬编码样式。
+东看看在主题入口集中映射[首页配色](../../../../blitzwatch/docs/ui.md#home)，选中和主操作使用各自的角色。两端均关闭壁纸动态取色。系统栏图标与实际表面协调，低 API 不可用的图标模式用对比背景处理。同步修订[项目规范](../../../../docs/ui-design.md)，将固定浅色规则明确限定到下载器，避免业务页面硬编码样式。
 
 ### 3. 窗口决策与导航解耦
 

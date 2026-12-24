@@ -20,7 +20,7 @@
 ## 东看看
 
 - 合并清单 `blitzwatch/build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml` 的应用 ID 为 `com.blitzfeng.blitzwatch`，唯一 Activity 为导出的 `MainActivity`，唯一启动过滤器为 `MAIN / LAUNCHER`。调试清单移除额外预览 Activity。AndroidX 初始化 Provider 未导出，ProfileInstallReceiver 受 `android.permission.DUMP` 保护。仅声明自身动态接收器的签名权限，无网络、媒体或存储权限。
-- `:blitzwatch:testDebugUnitTest` 共 7 项通过。窗口策略 3 项覆盖短边 599 / 600 dp、旋转、手动覆盖、恢复自动、固定外观与跟随系统。配色 1 项核对 [日夜基准](../../../blitzwatch/docs/ui.md#home)，可在 `HomeScreen.kt` 预览 `PhoneDay` 和 `CarNight`。
+- `:blitzwatch:testDebugUnitTest` 共 7 项通过。窗口策略 3 项覆盖短边 599 / 600 dp、旋转、手动覆盖、恢复自动、固定外观与跟随系统。配色 1 项核对 [日夜基准](../../../../blitzwatch/docs/ui.md#home)，可在 `HomeScreen.kt` 预览 `PhoneDay` 和 `CarNight`。
 - 偏好 3 项覆盖首次读取、两项分别持久化、关闭并重开真实临时文件、缺失与未知值单项回退、写入失败保留两项及重试。首次测试遇到 Windows 的 `File.renameTo` 不能覆盖旧文件，JVM 测试改用 DataStore 的 `OkioStorage` 与同一 Preferences 序列化器，原断言保留。Android 通过应用级 `preferencesDataStore` 写入。
 - 首页只显示未配置提示。车机左栏依次为全部、播放列表、已离线、作者、标签、搜索、设置。手机底栏依次为全部、作者、标签、播放列表、已离线，搜索与排序在短视频标题行，齿轮在右上。预留项禁用，设置和“布局与外观”共用单一目的地。
 
@@ -73,4 +73,4 @@ P0.2 可继续单独注册 `:core:cloud-contract`。本包未触及 v1、Room、
 
 - 本分支交付根构建配置、`core/designsystem`、下载器主题和设置行兼容入口、东看看独立外壳和测试、`docs/ui-design.md`、模块 README 与界面说明、本变更任务和证据。未改主会话维护的 `progress.md`。
 - `openspec validate blitzwatch-foundation --strict`、`git diff --check` 和 `git diff --cached --check` 通过。只提交本包路径，本地 SDK 配置与构建产物不入库。
-- 主会话已复跑联合构建、Lint 和两组仪器测试，并完成视觉回归、断网冷启动、双应用隔离及双端截图。详见[独立验收报告](../../../blitzwatch/docs/verification/p0.1/README.md)。实体手机与实车尚未测试。
+- 主会话已复跑联合构建、Lint 和两组仪器测试，并完成视觉回归、断网冷启动、双应用隔离及双端截图。详见[独立验收报告](../../../../blitzwatch/docs/verification/p0.1/README.md)。实体手机与实车尚未测试。

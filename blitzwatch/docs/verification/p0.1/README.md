@@ -1,6 +1,6 @@
 # 东看看 P0.1 验收报告
 
-[进度](../../progress.md) · [设计基准](../../ui.md#home) · [产品验收场景](../../decisions.md) · [构建与测试明细](../../../../openspec/changes/blitzwatch-foundation/verification.md)
+[进度](../../progress.md) · [设计基准](../../ui.md#home) · [产品验收场景](../../decisions.md) · [构建与测试明细](../../../../openspec/changes/archive/2026-12-24-blitzwatch-foundation/verification.md)
 
 **本阶段通过。** 从 `3ba3920` 开始，实施提交 `0d8deac`、触控修复 `5085cec`、交接记录 `8ff442a`。主会话复核了应用、共享库和下载器的变更，在隔离 Android 14 模拟器 WatchP01 上完成以下验收。所有图片为实际 APK 截图。车机布局由模拟器呈现，未连接 DiLink 或实体手机进行测试。
 
@@ -56,5 +56,5 @@ openspec validate blitzwatch-foundation --strict
 
 - 首轮手机设置按钮语义宽度 40 dp，修复后设置及返回均通过 48 dp 断言。Windows 文件替换问题改用 JVM 测试专用 Okio 存储验证，Android 使用原生 DataStore。Gradle 的 `--serial` 路径在设备过滤时异常，改用 `ANDROID_SERIAL` 完成两轮复测。
 - 新建模拟器首次启动曾出现系统无响应。在并行构建期间，下载器一次权限弹窗切换出现 5 秒输入超时。重新冷启动、两次额外冷启动与日夜切换未复现，原因未确定。后续实机回归保留首次授权路径。东看看测试未观察到同类超时。
-- 公共库 Lint 无问题。东看看 0 个错误，1 个 `OldTargetApi` 提示，按设计沿用 targetSdk 36。主工作区快进集成后重新构建东看看并运行两模块单测通过。设备验收使用[交接记录](../../../../openspec/changes/blitzwatch-foundation/verification.md)所列 `7D65A42B` 开头的 Debug 包。
+- 公共库 Lint 无问题。东看看 0 个错误，1 个 `OldTargetApi` 提示，按设计沿用 targetSdk 36。主工作区快进集成后重新构建东看看并运行两模块单测通过。设备验收使用[交接记录](../../../../openspec/changes/archive/2026-12-24-blitzwatch-foundation/verification.md)所列 `7D65A42B` 开头的 Debug 包。
 - P0.1 仅覆盖独立启动、设计系统、导航、设置与本机偏好。网盘、媒体库、播放、物理旋转和方控尚未接入。
