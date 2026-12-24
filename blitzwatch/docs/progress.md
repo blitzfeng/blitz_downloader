@@ -4,10 +4,10 @@
 
 ## 当前交接点
 
-- **阶段**　准备基线。主会话负责统筹东看看实施会话，尚未派发编码任务。下一个工作包为 P0.1。
-- **基线**　起点为 `3a7d335`。本文件首次提交即准备基线，可通过 `git log -1 --format=%h --diff-filter=A -- blitzwatch/docs/progress.md` 获取实际提交。后续分派记录当时的集成提交。
-- **P0.1**　[提案](../../openspec/changes/blitzwatch-foundation/proposal.md) · [应用外壳](../../openspec/changes/blitzwatch-foundation/specs/blitzwatch-app-shell/spec.md) · [公共设计系统](../../openspec/changes/blitzwatch-foundation/specs/shared-compose-design-system/spec.md) · [设计](../../openspec/changes/blitzwatch-foundation/design.md) · [任务](../../openspec/changes/blitzwatch-foundation/tasks.md)。四类规划材料齐全，`openspec validate blitzwatch-foundation --strict` 通过，实施任务 **0 / 19**。
-- **验证范围**　当前仅核对文档、设计截图、OpenSpec 规划及 Git 范围。尚未进行 Android 构建、安装、真实网盘、服务或实车测试。P0.1 不含真实播放。
+- **阶段**　P0.1 已验收并集成本地 `master`。P0.2 公共 v1 协议待规划，尚未派发。
+- **基线**　`3ba3920`。实施会话 `01a2a757-8a23-7c82-a822-518db4684cda` 使用独立工作树 `6c2a/BlitzDownloader` 和分支 `bw/p0-1-foundation`。
+- **P0.1**　[提案](../../openspec/changes/blitzwatch-foundation/proposal.md) · [应用外壳](../../openspec/changes/blitzwatch-foundation/specs/blitzwatch-app-shell/spec.md) · [公共设计系统](../../openspec/changes/blitzwatch-foundation/specs/shared-compose-design-system/spec.md) · [设计](../../openspec/changes/blitzwatch-foundation/design.md) · [任务](../../openspec/changes/blitzwatch-foundation/tasks.md)。实施任务 **19 / 19**。变更保留在活动目录，尚未归档。
+- **验证范围**　[验收报告与截图](verification/p0.1/README.md)。双应用构建、8 项 JVM 测试、4 项 Android 14 模拟器测试和下载器四组视觉对照通过。实体手机、实车及真实媒体尚未验证。
 
 ## 工作包登记
 
@@ -15,7 +15,7 @@
 
 | 编号 | 交付 | 状态 | OpenSpec 变更 | 实施会话 / 分支 | 交付提交 / 验证 |
 | --- | --- | --- | --- | --- | --- |
-| P0.1 | 工程与设计系统 | 待实施 | `blitzwatch-foundation` | — | 规划严格校验通过 |
+| P0.1 | 工程与设计系统 | 已集成 | `blitzwatch-foundation` | `01a2a757` / `bw/p0-1-foundation` | `8ff442a` · [验收通过](verification/p0.1/README.md) |
 | P0.2 | 公共 v1 协议 | 待规划 | — | — | — |
 | P0.3 | 旋转、按键、样片验证 | 待规划 | — | — | — |
 | P1.1 | OpenList 手动配置 | 待规划 | — | — | — |
@@ -39,7 +39,7 @@
 
 | 对象 | 待取得的证据 | 当前结果 | 跟进 |
 | --- | --- | --- | --- |
-| 手机和模拟器 | 日夜截图、布局切换与重启、下载器兼容 | 未执行 | P0.1 |
+| 手机和模拟器 | 日夜截图、布局切换与重启、下载器兼容 | Android 14 模拟器通过，实体手机未测 | P0.1、P8.3 |
 | 2020 款汉 EV · DiLink 3.0 | Android 版本、窗口 dp 和密度、物理旋转、横屏回退、按键来源与去重 | 待实车 | P0.3、P3.2、P8.3 |
 | OpenList 与索引 | 可读库、实际体积、3,000 / 5,000 / 10,000 条下的导入、筛选和断网重启 | 未执行 | P1.1、P1.2、P2.2 |
 | 播放与存储 | 复播流量、预加载、热点切换、断网顺序、完整离线与空间保护 | 未执行 | P4、P6、P8.3 |
@@ -50,3 +50,5 @@
 | 阶段 | 结果 | 后续 |
 | --- | --- | --- |
 | 准备 | 模块骨架、已定设计、最终首页参照、实施计划、协作约定、接口、进度及 P0.1 规划纳入本地基线 | 进入实施时登记会话标识、工作树、基准与允许修改范围，再执行 P0.1 |
+| P0.1 派发 | 授权独立会话实施必要构建改动、公共设计系统、下载器主题和设置行兼容、东看看外壳、偏好、相关测试与文档 | 主会话独立核对构建、模拟器、双端 UI、回归及变更边界 |
+| P0.1 验收 | `0d8deac` 实现，`5085cec` 修复 48 dp 触控，`8ff442a` 交接。主会话复测通过后快进合入 | P0.3 校准实车尺寸，后续设备回归留意下载器首次权限弹窗响应 |

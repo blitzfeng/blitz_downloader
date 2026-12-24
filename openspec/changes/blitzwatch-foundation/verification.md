@@ -73,4 +73,4 @@ P0.2 可继续单独注册 `:core:cloud-contract`。本包未触及 v1、Room、
 
 - 本分支交付根构建配置、`core/designsystem`、下载器主题和设置行兼容入口、东看看独立外壳和测试、`docs/ui-design.md`、模块 README 与界面说明、本变更任务和证据。未改主会话维护的 `progress.md`。
 - `openspec validate blitzwatch-foundation --strict`、`git diff --check` 和 `git diff --cached --check` 通过。只提交本包路径，本地 SDK 配置与构建产物不入库。
-- 设备部分按主会话独立报告验收。未勾选项的代码、测试和文档已提供，仍需对应的设备执行结果或截图。此处没有实体手机或实车验证结论。
+- 主会话已复跑联合构建、Lint 和两组仪器测试，并完成视觉回归、断网冷启动、双应用隔离及双端截图。详见[独立验收报告](../../../blitzwatch/docs/verification/p0.1/README.md)。实体手机与实车尚未测试。
