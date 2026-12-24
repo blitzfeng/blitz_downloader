@@ -37,15 +37,17 @@
 | 文件 | SHA-256 |
 | --- | --- |
 | `app/build/outputs/apk/debug/app-debug.apk` | `A98348FD984706F68107772A29BE8B4647679D144A8C7D9CFD94CF1DAD5E6FD2` |
-| `blitzwatch/build/outputs/apk/debug/blitzwatch-debug.apk` | `1A28C1056F827AD43973C757BF4E1BA4159F1C5FAB72058A3B49FDF55F83291A` |
+| `blitzwatch/build/outputs/apk/debug/blitzwatch-debug.apk` | `7D65A42BD6EDE167F59189C20CC5A427CF857BE03924FB247133DA4717099749` |
 | `core/designsystem/build/outputs/apk/androidTest/debug/designsystem-debug-androidTest.apk` | `E2B35D9A99C803E30A5D2DE59B9872D03AA65A95572ADB66637BC7C8E56DDED3` |
-| `blitzwatch/build/outputs/apk/androidTest/debug/blitzwatch-debug-androidTest.apk` | `F6BA34F52AE6E0BB59C4862C5011C052C55528F06430D4C6DD7EBCA3E1BB2DEA` |
+| `blitzwatch/build/outputs/apk/androidTest/debug/blitzwatch-debug-androidTest.apk` | `4666DAA119315A0A4FDE6E2E9C3EFB1089BD6BC9BBECF9FF3F6F473B8BE139A6` |
 
 ## 设备复测范围
 
 主会话统一采集截图和运行设备用例。专用模拟器为 `emulator-5572`，不可对未指定目标的设备执行安装或连接测试。
 
 主会话的 `core/designsystem/build/outputs/androidTest-results/connected/debug/` 报告显示，Android 14 的 `WatchP01` 模拟器上 `SettingsRowTest` 两项均通过，无跳过。已验证标题和说明、可用及禁用语义、单次回调、禁用触摸、最小 48 dp 触控范围。
+
+同一模拟器首轮 `WatchShellTest` 的 320 × 640 dp、1.6 倍字体、横竖窗口切换及恢复自动用例通过。另一项在进入设置时实测手机齿轮语义宽度为 40 dp。为齿轮和返回按钮显式指定 48 × 48 dp，并对返回按钮追加同等断言。修正后联合构建、JVM 测试、两组测试 APK 和 Lint 通过，设备结果以主会话复测为准。
 
 安装上表对应调试包后，由主会话使用以下命令分别运行两组测试。先单独启动东看看验证离线入口，安装下载器后复核共存。下载器原包不作为 instrumentation 的目标。
 

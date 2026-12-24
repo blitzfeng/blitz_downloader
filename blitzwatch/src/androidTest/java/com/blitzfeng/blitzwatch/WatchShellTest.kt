@@ -50,6 +50,7 @@ class WatchShellTest {
         compose.onNode(settings).assertIsEnabled().assertIsDisplayed()
             .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
         compose.onNodeWithContentDescription("返回首页").assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
     }
 
     private fun choose(label: String) {

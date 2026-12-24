@@ -74,7 +74,7 @@ internal fun HomeScreen(car: Boolean, onSettings: () -> Unit) {
                 fontWeight = FontWeight.Bold,
             )
             if (!car) {
-                IconButton(onClick = onSettings) {
+                IconButton(onClick = onSettings, modifier = Modifier.size(BlitzSpacing.touchTarget)) {
                     Icon(painterResource(R.drawable.ic_settings), "设置", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

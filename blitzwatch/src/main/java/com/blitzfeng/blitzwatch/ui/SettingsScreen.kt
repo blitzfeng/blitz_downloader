@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -48,7 +49,7 @@ internal fun SettingsScreen(
             Modifier.widthIn(max = 960.dp).fillMaxWidth().padding(BlitzSpacing.inline),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = onBack, modifier = Modifier.size(BlitzSpacing.touchTarget)) {
                 Icon(painterResource(R.drawable.ic_back), contentDescription = "返回首页")
             }
             Text(
