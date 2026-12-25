@@ -299,7 +299,12 @@ internal class OfflineRepository(
         if (!access.valid(library.value)) return@withContext null
         val row = dao.file(access.id, id) ?: return@withContext null
         val file = disk.media(row)
-        if (!runCatching { file.verified(row.asset) }.getOrDefault(false)) {
+        val valid = try {
+            file.verified(row.asset) { coroutineContext.ensureActive() }
+        } catch (_: java.io.IOException) {
+            return@withContext null
+        }
+        if (!valid) {
             db.withTransaction { if (dao.file(access.id, id) == row) dao.remove(row) }
             signal()
             return@withContext null
@@ -313,6 +318,6 @@ internal class OfflineRepository(
     override suspend fun ids(revision: HomeRevision): List<String> {
         val access = Access(revision, library.value.session)
         if (!access.valid(library.value)) return emptyList()
-        return dao.files(access.id).map { it.asset.videoId }.filter { access.valid(library.value) }
+        return dao.fileIds(access.id).takeIf { access.valid(library.value) }.orEmpty()
     }
 }

@@ -37,12 +37,13 @@ internal class NoSpace : IOException()
 internal class Corrupt : IOException()
 internal class YieldDownload : IOException()
 
-internal fun File.verified(asset: Asset): Boolean {
+internal fun File.verified(asset: Asset, check: () -> Unit = {}): Boolean {
     if (!isFile || !canRead() || length() != asset.size) return false
     val digest = MessageDigest.getInstance("SHA-256")
     inputStream().use { input ->
         val buffer = ByteArray(128 * 1024)
         while (true) {
+            check()
             val n = input.read(buffer)
             if (n < 0) break
             digest.update(buffer, 0, n)

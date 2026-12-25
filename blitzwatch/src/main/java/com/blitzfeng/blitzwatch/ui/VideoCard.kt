@@ -83,14 +83,14 @@ internal fun VideoCard(
             if (video.videoId in offline.files) {
                 Text(if (video.videoId in offline.updates) "有新版" else "已离线",
                     Modifier.align(Alignment.TopStart).padding(BlitzSpacing.inline)
-                        .background(Color.Black.copy(alpha = .65f), MaterialTheme.shapes.small)
+                        .background(CoverBadgeScrim, MaterialTheme.shapes.small)
                         .padding(horizontal = BlitzSpacing.cardGap), color = Color.White,
                     style = MaterialTheme.typography.labelMedium)
             }
             if (highlighted) Icon(
                 painterResource(R.drawable.ic_play), "刚刚播放",
                 Modifier.align(Alignment.TopEnd).padding(BlitzSpacing.inline).size(28.dp)
-                    .background(Color.Black.copy(alpha = .65f), androidx.compose.foundation.shape.CircleShape),
+                    .background(CoverBadgeScrim, androidx.compose.foundation.shape.CircleShape),
                 tint = Color.White,
             )
             val date = remember(video.publishedAtSec) {
@@ -117,6 +117,8 @@ internal fun VideoCard(
         }
     }
 }
+
+internal val CoverBadgeScrim = Color.Black.copy(alpha = .65f)
 
 private val CoverScrim = Brush.verticalGradient(
     0f to Color.Transparent, 0.36f to Color.Black.copy(alpha = 0.62f), 1f to Color.Black.copy(alpha = 0.9f),

@@ -148,6 +148,8 @@ internal class PlaybackSession(
     var car = false
     var offlineIds by mutableStateOf<List<String>>(emptyList())
         private set
+    var checkingCopies by mutableStateOf(false)
+        private set
     private var direction = true
     private val rejected = mutableSetOf<String>()
     private var offlineOnly = false
@@ -567,7 +569,7 @@ internal class PlaybackSession(
         val current = currentFilm(request, id)
         val revision = library.state.value.revision ?: return null
         if (!authorized(request)) return null
-        local = copyFor(revision, id, film, expected)
+        local = copyFor(revision, id, film?.takeIf { it.asset.videoId == id }, expected)
         local?.let { return it.film }
         if (offlineOnly || current == null) return null
         val item = current.second
@@ -624,8 +626,7 @@ internal class PlaybackSession(
                 if (item == null) {
                     if (online() && !offlineOnly && round?.origin == null) return@launch failPlayback(PlaybackError.RESOURCE)
                     val revision = library.state.value.revision ?: return@launch invalidate()
-                    offlineIds = copies.ids(revision).distinct().filter { copyFor(revision, it, null) != null }
-                    return@launch failPlayback(PlaybackError.OFFLINE)
+                    return@launch showOffline(request, revision)
                 }
                 if (expected?.matches(item.asset) == false) return@launch failPlayback(PlaybackError.RESOURCE)
                 if (film?.let { !it.asset.sameVersion(item.asset) } == true) return@launch invalidate()
@@ -641,6 +642,29 @@ internal class PlaybackSession(
             } catch (_: Exception) {
                 ensureActive()
                 failPlayback(PlaybackError.RESOURCE)
+            }
+        }
+    }
+
+    // 立即停下并展示提示。只探测到第一条有效副本，余下候选在播放前逐条核验。
+    private fun showOffline(request: Selection, revision: HomeRevision) {
+        failPlayback(PlaybackError.OFFLINE)
+        checkingCopies = true
+        load = owner.launch {
+            try {
+                val ids = copies.ids(revision).distinct()
+                val first = ids.indexOfFirst { id ->
+                    ensureActive()
+                    copyFor(revision, id, null) != null
+                }
+                ensureActive()
+                if (first >= 0 && authorized(request)) offlineIds = ids.drop(first)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 保留原队列与重试入口。
+            } finally {
+                if (isActive) checkingCopies = false
             }
         }
     }
@@ -837,6 +861,8 @@ internal class PlaybackSession(
     }
 
     private fun stopAttempt() {
+        checkingCopies = false
+        offlineIds = emptyList()
         stopNext()
         input = Any()
         normalVolume = null
