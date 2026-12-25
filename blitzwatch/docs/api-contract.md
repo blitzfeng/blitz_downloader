@@ -16,6 +16,12 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 
 [资源读取](../src/main/java/com/blitzfeng/blitzwatch/data/connection/CloudMediaResolver.kt)只允许公开标记和索引。标记单独限制在 16 MiB，索引按已验证的声明长度接收并遵循 v1 的 16 MiB 约束。P1.2 通过内存一次性交接已验证索引，测试未保存时不提交。显式重测连接仍会读取完整索引，日常更新则先检查标记。
 
+## P6.1 本机离线
+
+- [OfflineRepository](../src/main/java/com/blitzfeng/blitzwatch/data/library/OfflineRepository.kt) 以授权库版本和会话为边界。观察 state 时核对 access，更新任务或移除文件时携带相应 token，防止迟到操作影响新任务。切换账户后禁止展示旧库内容。
+- 下载按摘要和长度复用同版缓存。独立文件通过校验后才发布，旧读者释放后回收。队列用 LocalCopies 查询候选 ID，按需复验文件。整片可选择旧版，片中补缺要求同一作品和版本。
+- 暂停、等待联网、空间不足和失败分别记录。列表开关、手动排除及下载进度不写入同步操作。容量核准覆盖本机各库，展示作品和任务时只取已授权的当前库。
+
 ## P5 本机自建列表
 
 - [列表仓库](../src/main/java/com/blitzfeng/blitzwatch/data/library/PlaylistRepository.kt)绑定本机库、已提交索引版本及会话。编辑在事务内检查授权和本机版本，写入列表、成员和待提交操作。重复加入不产生新关系。快加回执绑定作品、列表和新增操作 ID，更改或撤销时再次核对关系。
@@ -26,7 +32,7 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 
 - [磁盘缓存](../src/main/java/com/blitzfeng/blitzwatch/playback/PlaybackCache.kt)按站点、账号、库、视频类型、摘要和长度隔离。按同版区间覆盖判断完整性。临时签名不入缓存键，覆盖状态不作为离线标记。
 - [分段读取](../src/main/java/com/blitzfeng/blitzwatch/playback/SegmentReader.kt)在媒体缺口才调用原有受限取流链路，连续播放和预取共用已提交区间。清理或缩容后旧写入失效，受保护的片段在释放后清理。
-- 播放会话预览同一轮序中的下一条，缓冲不足时停止竞争。完全断网时按已确定顺序查找本机可播项。预取不改变实际观看点。P6 通过本机副本接口接入校验通过的文件。
+- 播放会话预览同一轮序中的下一条，缓冲不足时停止竞争。完全断网时按已确定顺序查找本机可播项。预取不改变实际观看点。P6.1 已接入校验通过的本机副本。
 
 ## P3.3 队列、历史与续播
 
@@ -45,7 +51,7 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 
 - [播放会话](../src/main/java/com/blitzfeng/blitzwatch/playback/PlaybackSession.kt)从点击时的授权范围、库版本和已应用查询获得完整有序 ID，交给[队列](../src/main/java/com/blitzfeng/blitzwatch/playback/PlaybackQueue.kt)按点击项定位。每遍结束只决策一次，手动切片跳过剩余遍数。退出释放播放器和会话。P3.3 起按上述规则记录观看。
 - 连接仓库按当前作品的 v1 视频引用请求 `/api/fs/get`。检查签名地址的源、代理前缀和文件路径。[媒体读取](../src/main/java/com/blitzfeng/blitzwatch/data/connection/VideoStream.kt)不携带账号令牌，不跟随重定向。按请求范围校验 206 响应。服务端忽略 Range 返回完整 200 时校验长度并跳过前缀，可能额外消耗流量。
-- [Media3 数据源](../src/main/java/com/blitzfeng/blitzwatch/playback/VideoDataSource.kt)流式交付视频。在线每遍至多自动重试两次，签名失效重取至多一次并计入总预算。正常重播可复用播放器和有效签名，P4 接入磁盘复用，独立离线文件在 P6 接入。
+- [Media3 数据源](../src/main/java/com/blitzfeng/blitzwatch/playback/VideoDataSource.kt)流式交付视频。在线每遍至多自动重试两次，签名失效重取至多一次并计入总预算。正常重播可复用播放器和有效签名，P4 接入磁盘复用，P6.1 接入独立离线文件。
 
 ## P2.2 筛选、搜索与排序
 
