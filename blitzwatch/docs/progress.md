@@ -4,7 +4,8 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 至 P2.2 已通过工程验收并归档。P3.1 已集成、验收并归档。P3.2 尚未派发。分期只构建 Debug，最终收尾时再构建 Release。
+- **阶段**　P0.1 至 P3.1 已通过工程验收并归档。P3.2 待派发。分期只构建 Debug，最终收尾时再构建 Release。
+- **P3.2**　[提案](../../openspec/changes/blitzwatch-playback-controls/proposal.md) · [控制规范](../../openspec/changes/blitzwatch-playback-controls/specs/blitzwatch-playback-controls/spec.md) · [设计](../../openspec/changes/blitzwatch-playback-controls/design.md) · [任务](../../openspec/changes/blitzwatch-playback-controls/tasks.md)。覆盖 A14、A15、A21、A24、A34 的播放部分。
 - **P3.1 基线**　`6f0d32e`。实施会话 `01a2abbe-5a7b-7e13-9eed-e78966d6f445` 使用独立工作树 `0eba/BlitzDownloader` 和分支 `bw/p3-1-video-playback`。
 - **P3.1**　[提案](../../openspec/changes/archive/2026-12-25-blitzwatch-video-playback/proposal.md) · [播放规范](../../openspec/changes/archive/2026-12-25-blitzwatch-video-playback/specs/blitzwatch-video-playback/spec.md) · [设计](../../openspec/changes/archive/2026-12-25-blitzwatch-video-playback/design.md) · [任务](../../openspec/changes/archive/2026-12-25-blitzwatch-video-playback/tasks.md)。覆盖 A03、A04、A05、A18、A32 的在线基础部分。
 - **P2.2 基线**　`f2c8b32`。实施会话 `01a2ab94-f966-7ab2-bdbb-688d5061b67a` 使用独立工作树 `91dc/BlitzDownloader` 和分支 `bw/p2-2-video-filtering`。
@@ -37,7 +38,7 @@
 | P2.1 | 双端首页 | 已归档 | `blitzwatch-video-home` | `01a2ab64` / `bw/p2-1-video-home` | `b7d59b4` · [工程验收](verification/p2.1/README.md) |
 | P2.2 | 筛选、搜索与排序 | 已归档 | `blitzwatch-video-filtering` | `01a2ab94` / `bw/p2-2-video-filtering` | `ed4c805` · [工程验收](verification/p2.2/README.md) |
 | P3.1 | 取流与重复播放 | 已归档 | `blitzwatch-video-playback` | `01a2abbe` / `bw/p3-1-video-playback` | `60663b7` · [工程验收](verification/p3.1/README.md) |
-| P3.2 | 播放交互与媒体键 | 待规划 | — | — | — |
+| P3.2 | 播放交互与媒体键 | 待派发 | `blitzwatch-playback-controls` | — | — |
 | P3.3 | 队列、历史与续播 | 待规划 | — | — | — |
 | P4 | 缓存、预取与弱网 | 待规划 | — | — | — |
 | P5 | 本机自建列表 | 待规划 | — | — | — |
@@ -87,3 +88,4 @@
 | P2.2 归档 | `7ba7c5c` 同步[筛选](../../openspec/specs/blitzwatch-video-filtering/spec.md)与[首页](../../openspec/specs/blitzwatch-video-home/spec.md)正式规范 | 已归档，P3.1 复用完整结果与本机授权范围 |
 | P3.1 派发 | `6f0d32e` 派发 16 项任务，使用本机回环站点与合成样片 | 主会话复核点播、取流、遍数、过期重取和前后台行为 |
 | P3.1 验收 | `60663b7` 快进集成。16/16 项任务、74 项 JVM 和 52 项模拟器测试通过，详见[报告与截图](verification/p3.1/README.md) | P3.2 完善播放页、手势、焦点与媒体键。真实网盘、音轨和实车按键待测 |
+| P3.1 归档 | `abbb44b` 同步[正式播放规范](../../openspec/specs/blitzwatch-video-playback/spec.md) | 已归档，P3.2 沿用现有前台播放与队列 |
