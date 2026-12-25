@@ -39,6 +39,8 @@ P5 已完成[本机列表任务](../../openspec/changes/archive/2026-12-25-blitz
 
 P6.1 已完成[离线任务](../../openspec/changes/archive/2026-12-26-blitzwatch-offline-downloads/tasks.md)，见[验收记录](verification/p6.1/README.md)。P6.2 已完成[离线页和空间管理任务](../../openspec/changes/archive/2026-12-26-blitzwatch-offline-management/tasks.md)，见[验收记录](verification/p6.2/README.md)。复用 OfflineRepository 和本机副本读取保护，验证离线队列、批量取消与失败重试、排除记录、配额和分类清理。仅使用合成数据、回环服务与主会话指定的专用模拟器。
 
+P7.1 按[独立列表服务任务](../../openspec/changes/blitzwatch-playlist-server/tasks.md)和[服务契约](api-contract.md)实施。仅限 `server/blitzwatch-server/` 与本变更的任务和验证记录。使用本机回环身份替身、合成双端、可控时钟、临时 SQLite 和临时备份目录。复核双向并发、权限隔离、丢响应重发、快照增量衔接、30 天回收与隔离恢复。交付部署说明，禁止实际部署或接触真实网盘。Android 联调留给 P7.2。
+
 P2.2 按[筛选任务](../../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/tasks.md)推进。对照车机作者侧栏和手机标签弹层，验证组合计数、离线排序、已看隔离、换库和完整 ID 序列。有 Room 变化时保留旧 schema，验证升级。仅用合成库和指定模拟器。
 
 从 P2.1 起，每阶段仅构建 Debug，禁用会连带打 Release 包的聚合命令。Release 统一到最终收尾。两款应用的 Debug 和 Release 对应复用下载器现有签名。可用 `:app:signingReport :blitzwatch:signingReport` 核对证书，只记录指纹比对结果。P1.2 旧 Debug 包证书不同，不能直接覆盖安装，需先妥善保存重要本机数据。

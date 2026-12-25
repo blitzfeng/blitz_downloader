@@ -33,7 +33,7 @@
 | [P5](../../openspec/changes/archive/2026-12-25-blitzwatch-local-playlists/proposal.md) | 本机自建列表、快加与撤销、整表观看点、失效引用、待同步操作和本机删除状态 | P3.3 | A06、A07、A16、A30、A35–A38，服务确认前不启动回收站倒计时 |
 | [P6.1](../../openspec/changes/archive/2026-12-26-blitzwatch-offline-downloads/proposal.md) | 手动下载、缓存复用、校验替换、断点恢复、按列表自动离线及手动排除 | P4，自动离线接入依赖 P5 | A08–A10、A13、A16、A25、A27–A29、A33 |
 | [P6.2](../../openspec/changes/archive/2026-12-26-blitzwatch-offline-management/proposal.md) | 离线页与空间管理，分项清理、更新、移除、批量重试 | P5、P6.1 | A08、A12、A13、A25、A33、A40，播放中清理、不同设备配额 |
-| P7.1 | `server/blitzwatch-server/` 独立服务与 SQLite、授权、操作幂等、增量拉取、冲突、30 天回收站和备份 | P3.3，先与 P5 对齐列表契约 | A07、A17 服务部分，拒绝越权，丢响应重发、并发删除、恢复与过期 |
+| [P7.1](../../openspec/changes/blitzwatch-playlist-server/proposal.md) | `server/blitzwatch-server/` 独立服务与 SQLite、授权、操作幂等、增量拉取、冲突、30 天回收站和备份 | P3.3，先与 P5 对齐列表契约 | A07、A17 服务部分，拒绝越权，丢响应重发、并发删除、恢复与过期 |
 | P7.2 | Android 列表同步，提交与拉取、断点续传、冲突副本、恢复与独立状态展示 | P5、P7.1 | A07、A16、A17、A30、A31、A35–A37、A40、A43，双设备交叉编辑 |
 | P8.1 | `:core:pairing`、下载器扫码发送、东看看接收和独立验证，保留手动登录 | P1.1、P7.2 | 一次性配对、过期、取消、错误设备、热点隔离与重新配置 |
 | P8.2 | 汇总网盘、同步、播放、空间、外观、车机设置与诊断入口 | P6.2、P7.2、P8.1 | A04、A12、A20、A22、A24、A31、A34、A40 及失败反馈 |

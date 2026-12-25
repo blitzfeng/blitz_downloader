@@ -139,6 +139,24 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 4. 兼容操作合并，不可兼容的改名、排序或删除与编辑相撞时保留冲突副本。整表回收从服务确认删除起计 30 天。恢复保留成员顺序，重名提示改名，自动离线保持关闭。
 5. 服务备份仅导出列表业务数据，失败单独提示。进度、队列、历史、自动离线、设备设置、凭据及文件地址不进入同步或备份。服务不转发视频流。
 
+## P7.1 列表服务 HTTP v1（P7.2 接入基线）
+
+同一站点前缀下的 `/watch-api/v1/libraries/{libraryId}`。库 ID 沿用 v1 的 `[A-Za-z0-9_-]{1,80}`。仅 JSON，时间为 UTC 毫秒。各请求使用 OpenList 原 `Authorization`，服务只向管理员指定的上游核验身份。账号以站点及已验证的数值 ID 为准，服务配置将账号和库映射到唯一共享空间及读写权限。空间与库共同隔离数据。任何写入及增量都必须匹配当前授权空间的代次。改绑后先重新确认授权，不把旧待提交队列直接发往新空间。
+
+| 相对路径 | 请求与响应 |
+| --- | --- |
+| `GET /access` | 返回 `libraryId, spaceId, canEdit, generation, head, backup`。只给出本授权范围的备份状态，不暴露路径和内部错误 |
+| `GET /snapshot` | 一致读出 `libraryId, spaceId, generation, cursor, playlists`。含活动表、冲突副本、未过期回收站，游标对应这份数据 |
+| `GET /changes?generation=…&after=…&limit=…` | 从已应用序号之后升序返回 `generation, changes, next, hasMore`。每项含连续 `sequence` 和可直接应用的列表状态或清除标记。空页不跳号，同一项不拆页。首次或历史缺口改取快照 |
+| `POST /operations` | 每次提交一个操作，携带 `generation`。确认含 `operationId, playlistId, version, outcome`，有冲突时给出 `conflictId`。操作确认只用于处理待提交记录，不能推进增量游标 |
+
+列表包含稳定 UUID `playlistId`、`name, manual, version, members, deletedAt` 及必要冲突来源。成员为 `videoId, relation, ordinal`。活动名称去首尾空白，非空且同空间精确唯一。按手动位置排序，同位置按稳定 ID 打破平局。版本为单表正整数，空间序号从 0 的空库开始，均独立于媒体发布序号。代次为绑定授权范围的不透明值，恢复时更换。
+
+- 请求沿用 [P5 操作与参数](../src/main/java/com/blitzfeng/blitzwatch/data/library/PlaylistDao.kt)的 `format=1, operationId, playlistId, baseVersion, kind, name?, manual?, arguments`。参数数组每项为上述成员三字段。作品 ID 为非空字符串，保留前导零。新增关系用本次操作 UUID 与作品 ID 标识。位置从 0 开始，空值移除指定旧关系。一次变更中位置同时生效，未列出的成员保留。
+- `create` 带名称、列表位置和初始成员。`rename, restore` 带名称，`order` 只改列表位置，`delete` 整表删除。`append, edit, clean, undo` 分别追加、调整或移除、清理选定引用、重新插入。清理无权删文件，撤销重新插入使用新关系。
+- 仅创建可以使用空基础版本。P7.2 按本机顺序处理离线链，后继依据前序确认的版本和实际成员关系构造请求，首次发出后冻结请求供重试。无法确认依据、冲突分叉、代次变化时停止盲传，保留待处理编辑并重新核对。服务禁止用空基础覆盖现有表。本机序号、行号、自动离线、观看记录和设备设置不上传。
+- 错误返回稳定 `code`。400 参数非法，401 登录无效，403 未授权，409 区分 `resync_required`（代次、历史或游标失效）、`name_taken`、`operation_mismatch` 等业务冲突，410 恢复期限已过，413 超出载荷限制，503 上游或服务暂不可用。已落库的冲突副本属于成功结果。所有结果都不得回显凭据或上游响应。
+
 ## 失败与验证
 
 | 情况 | 处理 | 对照场景 |
@@ -148,4 +166,4 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 | 空间不足、校验失败、播放中清理 | 明确受影响任务和可释放空间，旧文件继续可用。车机离线上限与预留默认 30 / 10 GB，手机为 10 / 5 GB | A08、A12、A13、A25、A33 |
 | 服务离线、拒绝授权、冲突 | 保留本机结果，区分等待重试、重新授权和查看副本。身份未确认前不提交 | A07、A17、A35、A40 |
 
-工作包变更输入、返回、幂等性或错误处理时，在此记录兼容方案、调用方和回归场景。服务 HTTP 结构和配对消息格式仍由对应阶段细化。
+工作包变更输入、返回、幂等性或错误处理时，在此记录兼容方案、调用方和回归场景。P7.1 的完整请求、响应和样例由服务目录维护，配对消息格式留给 P8.1。
