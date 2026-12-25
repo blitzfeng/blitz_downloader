@@ -2,7 +2,7 @@
 
 ## Context
 
-参考[产品需求](../../../blitzwatch/docs/requirements.md)、[双端设计](../../../blitzwatch/docs/ui.md)、[数据模型](../../../blitzwatch/docs/data-model.md)、[接口约定](../../../blitzwatch/docs/api-contract.md)及[同步方案](../../../blitzwatch/docs/sync.md)。已有 Room v3、完整结果 ID 查询、稳定轮序快照、实际播放判定和本机缓存选片。
+参考[产品需求](../../../../blitzwatch/docs/requirements.md)、[双端设计](../../../../blitzwatch/docs/ui.md)、[数据模型](../../../../blitzwatch/docs/data-model.md)、[接口约定](../../../../blitzwatch/docs/api-contract.md)及[同步方案](../../../../blitzwatch/docs/sync.md)。已有 Room v3、完整结果 ID 查询、稳定轮序快照、实际播放判定和本机缓存选片。
 
 ## Goals / Non-Goals
 

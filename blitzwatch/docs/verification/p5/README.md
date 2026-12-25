@@ -1,8 +1,8 @@
 # 东看看 P5 · 本机自建播放列表验收
 
-[实施进度](../../progress.md) · [列表交互](../../ui.md) · [数据模型](../../data-model.md) · [本次规范](../../../../openspec/changes/blitzwatch-local-playlists/specs/blitzwatch-local-playlists/spec.md) · [实施与复测记录](../../../../openspec/changes/blitzwatch-local-playlists/verification.md) · [换电脑接续](../../computer-handoff.md)
+[实施进度](../../progress.md) · [列表交互](../../ui.md) · [数据模型](../../data-model.md) · [本次规范](../../../../openspec/changes/archive/2026-12-25-blitzwatch-local-playlists/specs/blitzwatch-local-playlists/spec.md) · [实施与复测记录](../../../../openspec/changes/archive/2026-12-25-blitzwatch-local-playlists/verification.md) · [换电脑接续](../../computer-handoff.md)
 
-2026-12-25。P4 在 `fa1a592` 归档。独立会话在 `70aa/BlitzDownloader` 从 `6f81dec` 建立本地分支 `bw/p5-local-playlists`。主会话审查 `59eacaf` 后快进集成至本地 `master`。P5 工程验收通过，待归档。
+2026-12-25。P4 在 `fa1a592` 归档。独立会话在 `70aa/BlitzDownloader` 从 `6f81dec` 建立本地分支 `bw/p5-local-playlists`。主会话审查 `59eacaf` 后快进集成至本地 `master`。P5 工程验收通过，已归档。
 
 ## 关键场景
 

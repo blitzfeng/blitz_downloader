@@ -26,7 +26,7 @@
 
 ## 实施入口
 
-[P5 本机自建播放列表](../openspec/changes/blitzwatch-local-playlists/proposal.md)的[验收报告与截图](docs/verification/p5/README.md)记录创建、管理、快加撤销、独立续播和回收站。更换开发电脑时参考[交接指南](docs/computer-handoff.md)。
+[P5 本机自建播放列表](../openspec/changes/archive/2026-12-25-blitzwatch-local-playlists/proposal.md)的[验收报告与截图](docs/verification/p5/README.md)记录创建、管理、快加撤销、独立续播和回收站。更换开发电脑时参考[交接指南](docs/computer-handoff.md)。
 
 [P4 缓存、预加载与弱网播放](../openspec/changes/archive/2026-12-25-blitzwatch-playback-cache/proposal.md)的[验收报告与截图](docs/verification/p4/README.md)记录逐遍流量、预取交接、断网播放和安全清理。
 
