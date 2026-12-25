@@ -3,6 +3,14 @@ package com.blitzfeng.blitzwatch.ui
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -12,6 +20,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.blitzfeng.blitzwatch.data.Appearance
 import com.blitzfeng.blitzwatch.data.LayoutMode
+import com.blitzfeng.blitzwatch.data.library.LibraryState
+import com.blitzfeng.blitzwatch.data.library.MediaLibraryRepository
 
 @Composable
 internal fun WatchNavigation(
@@ -25,10 +35,15 @@ internal fun WatchNavigation(
     retryRead: () -> Unit,
     modifier: Modifier = Modifier,
     connection: ConnectionEditor = viewModel<WatchViewModel>().connection,
+    library: MediaLibraryRepository = viewModel<WatchViewModel>().library,
+    onCheckOnStart: (Boolean) -> Unit = viewModel<WatchViewModel>()::setCheckOnStart,
 ) {
     val controller = rememberNavController()
     val cloud by connection.state.collectAsStateWithLifecycle()
+    val observed by library.state.collectAsStateWithLifecycle()
+    val local = observed.takeIf { it.scope == cloud.saved } ?: LibraryState(loading = true)
     val configure: () -> Unit = { controller.navigate("connection") { launchSingleTop = true } }
+    val refresh = if (local.loginRequired) configure else library::refresh
     NavHost(
         navController = controller,
         startDestination = "home",
@@ -36,9 +51,24 @@ internal fun WatchNavigation(
         enterTransition = { EnterTransition.None },
         exitTransition = { ExitTransition.None },
     ) {
-        composable("home") {
-            HomeScreen(display.car, cloud, configure) {
-                controller.navigate("settings") { launchSingleTop = true }
+        composable("home") { entry ->
+            val messages = remember(cloud.saved) { SnackbarHostState() }
+            LaunchedEffect(entry, cloud.saved, library) {
+                val scope = cloud.saved ?: return@LaunchedEffect
+                entry.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    library.state.collect { item ->
+                        if (item.added > 0) {
+                            val count = library.consumeAdded(scope)
+                            if (count > 0) messages.showSnackbar("已更新，新增 $count 条视频")
+                        }
+                    }
+                }
+            }
+            Box {
+                HomeScreen(display.car, cloud, configure, local, refresh) {
+                    controller.navigate("settings") { launchSingleTop = true }
+                }
+                SnackbarHost(messages, Modifier.align(Alignment.BottomCenter))
             }
         }
         composable("connection") {
@@ -49,6 +79,7 @@ internal fun WatchNavigation(
                 state, display, onLayout, onAppearance, retryRead,
                 portrait, onPortrait, onSteering,
                 cloud = cloud, onConfigure = configure,
+                library = local, refresh = refresh, onCheckOnStart = onCheckOnStart,
                 onBack = { controller.popBackStack() },
                 titleModifier = titleModifier,
             )

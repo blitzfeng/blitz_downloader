@@ -46,6 +46,16 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun startupCheckDefaultsOnAndCanBeDisabledAcrossRestarts() {
+        withStore {
+            val repo = SettingsRepository(it)
+            assertEquals(true, repo.settings.first().checkOnStart)
+            repo.setCheckOnStart(false)
+        }
+        withStore { assertEquals(false, SettingsRepository(it).settings.first().checkOnStart) }
+    }
+
+    @Test
     fun defaultsThenReadBothPreferencesFromDiskAfterReopen() {
         withStore {
             val repository = SettingsRepository(it)

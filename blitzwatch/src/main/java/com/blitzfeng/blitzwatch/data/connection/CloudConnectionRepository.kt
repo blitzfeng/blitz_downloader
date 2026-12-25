@@ -1,7 +1,9 @@
 package com.blitzfeng.blitzwatch.data.connection
 
+import com.blitzfeng.blitzwatch.data.VideoCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -37,6 +39,24 @@ internal class CloudConnectionRepository(
 ) : Connections {
     private val api by lazy { client ?: OpenListApi(openListClient()) }
     private val writes = Mutex()
+    private var generation = 0L
+    private var handoff: VideoCatalog? = null
+
+    /** 取出一次性校验结果，或用已保存身份重新读标记。网络读取不占用保存锁。 */
+    suspend fun begin(scope: LibraryScope): LibraryRequest = writes.withLock {
+        val saved = read()?.takeIf { it.scope == scope } ?: fail(Problem.UNLOCK)
+        val request = generation
+        val initial = handoff
+        handoff = null
+        LibraryRequest(scope, initial, {
+            CloudMediaResolver(api, api.recheck(saved.session))
+        }) { commit ->
+            writes.withLock {
+                if (request != generation || read()?.scope != scope) fail(Problem.UNLOCK)
+                commit()
+            }
+        }
+    }
 
     private suspend fun read() = withContext(Dispatchers.IO) {
         try {
@@ -72,13 +92,16 @@ internal class CloudConnectionRepository(
 
         override suspend fun verify(libraryId: String) = withContext(Dispatchers.IO) {
             val chosen = candidates[libraryId] ?: fail(Problem.MISSING)
-            val result = resolver.verify(chosen)
+            val (result, catalog) = resolver.verifiedCatalog(chosen)
             val connection = SavedConnection(session, result.libraryId)
             VerifiedConnection(connection.scope, result) {
                 writes.withLock {
-                    withContext(Dispatchers.IO) {
+                    // 写入成功和代次更替必须成对完成，即使页面此刻退出。
+                    withContext(Dispatchers.IO + NonCancellable) {
                         try {
                             store.write(connection)
+                            generation++
+                            handoff = catalog
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -88,5 +111,19 @@ internal class CloudConnectionRepository(
                 }
             }
         }
+    }
+}
+
+internal class LibraryRequest(
+    val scope: LibraryScope,
+    private val initial: VideoCatalog?,
+    private val resolver: suspend () -> CloudMediaResolver,
+    val commitIfCurrent: suspend (suspend () -> Unit) -> Unit,
+) {
+    suspend fun load(needsCatalog: (com.blitz.core.cloud.PublicCommit) -> Boolean): VideoCatalog? {
+        if (initial != null) return initial.takeIf { needsCatalog(it.commit) }
+        val source = resolver()
+        val marker = source.latest(scope.libraryId)
+        return if (needsCatalog(marker)) source.read(marker) else null
     }
 }

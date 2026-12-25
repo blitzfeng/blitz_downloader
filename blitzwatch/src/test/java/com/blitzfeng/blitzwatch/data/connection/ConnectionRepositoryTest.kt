@@ -30,6 +30,33 @@ internal class ConnectionRepositoryTest : LocalSite() {
         }
     }
 
+    @Test fun verifiedDataTransfersOnceOnlyAfterSaveAndOldRequestCannotSurviveABA() = runBlocking {
+        val repository = repo()
+        suspend fun save(prefix: String) {
+            token()
+            identity()
+            publish()
+            val check = repository.login(prefix, "reader", secret)
+            val verified = check.verify(check.discover().single().libraryId)
+            val before = server.requestCount
+            verified.save()
+            assertEquals("10002", repository.begin(verified.scope).load { true }?.videos?.single()?.item?.id)
+            assertEquals(before, server.requestCount)
+        }
+        save(site.toString())
+        val scope = requireNotNull(repository.restore())
+        val pending = repository.begin(scope)
+        error(401)
+        rejects(Problem.EXPIRED) { pending.load { true } }
+        save("${site}other/")
+        save(site.toString())
+        assertEquals(scope, repository.restore())
+        rejects(Problem.UNLOCK) { pending.commitIfCurrent { throw AssertionError() } }
+        var committed = false
+        repository.begin(scope).commitIfCurrent { committed = true }
+        assertTrue(committed)
+    }
+
     @Test fun savedIdentityIsRecheckedBeforeAnyDirectoryRequest() = runBlocking {
         stored = SavedConnection(session, "demo")
         val original = requireNotNull(repo().restore())

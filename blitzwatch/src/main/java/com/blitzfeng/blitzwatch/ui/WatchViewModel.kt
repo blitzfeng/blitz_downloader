@@ -11,6 +11,9 @@ import com.blitzfeng.blitzwatch.data.WatchSettings
 import com.blitzfeng.blitzwatch.data.watchStore
 import com.blitzfeng.blitzwatch.data.connection.CloudConnectionRepository
 import com.blitzfeng.blitzwatch.data.connection.KeystoreConnectionStore
+import com.blitzfeng.blitzwatch.data.library.MediaLibraryRepository
+import com.blitzfeng.blitzwatch.data.library.WatchDatabase
+import kotlinx.coroutines.flow.first
 import java.io.IOException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,7 +32,11 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
     private val current = MutableStateFlow(WatchState())
     val state = current.asStateFlow()
     val orientation = OrientationPolicy()
-    val connection = ConnectionEditor(viewModelScope, CloudConnectionRepository(KeystoreConnectionStore(application)))
+    private val cloud = CloudConnectionRepository(KeystoreConnectionStore(application))
+    val library = MediaLibraryRepository(viewModelScope, { WatchDatabase.get(application) }, cloud::begin) {
+        state.first { it.settings != null }.let { !it.readFailed && it.settings?.checkOnStart == true }
+    }
+    val connection = ConnectionEditor(viewModelScope, cloud, library::activate)
 
     private var observation: Job = observeSettings()
 
@@ -48,6 +55,7 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
     fun selectAppearance(mode: Appearance) = save { repository.setAppearance(mode) }
     fun setPortrait(enabled: Boolean) = save { repository.setStartupPortrait(enabled) }
     fun setSteering(enabled: Boolean) = save { repository.setSteering(enabled) }
+    fun setCheckOnStart(enabled: Boolean) = save { repository.setCheckOnStart(enabled) }
 
     private fun save(write: suspend () -> Unit) {
         viewModelScope.launch {

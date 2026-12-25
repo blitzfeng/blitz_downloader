@@ -1,0 +1,515 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "6bca3763279e9e51722efcd3301b5d88",
+    "entities": [
+      {
+        "tableName": "libraries",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`localId` TEXT NOT NULL, `sequence` INTEGER NOT NULL, `versionId` TEXT NOT NULL, `sha256` TEXT NOT NULL, `bytes` INTEGER NOT NULL, `successMs` INTEGER NOT NULL, `site` TEXT NOT NULL, `accountId` INTEGER NOT NULL, `libraryId` TEXT NOT NULL, `videos` INTEGER NOT NULL, `authors` INTEGER NOT NULL, `tags` INTEGER NOT NULL, `links` INTEGER NOT NULL, `assets` INTEGER NOT NULL, PRIMARY KEY(`localId`))",
+        "fields": [
+          {
+            "fieldPath": "localId",
+            "columnName": "localId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sequence",
+            "columnName": "sequence",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "versionId",
+            "columnName": "versionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sha256",
+            "columnName": "sha256",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bytes",
+            "columnName": "bytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "successMs",
+            "columnName": "successMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scope.site",
+            "columnName": "site",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scope.accountId",
+            "columnName": "accountId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scope.libraryId",
+            "columnName": "libraryId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "counts.videos",
+            "columnName": "videos",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "counts.authors",
+            "columnName": "authors",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "counts.tags",
+            "columnName": "tags",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "counts.links",
+            "columnName": "links",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "counts.assets",
+            "columnName": "assets",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "localId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_libraries_site_accountId_libraryId",
+            "unique": true,
+            "columnNames": [
+              "site",
+              "accountId",
+              "libraryId"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_libraries_site_accountId_libraryId` ON `${TABLE_NAME}` (`site`, `accountId`, `libraryId`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "authors",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`localId` TEXT NOT NULL, `authorKey` TEXT NOT NULL, `name` TEXT NOT NULL, PRIMARY KEY(`localId`, `authorKey`), FOREIGN KEY(`localId`) REFERENCES `libraries`(`localId`) ON UPDATE NO ACTION ON DELETE NO ACTION )",
+        "fields": [
+          {
+            "fieldPath": "localId",
+            "columnName": "localId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "authorKey",
+            "columnName": "authorKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "localId",
+            "authorKey"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": [
+          {
+            "table": "libraries",
+            "onDelete": "NO ACTION",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "localId"
+            ],
+            "referencedColumns": [
+              "localId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "tags",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`localId` TEXT NOT NULL, `tagKey` TEXT NOT NULL, `name` TEXT NOT NULL, PRIMARY KEY(`localId`, `tagKey`), FOREIGN KEY(`localId`) REFERENCES `libraries`(`localId`) ON UPDATE NO ACTION ON DELETE NO ACTION )",
+        "fields": [
+          {
+            "fieldPath": "localId",
+            "columnName": "localId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tagKey",
+            "columnName": "tagKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "localId",
+            "tagKey"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": [
+          {
+            "table": "libraries",
+            "onDelete": "NO ACTION",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "localId"
+            ],
+            "referencedColumns": [
+              "localId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "videos",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`localId` TEXT NOT NULL, `videoId` TEXT NOT NULL, `authorKey` TEXT NOT NULL, `title` TEXT NOT NULL, `summary` TEXT, `downloadedAtMs` INTEGER, `publishedAtSec` INTEGER, `diggCount` INTEGER, `liked` INTEGER NOT NULL, `collected` INTEGER NOT NULL, `cloudOnly` INTEGER NOT NULL, `available` INTEGER NOT NULL, PRIMARY KEY(`localId`, `videoId`), FOREIGN KEY(`localId`, `authorKey`) REFERENCES `authors`(`localId`, `authorKey`) ON UPDATE NO ACTION ON DELETE NO ACTION )",
+        "fields": [
+          {
+            "fieldPath": "localId",
+            "columnName": "localId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "videoId",
+            "columnName": "videoId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "authorKey",
+            "columnName": "authorKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "summary",
+            "columnName": "summary",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "downloadedAtMs",
+            "columnName": "downloadedAtMs",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "publishedAtSec",
+            "columnName": "publishedAtSec",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "diggCount",
+            "columnName": "diggCount",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "liked",
+            "columnName": "liked",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "collected",
+            "columnName": "collected",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cloudOnly",
+            "columnName": "cloudOnly",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "available",
+            "columnName": "available",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "localId",
+            "videoId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_videos_localId_authorKey_downloadedAtMs",
+            "unique": false,
+            "columnNames": [
+              "localId",
+              "authorKey",
+              "downloadedAtMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_videos_localId_authorKey_downloadedAtMs` ON `${TABLE_NAME}` (`localId`, `authorKey`, `downloadedAtMs`)"
+          },
+          {
+            "name": "index_videos_localId_available_downloadedAtMs_videoId",
+            "unique": false,
+            "columnNames": [
+              "localId",
+              "available",
+              "downloadedAtMs",
+              "videoId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_videos_localId_available_downloadedAtMs_videoId` ON `${TABLE_NAME}` (`localId`, `available`, `downloadedAtMs`, `videoId`)"
+          },
+          {
+            "name": "index_videos_localId_available_publishedAtSec_videoId",
+            "unique": false,
+            "columnNames": [
+              "localId",
+              "available",
+              "publishedAtSec",
+              "videoId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_videos_localId_available_publishedAtSec_videoId` ON `${TABLE_NAME}` (`localId`, `available`, `publishedAtSec`, `videoId`)"
+          },
+          {
+            "name": "index_videos_localId_available_diggCount_videoId",
+            "unique": false,
+            "columnNames": [
+              "localId",
+              "available",
+              "diggCount",
+              "videoId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_videos_localId_available_diggCount_videoId` ON `${TABLE_NAME}` (`localId`, `available`, `diggCount`, `videoId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "authors",
+            "onDelete": "NO ACTION",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "localId",
+              "authorKey"
+            ],
+            "referencedColumns": [
+              "localId",
+              "authorKey"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "video_tags",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`localId` TEXT NOT NULL, `videoId` TEXT NOT NULL, `tagKey` TEXT NOT NULL, PRIMARY KEY(`localId`, `videoId`, `tagKey`), FOREIGN KEY(`localId`, `videoId`) REFERENCES `videos`(`localId`, `videoId`) ON UPDATE NO ACTION ON DELETE NO ACTION , FOREIGN KEY(`localId`, `tagKey`) REFERENCES `tags`(`localId`, `tagKey`) ON UPDATE NO ACTION ON DELETE NO ACTION )",
+        "fields": [
+          {
+            "fieldPath": "localId",
+            "columnName": "localId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "videoId",
+            "columnName": "videoId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tagKey",
+            "columnName": "tagKey",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "localId",
+            "videoId",
+            "tagKey"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_video_tags_localId_tagKey_videoId",
+            "unique": false,
+            "columnNames": [
+              "localId",
+              "tagKey",
+              "videoId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_video_tags_localId_tagKey_videoId` ON `${TABLE_NAME}` (`localId`, `tagKey`, `videoId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "videos",
+            "onDelete": "NO ACTION",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "localId",
+              "videoId"
+            ],
+            "referencedColumns": [
+              "localId",
+              "videoId"
+            ]
+          },
+          {
+            "table": "tags",
+            "onDelete": "NO ACTION",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "localId",
+              "tagKey"
+            ],
+            "referencedColumns": [
+              "localId",
+              "tagKey"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "media_assets",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`localId` TEXT NOT NULL, `videoId` TEXT NOT NULL, `role` TEXT NOT NULL, `path` TEXT NOT NULL, `sha256` TEXT NOT NULL, `size` INTEGER NOT NULL, PRIMARY KEY(`localId`, `videoId`, `role`), FOREIGN KEY(`localId`, `videoId`) REFERENCES `videos`(`localId`, `videoId`) ON UPDATE NO ACTION ON DELETE NO ACTION )",
+        "fields": [
+          {
+            "fieldPath": "localId",
+            "columnName": "localId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "videoId",
+            "columnName": "videoId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "role",
+            "columnName": "role",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "path",
+            "columnName": "path",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sha256",
+            "columnName": "sha256",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "size",
+            "columnName": "size",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "localId",
+            "videoId",
+            "role"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_media_assets_localId_role_sha256_size",
+            "unique": false,
+            "columnNames": [
+              "localId",
+              "role",
+              "sha256",
+              "size"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_media_assets_localId_role_sha256_size` ON `${TABLE_NAME}` (`localId`, `role`, `sha256`, `size`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "videos",
+            "onDelete": "NO ACTION",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "localId",
+              "videoId"
+            ],
+            "referencedColumns": [
+              "localId",
+              "videoId"
+            ]
+          }
+        ]
+      }
+    ],
+    "views": [],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '6bca3763279e9e51722efcd3301b5d88')"
+    ]
+  }
+}

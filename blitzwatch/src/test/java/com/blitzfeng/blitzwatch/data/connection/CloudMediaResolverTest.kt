@@ -1,6 +1,11 @@
 package com.blitzfeng.blitzwatch.data.connection
 
 import com.google.gson.JsonParser
+import com.blitz.core.cloud.CloudV1
+import com.blitzfeng.blitzwatch.data.library.Baseline
+import com.blitzfeng.blitzwatch.data.library.Counts
+import com.blitzfeng.blitzwatch.data.library.Library
+import okhttp3.mockwebserver.SocketPolicy
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import org.junit.Assert.*
@@ -32,6 +37,91 @@ internal class CloudMediaResolverTest : LocalSite() {
         page("demo")
         page("commits")
         page(*markers, dirs = false)
+    }
+
+    @Test fun ambiguousNamesStopBothDiscoveryAndRefreshBeforeReadingAnyMarker() {
+        for (name in listOf("1-other.json", "2-v1.json")) {
+            oneLibrary(name, "1-v1.json")
+            rejects(Problem.REVISION) { resolver.discover() }
+            page(name, "1-v1.json", dirs = false)
+            rejects(Problem.REVISION) { resolver.latest("demo") }
+        }
+        assertEquals(10, server.requestCount)
+    }
+
+    @Test fun authorizedOnlySameRevisionRepairSignatureRetryAndNoMedia() = runBlocking {
+        val saved = SavedConnection(session, "demo")
+        val repository = CloudConnectionRepository(object : ConnectionStore {
+            override fun read() = saved
+            override fun write(value: SavedConnection) = throw AssertionError()
+        }, api)
+        val commit = CloudV1.readCommit("demo", "1-v1.json", original.toByteArray())
+        val counts = Counts(1, 1, 1, 1, 1)
+        val library = Library("id", saved.scope, 1, "v1", commit.catalog.sha256, commit.catalog.size, 1, counts)
+        val intact = Baseline(library, counts)
+        val zero = Counts(0, 0, 0, 0, 0)
+        assertFalse(Baseline(library.copy(counts = zero), zero).needsCatalog(commit))
+        assertTrue(Baseline(null, null).needsCatalog(commit))
+        assertTrue(intact.needsCatalog(commit.copy(sequence = 10, versionId = "new")))
+        for (conflict in listOf(commit.copy(sequence = 2), commit.copy(versionId = "other"),
+            commit.copy(catalog = commit.catalog.copy(sha256 = "0".repeat(64))),
+            commit.copy(catalog = commit.catalog.copy(size = 1)))) {
+            rejects(Problem.REVISION) { intact.needsCatalog(conflict) }
+        }
+        rejects(Problem.REVISION) { Baseline(library.copy(sequence = 10), counts).needsCatalog(commit) }
+        rejects(Problem.UNLOCK) { repository.begin(saved.scope.copy(accountId = 100)) }
+        assertEquals(0, server.requestCount)
+        for (repair in listOf(false, true)) {
+            identity()
+            page("unrelated", dirs = false, total = 2)
+            page("1-v1.json", dirs = false, total = 2)
+            file(marker, original)
+            if (repair) {
+                link(path)
+                server.enqueue(MockResponse().setResponseCode(403))
+                file(path, catalog)
+            }
+            val base = if (repair) intact.copy(actual = counts.copy(assets = 0)) else intact
+            val result = repository.begin(saved.scope).load(base::needsCatalog)
+            if (repair) {
+                assertEquals("10002", result?.videos?.single()?.item?.id)
+                assertTrue(requireNotNull(result).videos.single().item.cloudOnly)
+            } else {
+                assertNull(result)
+                assertEquals(5, server.requestCount)
+            }
+            assertEquals("/mount/path/api/me", server.takeRequest().path)
+            repeat(2) {
+                val request = server.takeRequest()
+                val params = JsonParser.parseString(request.body.readUtf8()).asJsonObject
+                assertEquals("/v1/demo/commits", params.string("path"))
+                assertEquals(false, params.boolean("refresh"))
+                assertEquals(it + 1L, params.integer("page"))
+            }
+            for (target in if (repair) listOf(marker, path, path) else listOf(marker)) {
+                assertEquals("""{"path":"$target"}""", server.takeRequest().body.readUtf8())
+                assertEquals("/mount/path/p/disk$target?sign=temporary", server.takeRequest().path)
+            }
+        }
+        assertEquals(14, server.requestCount)
+    }
+
+    @Test fun damagedNonVideoOversizeInterruptedAndNumericLatest() = runBlocking {
+        page("2-old.json", "10-v1.json", dirs = false)
+        file("/v1/demo/commits/10-v1.json", edition(10))
+        val latest = resolver.latest("demo")
+        assertEquals(10L, latest.sequence)
+        val broken = catalog.replace("\"a1\",\n      \"tagKeys\"", "\"xx\",\n      \"tagKeys\"")
+        assertNotEquals(catalog, broken)
+        val sha = MessageDigest.getInstance("SHA-256").digest(broken.toByteArray()).joinToString("") { "%02x".format(it) }
+        file(path, broken)
+        rejects(Problem.DAMAGED) { resolver.read(latest.copy(catalog = latest.catalog.copy(sha256 = sha))) }
+        page("1-v1.json", dirs = false)
+        file(marker, original.replace("2172", "16777217"))
+        rejects(Problem.DAMAGED) { resolver.latest("demo") }
+        link(path)
+        server.enqueue(MockResponse().setBody(catalog).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+        rejects(Problem.NETWORK) { resolver.read(latest) }
     }
 
     @Test fun exactSignedResourceAndPrefix() {
@@ -143,7 +233,7 @@ internal class CloudMediaResolverTest : LocalSite() {
         .replace("1700000000000", "${1700000000000L + n}")
 
     @Test fun numericSequenceAndExplicitFallbackOnlyForDamage() = runBlocking {
-        oneLibrary("2-v1.json", "10-v1.json")
+        oneLibrary("2-v2.json", "10-v1.json")
         file("/v1/demo/commits/10-v1.json", edition(10))
         val candidate = resolver.discover().single()
         assertEquals(10L, candidate.publication.sequence)
@@ -156,8 +246,10 @@ internal class CloudMediaResolverTest : LocalSite() {
         rejects(Problem.MISSING) { resolver.verify(candidate) }
         assertEquals(10, server.requestCount)
         file(path, catalog.replace("demo", "xxxx"))
-        file("/v1/demo/commits/2-v1.json", edition(2))
-        file(path, catalog)
+        val older = catalog.replace("v1", "v2")
+        val sha = MessageDigest.getInstance("SHA-256").digest(older.toByteArray()).joinToString("") { "%02x".format(it) }
+        file("/v1/demo/commits/2-v2.json", edition(2).replace("v1", "v2").replace(Regex("[0-9a-f]{64}"), sha))
+        file(path.replace("versions/v1", "versions/v2"), older)
         assertEquals(Publication("demo", 1700000000002L, 2L, true), resolver.verify(candidate))
     }
 
@@ -183,8 +275,8 @@ internal class CloudMediaResolverTest : LocalSite() {
             file(path, bad)
             rejects(Problem.DAMAGED) { resolver.verify(selected) }
         }
-        oneLibrary("10-v1.json", "1-v1.json")
-        file("/v1/demo/commits/10-v1.json", "bad")
+        oneLibrary("10-vx.json", "1-v1.json")
+        file("/v1/demo/commits/10-vx.json", "bad")
         file(marker, original)
         val old = resolver.discover().single()
         link(path)

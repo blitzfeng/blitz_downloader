@@ -25,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +45,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.blitzfeng.blitzwatch.R
+import com.blitzfeng.blitzwatch.data.library.LibraryState
 import com.blitzfeng.core.designsystem.BlitzSpacing
 
 private enum class Destination(val title: String, val icon: Int) {
@@ -61,6 +63,8 @@ internal fun HomeScreen(
     car: Boolean,
     cloud: ConnectionState = ConnectionState(Step.IDLE),
     onConfigure: () -> Unit = {},
+    library: LibraryState = LibraryState(),
+    refresh: () -> Unit = {},
     onSettings: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -87,10 +91,10 @@ internal fun HomeScreen(
         if (car) {
             Row(Modifier.fillMaxSize()) {
                 CarRail(onSettings)
-                LibraryContent(car, cloud, onConfigure)
+                LibraryContent(car, cloud, onConfigure, library, refresh)
             }
         } else {
-            Box(Modifier.weight(1f)) { LibraryContent(car, cloud, onConfigure) }
+            Box(Modifier.weight(1f)) { LibraryContent(car, cloud, onConfigure, library, refresh) }
             Row(Modifier.fillMaxWidth().padding(vertical = BlitzSpacing.inline)) {
                 listOf(
                     Destination.All, Destination.Authors, Destination.Tags,
@@ -178,7 +182,9 @@ private fun NavigationItem(
 }
 
 @Composable
-private fun LibraryContent(car: Boolean, cloud: ConnectionState, onConfigure: () -> Unit) {
+private fun LibraryContent(
+    car: Boolean, cloud: ConnectionState, onConfigure: () -> Unit, library: LibraryState, refresh: () -> Unit,
+) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val showSortLabel = maxWidth >= 300.dp * LocalDensity.current.fontScale
         val emptyHeight = (maxHeight - BlitzSpacing.touchTarget).coerceAtLeast(0.dp)
@@ -224,13 +230,16 @@ private fun LibraryContent(car: Boolean, cloud: ConnectionState, onConfigure: ()
                     }
                 }
             }
-            EmptyLibrary(car, cloud, onConfigure, Modifier.heightIn(min = emptyHeight))
+            LibraryStatus(car, cloud, onConfigure, library, refresh, Modifier.heightIn(min = emptyHeight))
         }
     }
 }
 
 @Composable
-private fun EmptyLibrary(car: Boolean, cloud: ConnectionState, onConfigure: () -> Unit, modifier: Modifier = Modifier) {
+private fun LibraryStatus(
+    car: Boolean, cloud: ConnectionState, onConfigure: () -> Unit,
+    library: LibraryState, refresh: () -> Unit, modifier: Modifier,
+) {
     Column(
         modifier.fillMaxWidth().padding(end = BlitzSpacing.inline, top = BlitzSpacing.section, bottom = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -244,16 +253,22 @@ private fun EmptyLibrary(car: Boolean, cloud: ConnectionState, onConfigure: () -
         )
         Text(
             if (cloud.saved == null) "使用 OpenList 只读账号连接视频库。"
-            else "连接已保存在本机，视频资料尚未同步。",
+            else library.description,
             Modifier.padding(top = BlitzSpacing.inline),
             textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = if (car) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
         )
         Button(
-            onClick = onConfigure, enabled = cloud.step != Step.RESTORE,
+            onClick = if (cloud.saved == null) onConfigure else refresh,
+            enabled = cloud.step != Step.RESTORE && !library.busy,
             modifier = Modifier.padding(top = BlitzSpacing.section).heightIn(min = BlitzSpacing.touchTarget),
         ) {
-            Text("网盘配置", style = MaterialTheme.typography.titleMedium)
+            Text(if (cloud.saved == null) "网盘配置" else library.action, style = MaterialTheme.typography.titleMedium)
+        }
+        if (cloud.saved != null) {
+            TextButton(onClick = onConfigure, modifier = Modifier.heightIn(min = BlitzSpacing.touchTarget)) {
+                Text("网盘配置")
+            }
         }
     }
 }

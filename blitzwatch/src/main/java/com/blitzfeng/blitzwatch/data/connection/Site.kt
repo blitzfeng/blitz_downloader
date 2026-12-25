@@ -6,7 +6,7 @@ import java.net.URI
 
 internal enum class Problem {
     ADDRESS, LOGIN, ACCOUNT, EXPIRED, DENIED, MISSING, NETWORK, CERTIFICATE, REDIRECT,
-    RESPONSE, PAGING, SIGNATURE, SIGN_EXPIRED, EMPTY, DAMAGED, STORAGE, UNLOCK,
+    RESPONSE, PAGING, SIGNATURE, SIGN_EXPIRED, EMPTY, DAMAGED, STORAGE, UNLOCK, REVISION, DATABASE,
 }
 
 internal class ConnectionFailure(val problem: Problem) : Exception(problem.name)

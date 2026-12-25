@@ -36,7 +36,11 @@ internal data class ConnectionState(
 }
 
 /** 由 WatchViewModel 在主线程驱动。每次修改都撤销旧结果的保存资格。 */
-internal class ConnectionEditor(private val scope: CoroutineScope, private val repository: Connections) {
+internal class ConnectionEditor(
+    private val scope: CoroutineScope,
+    private val repository: Connections,
+    private val activate: (LibraryScope?, Boolean) -> Unit = { _, _ -> },
+) {
     private val current = MutableStateFlow(ConnectionState())
     val state = current.asStateFlow()
     private var generation = 0L
@@ -51,6 +55,7 @@ internal class ConnectionEditor(private val scope: CoroutineScope, private val r
             } catch (_: ConnectionFailure) {
                 ConnectionState(Step.IDLE, locked = true)
             }
+            activate(current.value.saved, false)
         }
     }
 
@@ -167,6 +172,7 @@ internal class ConnectionEditor(private val scope: CoroutineScope, private val r
                 connection.save()
                 invalidate()
                 current.value = ConnectionState(Step.SAVED, connection.scope)
+                activate(connection.scope, true)
             } catch (_: ConnectionFailure) {
                 current.value = before.copy(step = Step.READY, problem = Problem.STORAGE)
             }

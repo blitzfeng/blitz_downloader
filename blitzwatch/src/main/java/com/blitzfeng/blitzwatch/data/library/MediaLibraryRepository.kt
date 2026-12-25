@@ -1,0 +1,103 @@
+package com.blitzfeng.blitzwatch.data.library
+
+import androidx.annotation.MainThread
+import com.blitzfeng.blitzwatch.data.connection.ConnectionFailure
+import com.blitzfeng.blitzwatch.data.connection.LibraryRequest
+import com.blitzfeng.blitzwatch.data.connection.LibraryScope
+import com.blitzfeng.blitzwatch.data.connection.Problem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal data class LibraryState(
+    val scope: LibraryScope? = null,
+    val count: Int? = null,
+    val successMs: Long? = null,
+    val loading: Boolean = false,
+    val checking: Boolean = false,
+    val problem: Problem? = null,
+    val added: Int = 0,
+) {
+    val busy get() = loading || checking
+    val loginRequired get() = problem == Problem.UNLOCK || problem == Problem.EXPIRED || problem == Problem.ACCOUNT
+}
+
+/** 入口随 ViewModel 生命周期运行。先交付本机结果，再在同一任务中检查，自动与手动共用一个请求。 */
+internal class MediaLibraryRepository(
+    private val owner: CoroutineScope,
+    private val database: () -> WatchDatabase,
+    private val begin: suspend (LibraryScope) -> LibraryRequest,
+    private val checkOnStart: suspend () -> Boolean,
+) {
+    private val current = MutableStateFlow(LibraryState())
+    val state = current.asStateFlow()
+    private var pending: Job? = null
+    private var generation = 0L
+
+    @MainThread
+    fun activate(scope: LibraryScope?, saved: Boolean) {
+        generation++
+        pending?.cancel()
+        current.value = LibraryState(scope, loading = scope != null)
+        if (scope != null) runCheck(scope, startup = !saved)
+    }
+
+    @MainThread
+    fun refresh() {
+        val scope = current.value.scope ?: return
+        if (pending?.isActive == true) return
+        runCheck(scope, startup = false)
+    }
+
+    @MainThread
+    fun consumeAdded(scope: LibraryScope): Int {
+        val before = current.value
+        if (scope != before.scope || before.added == 0) return 0
+        current.value = before.copy(added = 0)
+        return before.added
+    }
+
+    private fun runCheck(scope: LibraryScope, startup: Boolean) {
+        val request = generation
+        pending = owner.launch {
+            try {
+                val db = withContext(Dispatchers.IO) { database() }
+                val base = db.library().baseline(scope)
+                if (generation != request) return@launch
+                val local = base.library?.takeIf { base.complete }
+                val check = !startup || checkOnStart()
+                if (generation != request) return@launch
+                current.value = LibraryState(
+                    scope, local?.counts?.videos, local?.successMs, checking = check,
+                    problem = if (!check && local == null && base.library != null) Problem.DATABASE else null,
+                    added = current.value.added,
+                )
+                if (!check) return@launch
+                val (applied, added) = withContext(Dispatchers.IO) {
+                    val access = begin(scope)
+                    val catalog = access.load(base::needsCatalog)
+                    val delta = if (catalog != null) db.library().compare(scope, base, catalog)
+                        else Changes(requireNotNull(local), 0)
+                    var result: Library? = null
+                    access.commitIfCurrent { result = db.commit(base, delta) }
+                    requireNotNull(result) to delta.added
+                }
+                if (request == generation) {
+                    current.value = LibraryState(scope, applied.counts.videos, applied.successMs, added = added)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (request == generation) {
+                    val problem = (e as? ConnectionFailure)?.problem ?: Problem.DATABASE
+                    current.value = current.value.copy(loading = false, checking = false, problem = problem, added = 0)
+                }
+            }
+        }
+    }
+}

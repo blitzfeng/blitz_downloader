@@ -4,6 +4,8 @@ import com.blitz.core.cloud.CloudV1
 import com.blitz.core.cloud.InvalidPublication
 import com.blitz.core.cloud.PublicCommit
 import com.blitz.core.cloud.safeId
+import com.blitzfeng.blitzwatch.data.VideoCatalog
+import com.blitzfeng.blitzwatch.data.readVideoCatalog
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import kotlinx.coroutines.currentCoroutineContext
@@ -65,11 +67,7 @@ internal class CloudMediaResolver(private val api: OpenListApi, private val sess
         for (id in entries("/v1").filter(safeId::matches).sorted()) {
             val base = "/v1/$id"
             if ("commits" !in entries(base)) continue
-            val markers = entries("$base/commits", directories = false).mapNotNull { name ->
-                val match = markerName.matchEntire(name) ?: return@mapNotNull null
-                val sequence = match.groupValues[1].toLongOrNull() ?: return@mapNotNull null
-                sequence to name
-            }.sortedByDescending { it.first }.map { it.second }
+            val markers = markers(id)
             if (markers.isEmpty()) continue
             val latest = marker(id, markers)
             if (latest == null) damaged = true else candidates += latest
@@ -89,17 +87,43 @@ internal class CloudMediaResolver(private val api: OpenListApi, private val sess
         return null
     }
 
-    suspend fun verify(candidate: Candidate): Publication {
+    // 首次发现与日常检查共用身份检查。序号和版本 ID 必须一一对应，冲突不允许回退。
+    private suspend fun markers(id: String): List<String> {
+        val names = entries("/v1/$id/commits", directories = false)
+        val sequences = sortedMapOf<Long, String>(reverseOrder())
+        val versions = mutableSetOf<String>()
+        for (name in names) {
+            val match = markerName.matchEntire(name) ?: continue
+            val sequence = match.groupValues[1].toLongOrNull() ?: fail(Problem.DAMAGED)
+            if (sequences.put(sequence, name) != null || !versions.add(name.substringAfter('-'))) fail(Problem.REVISION)
+        }
+        return sequences.values.toList()
+    }
+
+    suspend fun latest(id: String): PublicCommit {
+        val selected = markers(id).firstOrNull() ?: fail(Problem.EMPTY)
+        return marker(id, listOf(selected))?.marker ?: fail(Problem.DAMAGED)
+    }
+
+    suspend fun read(commit: PublicCommit): VideoCatalog {
+        val path = "/v1/${commit.libraryId}/${commit.catalog.path}"
+        val bytes = api.file(session, path, commit.catalog.size)
+        currentCoroutineContext().ensureActive()
+        return try {
+            readVideoCatalog(commit, bytes)
+        } catch (_: InvalidPublication) {
+            fail(Problem.DAMAGED)
+        }
+    }
+
+    suspend fun verify(candidate: Candidate): Publication = verifiedCatalog(candidate).first
+
+    suspend fun verifiedCatalog(candidate: Candidate): Pair<Publication, VideoCatalog> {
         var current = candidate
         while (true) {
             val commit = current.marker
-            val catalog = validOrNull {
-                val path = "/v1/${commit.libraryId}/${commit.catalog.path}"
-                val bytes = api.file(session, path, commit.catalog.size)
-                currentCoroutineContext().ensureActive()
-                CloudV1.readCatalog(commit, bytes)
-            }
-            if (catalog != null) return current.publication.copy(fallback = current !== candidate || current.fallback)
+            val catalog = validOrNull { read(commit) }
+            if (catalog != null) return current.publication.copy(fallback = current !== candidate || current.fallback) to catalog
             current = marker(commit.libraryId, current.older) ?: fail(Problem.DAMAGED)
         }
     }

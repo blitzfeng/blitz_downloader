@@ -17,6 +17,10 @@ internal fun readVideoCatalog(
     catalogBytes: ByteArray
 ): VideoCatalog {
     val commit = CloudV1.readCommit(expectedLibraryId, fileName, commitBytes)
+    return readVideoCatalog(commit, catalogBytes)
+}
+
+internal fun readVideoCatalog(commit: PublicCommit, catalogBytes: ByteArray): VideoCatalog {
     val catalog = CloudV1.readCatalog(commit, catalogBytes)
     val authors = catalog.authors.associateBy { it.key }
     val tags = catalog.tags.associateBy { it.key }

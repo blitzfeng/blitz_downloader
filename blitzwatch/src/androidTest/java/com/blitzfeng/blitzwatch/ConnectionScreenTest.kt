@@ -19,6 +19,10 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import androidx.room.Room
+import com.blitzfeng.blitzwatch.data.library.MediaLibraryRepository
+import com.blitzfeng.blitzwatch.data.library.WatchDatabase
+import kotlinx.coroutines.runBlocking
 import androidx.test.platform.app.InstrumentationRegistry
 import com.blitzfeng.blitzwatch.data.WatchSettings
 import com.blitzfeng.blitzwatch.data.connection.*
@@ -46,9 +50,14 @@ internal class ConnectionScreenTest {
     @Volatile private var empty = false
     @Volatile private var expired = false
     private var keepForRestart = false
+    private val dbName = "p12-ui-test.db"
+    private val db by lazy { Room.databaseBuilder(compose.activity, WatchDatabase::class.java, dbName).build() }
+    private lateinit var library: MediaLibraryRepository
 
     @After fun clean() {
+        db.close()
         if (keepForRestart) return
+        compose.activity.deleteDatabase(dbName)
         File(compose.activity.noBackupFilesDir, name).delete()
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("com.blitzfeng.blitzwatch.$name.v1") }
     }
@@ -97,14 +106,15 @@ internal class ConnectionScreenTest {
         compose.runOnUiThread {
             val activity = compose.activity
             val repository = CloudConnectionRepository(KeystoreConnectionStore(activity, name), OpenListApi(client))
-            val editor = ConnectionEditor(activity.lifecycleScope, repository)
+            library = MediaLibraryRepository(activity.lifecycleScope, { db }, repository::begin) { false }
+            val editor = ConnectionEditor(activity.lifecycleScope, repository, library::activate)
             activity.setContent {
                 WatchTheme(false) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         key(editor) {
                             WatchNavigation(
                                 WatchState(WatchSettings()), DisplayMode(false, false), {}, {}, false, {}, {}, {},
-                                Modifier.windowInsetsPadding(WindowInsets.systemBars).imePadding(), editor,
+                                Modifier.windowInsetsPadding(WindowInsets.systemBars).imePadding(), editor, library,
                             )
                         }
                     }
@@ -123,6 +133,7 @@ internal class ConnectionScreenTest {
         render()
         if (restart == "read") {
             waitFor("已配置视频库 · second")
+            waitFor("视频库为空 · 0 条视频")
             compose.onNodeWithText("已同步", substring = true).assertDoesNotExist()
             assertEquals(0, catalogs.get())
             return
@@ -145,11 +156,15 @@ internal class ConnectionScreenTest {
         compose.onNodeWithText("保存配置").assertIsNotEnabled()
         click("first")
         waitFor("视频库可读")
+        assertNull(runBlocking { db.library().find("https://localhost:8044/proxy/", 3, "first") })
         compose.onNodeWithText("权限未检测", substring = true).assertExists()
         click("保存配置")
         waitFor("配置已保存到本机")
+        compose.waitUntil(10000) { library.state.value.count == 0 }
+        assertEquals(1, catalogs.get())
         render()
         waitFor("已配置视频库 · first")
+        waitFor("视频库为空 · 0 条视频")
         compose.onNodeWithText("已同步", substring = true).assertDoesNotExist()
         click("网盘配置")
         assertTrue(compose.onNodeWithText("密码").fetchSemanticsNode().config[SemanticsProperties.EditableText].isEmpty())
@@ -168,8 +183,10 @@ internal class ConnectionScreenTest {
         click("保存配置")
         click("确认切换")
         waitFor("配置已保存到本机")
+        compose.waitUntil(10000) { library.state.value.scope?.libraryId == "second" && library.state.value.count == 0 }
         render()
         waitFor("已配置视频库 · second")
+        waitFor("视频库为空 · 0 条视频")
         assertEquals(2, catalogs.get())
         keepForRestart = restart == "write"
     }

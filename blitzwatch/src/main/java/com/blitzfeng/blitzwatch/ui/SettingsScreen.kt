@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.blitzfeng.blitzwatch.R
 import com.blitzfeng.blitzwatch.data.Appearance
 import com.blitzfeng.blitzwatch.data.LayoutMode
+import com.blitzfeng.blitzwatch.data.library.LibraryState
 import com.blitzfeng.core.designsystem.BlitzSpacing
 import com.blitzfeng.core.designsystem.SettingsRow
 import com.blitzfeng.core.designsystem.SettingsSwitchRow
@@ -48,6 +49,9 @@ internal fun SettingsScreen(
     onSteering: (Boolean) -> Unit,
     cloud: ConnectionState,
     onConfigure: () -> Unit,
+    library: LibraryState,
+    refresh: () -> Unit,
+    onCheckOnStart: (Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     titleModifier: Modifier = Modifier,
@@ -85,7 +89,15 @@ internal fun SettingsScreen(
                 Text("设置未保存，请重新选择。", color = MaterialTheme.colorScheme.error)
             }
             Surface(shape = MaterialTheme.shapes.medium) {
-                SettingsRow("网盘配置", cloud.summary, enabled = cloud.step != Step.RESTORE, onClick = onConfigure)
+                Column {
+                    SettingsRow("网盘配置", cloud.summary + "\n播放列表服务尚未接入，权限未检测。",
+                        enabled = cloud.step != Step.RESTORE, onClick = onConfigure)
+                    if (cloud.saved != null) {
+                        SettingsRow(library.action, library.description, enabled = !library.busy, onClick = refresh)
+                    }
+                    SettingsSwitchRow("启动时检查视频库", "关闭后仍可手动更新，首次保存会自动建库",
+                        settings.checkOnStart, enabled = !state.readFailed, onCheckedChange = onCheckOnStart)
+                }
             }
             val layouts: @Composable (Modifier) -> Unit = { modifier ->
                 SettingsGroup("布局模式", modifier) {

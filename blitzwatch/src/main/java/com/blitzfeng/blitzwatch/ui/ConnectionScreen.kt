@@ -186,7 +186,7 @@ private fun ConnectionResults(state: ConnectionState, editor: ConnectionEditor, 
                     state.step == Step.VERIFY -> "正在校验视频库 ${state.selected}…"
                     state.step == Step.CHOOSE && state.choices.size > 1 -> "请选择视频库进行校验"
                     state.accountId != null && state.problem != null -> "视频库未通过检查"
-                    state.saved != null -> "视频资料尚未同步"
+                    state.saved != null -> "可在首页或设置查看本机视频库状态"
                     else -> "视频库待读取"
                 })
                 if (verified?.fallback == true) Text("较新发布损坏，已回退到上方旧版。", color = MaterialTheme.colorScheme.error)
@@ -245,7 +245,9 @@ private fun Hint(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-private val Problem.hint get() = when (this) {
+internal val Problem.hint get() = when (this) {
+    Problem.REVISION -> "发布版本倒退或冲突，请稍后重试或核对网盘发布。"
+    Problem.DATABASE -> "无法读写本机视频库，请检查剩余空间后重试。"
     Problem.ADDRESS -> "请输入有效的 HTTPS 站点地址，不含账号、查询参数或片段。"
     Problem.LOGIN -> "登录失败，请核对普通账号和密码。"
     Problem.ACCOUNT -> "无法确认只读身份，请使用已启用的普通只读账号。"

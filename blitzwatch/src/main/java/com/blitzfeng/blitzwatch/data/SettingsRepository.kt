@@ -22,6 +22,7 @@ internal data class WatchSettings(
     // 未选择时按设备判断，不能把手机上的布局预览当成车机。
     val startupPortrait: Boolean? = null,
     val steeringEnabled: Boolean = true,
+    val checkOnStart: Boolean = true,
 )
 
 /** 只观察已落盘的偏好。写入使用单键事务，失败交给界面提示，保留上次确认的选择。 */
@@ -30,6 +31,7 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
     private val appearanceKey = stringPreferencesKey("appearance")
     private val portraitKey = booleanPreferencesKey("startup_portrait")
     private val steeringKey = booleanPreferencesKey("steering_enabled")
+    private val checkKey = booleanPreferencesKey("check_library_on_start")
 
     val settings: Flow<WatchSettings> = store.data.map { values ->
         WatchSettings(
@@ -37,6 +39,7 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
             appearance = Appearance.entries.find { it.name == values[appearanceKey] } ?: Appearance.SYSTEM,
             startupPortrait = values[portraitKey],
             steeringEnabled = values[steeringKey] ?: true,
+            checkOnStart = values[checkKey] ?: true,
         )
     }.distinctUntilChanged()
 
@@ -54,5 +57,9 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
 
     suspend fun setSteering(enabled: Boolean) {
         store.edit { it[steeringKey] = enabled }
+    }
+
+    suspend fun setCheckOnStart(enabled: Boolean) {
+        store.edit { it[checkKey] = enabled }
     }
 }
