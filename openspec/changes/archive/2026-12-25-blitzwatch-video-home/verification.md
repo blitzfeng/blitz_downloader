@@ -37,7 +37,7 @@ openspec.cmd validate blitzwatch-video-home --strict
 
 ## 首页与截图（A01、A39、A42）
 
-对照 [双端基准](../../../blitzwatch/docs/ui.md#home) 的四张日夜原图及两张筛选稿。模拟器用 `DeviceConfigurationOverride` 指定可用窗口，截图裁到内容根节点。实际 PNG 像素随测试窗口按设备缩放，非物理分辨率切换。合成封面仅供对照。未接入的筛选、播放和离线能力不显示可用状态。
+对照 [双端基准](../../../../blitzwatch/docs/ui.md#home) 的四张日夜原图及两张筛选稿。模拟器用 `DeviceConfigurationOverride` 指定可用窗口，截图裁到内容根节点。实际 PNG 像素随测试窗口按设备缩放，非物理分辨率切换。合成封面仅供对照。未接入的筛选、播放和离线能力不显示可用状态。
 
 | 可用窗口 | 检查项 | 取图文件 |
 | --- | --- | --- |

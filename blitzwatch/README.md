@@ -16,7 +16,7 @@
 
 ## 实施入口
 
-[P2.1 双端高保真首页](../openspec/changes/blitzwatch-video-home/proposal.md)的[验收报告与截图](docs/verification/p2.1/README.md)记录了日夜布局、分页、断网复用与位置恢复。
+[P2.1 双端高保真首页](../openspec/changes/archive/2026-12-25-blitzwatch-video-home/proposal.md)的[验收报告与截图](docs/verification/p2.1/README.md)记录了日夜布局、分页、断网复用与位置恢复。
 
 [P1.2 本机视频库](../openspec/changes/archive/2026-12-25-blitzwatch-local-video-library/proposal.md)的[验收报告与截图](docs/verification/p1.2/README.md)记录了首次建库、同版跳过、差量修改、断网重开和故障回滚。保存后自动建库。点首页“检查更新”手动检查，在设置中可关闭“启动时检查视频库”。
 

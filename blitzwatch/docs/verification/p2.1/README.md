@@ -1,8 +1,8 @@
 # 东看看 P2.1 · 双端高保真首页验收
 
-[进度](../../progress.md) · [日夜基准](../../ui.md#home) · [首页规范](../../../../openspec/changes/blitzwatch-video-home/specs/blitzwatch-video-home/spec.md) · [独立会话记录和复测命令](../../../../openspec/changes/blitzwatch-video-home/verification.md)
+[进度](../../progress.md) · [日夜基准](../../ui.md#home) · [首页规范](../../../../openspec/changes/archive/2026-12-25-blitzwatch-video-home/specs/blitzwatch-video-home/spec.md) · [独立会话记录和复测命令](../../../../openspec/changes/archive/2026-12-25-blitzwatch-video-home/verification.md)
 
-2026-12-25。独立工作树从 `93f0c11` 开始，分支 `bw/p2-1-video-home` 交付 `b7d59b4`。已快进集成本地 `master`。工程验收通过，P2.1 保留为活动变更。
+2026-12-25。独立工作树从 `93f0c11` 开始，分支 `bw/p2-1-video-home` 交付 `b7d59b4`。已快进集成本地 `master`。工程验收通过，P2.1 已于 2026-12-25 归档。
 
 ## 主会话复核
 
