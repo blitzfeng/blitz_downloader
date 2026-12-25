@@ -41,7 +41,7 @@ adb -s emulator-5576 shell am instrument -w -e p11Restart read -e class $case $r
 - **手动配置**　两阶段仪器测试分别通过。先验证无发布提示、密码遮蔽、多库选择前零索引请求、选中后才允许保存、会话过期重登提示、取消切换保留旧配置、确认切换成功。强制停止后由第二个仪器进程在飞行模式下恢复所选库，未显示虚假同步状态。首次多库用例曾因标题与提示均包含“选择视频库”而超时，改为精确匹配标题后复测通过。
 - **A17 连接部分**　`OpenListApiTest` 和 `CloudMediaResolverTest` 使用随机端口、本机临时证书、仅解析到 127.0.0.1 的 MockWebServer。验证无效证书、禁止重定向、超时、取消、业务码与权限、目录无进展、文件签名过期仅重取一次。文件请求无授权头。断网、拒绝、目标缺失或会话失效停止校验。只对明确损坏的发布尝试同库旧版，展示实际版本和发布时间。未执行列表服务、作品清理或播放验证。
 - **A25 连接部分**　`ConnectionRepositoryTest` 使用回环 HTTPS 与内存存储复测手动登录、身份确认、加载仓库样例、确认保存、新仓库实例恢复、前缀切换失败保留和成功替换。重检只用已保存会话，身份变化时不得列目录。`ConnectionEditorTest` 复测单库、多库、改选、取消、乱序、重复提交和保存故障。更改地址或账号清空密码并撤销保存资格。未实施离线文件替换、观看点或待同步编辑。
-- **边界**　API 响应限 1 MiB，列表每页请求 200 条，单目录最多 100,000 项，超过时报告分页异常。完成标记按[容量说明](../../../blitzwatch/docs/catalog-capacity.md)单独限 16 MiB，已验证保留大于 2 MiB 扩展的有效标记。索引按公共校验通过的声明大小限流，最高 16 MiB。缺少 Content-Length 也检查解压后的实际字节。复用 `docs/cloud-v1` 原始样例测试错库、摘要、关联错误与数值序号。只接受 [OpenList 账号模型](https://github.com/OpenListTeam/OpenList/blob/main/internal/model/user.go) 普通启用账号的已知只读位 0、1、8、10、12，未知位一律拒绝。
+- **边界**　API 响应限 1 MiB，列表每页请求 200 条，单目录最多 100,000 项，超过时报告分页异常。完成标记按[容量说明](../../../../blitzwatch/docs/catalog-capacity.md)单独限 16 MiB，已验证保留大于 2 MiB 扩展的有效标记。索引按公共校验通过的声明大小限流，最高 16 MiB。缺少 Content-Length 也检查解压后的实际字节。复用 `docs/cloud-v1` 原始样例测试错库、摘要、关联错误与数值序号。只接受 [OpenList 账号模型](https://github.com/OpenListTeam/OpenList/blob/main/internal/model/user.go) 普通启用账号的已知只读位 0、1、8、10、12，未知位一律拒绝。
 
 ## 模拟器窗口实测
 

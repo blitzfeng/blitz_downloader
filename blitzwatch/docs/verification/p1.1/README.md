@@ -1,8 +1,8 @@
 # 东看看 P1.1 · OpenList 连接验收
 
-[进度](../../progress.md) · [手动配置](../../sync.md) · [提案](../../../../openspec/changes/blitzwatch-openlist-connection/proposal.md) · [实施记录](../../../../openspec/changes/blitzwatch-openlist-connection/verification.md)
+[进度](../../progress.md) · [手动配置](../../sync.md) · [提案](../../../../openspec/changes/archive/2026-12-25-blitzwatch-openlist-connection/proposal.md) · [实施记录](../../../../openspec/changes/archive/2026-12-25-blitzwatch-openlist-connection/verification.md)
 
-基线 `6005f4b`，独立交付 `71138a6`，已快进集成本地 `master`。本次验收覆盖 A17、A25 的连接部分，限于手动登录、验证公开发布、保存授权和切换范围。P1.1 保留为活动变更，尚未归档。
+基线 `6005f4b`，独立交付 `71138a6`，已快进集成本地 `master`。本次验收覆盖 A17、A25 的连接部分，限于手动登录、验证公开发布、保存授权和切换范围。P1.1 已于 2026-12-25 归档。
 
 ## 主会话复核结论
 
@@ -16,7 +16,7 @@
 
 ## 场景与证据
 
-下表按[规范](../../../../openspec/changes/blitzwatch-openlist-connection/specs/blitzwatch-openlist-connection/spec.md)顺序覆盖 17 个场景。行号以交付提交为准。主代码在 [data/connection](../../../src/main/java/com/blitzfeng/blitzwatch/data/connection) 与 [ui](../../../src/main/java/com/blitzfeng/blitzwatch/ui)，测试在 [JVM](../../../src/test/java/com/blitzfeng/blitzwatch/data/connection) 与 [Android](../../../src/androidTest/java/com/blitzfeng/blitzwatch)。
+下表按[规范](../../../../openspec/changes/archive/2026-12-25-blitzwatch-openlist-connection/specs/blitzwatch-openlist-connection/spec.md)顺序覆盖 17 个场景。行号以交付提交为准。主代码在 [data/connection](../../../src/main/java/com/blitzfeng/blitzwatch/data/connection) 与 [ui](../../../src/main/java/com/blitzfeng/blitzwatch/ui)，测试在 [JVM](../../../src/test/java/com/blitzfeng/blitzwatch/data/connection) 与 [Android](../../../src/androidTest/java/com/blitzfeng/blitzwatch)。
 
 | 需求与场景 | 主要实现 | 验证依据 |
 | --- | --- | --- |
@@ -36,7 +36,7 @@
 
 ## 测试环境与复测
 
-2026-12-24，Windows、JBR 17，专用 Android 14 模拟器 WatchP11 全程保持飞行模式。主机使用本地 HTTPS 模拟站点，设备通过进程内响应和合成账号验证，未访问个人网盘。设备测试前核对 AVD 名及序列号，安装和运行命令见[交接记录](../../../../openspec/changes/blitzwatch-openlist-connection/verification.md)。
+2026-12-24，Windows、JBR 17，专用 Android 14 模拟器 WatchP11 全程保持飞行模式。主机使用本地 HTTPS 模拟站点，设备通过进程内响应和合成账号验证，未访问个人网盘。设备测试前核对 AVD 名及序列号，安装和运行命令见[交接记录](../../../../openspec/changes/archive/2026-12-25-blitzwatch-openlist-connection/verification.md)。
 
 - 主会话从交付工作树 Debug 包核对以下界面，已安装 APK 的 SHA-256 前缀为 `54A4DA77`。主工作区重新构建的 Debug 包 SHA-256 为 `7588EA178F04A19C06FBABA2FEBDBA81BFD72F6CFBACBF64594369E1CF8ABA57`，重新安装后独立跑过 16 项东看看测试和 2 项公共组件测试。
 - 在完整套件之外，主会话另跑同一用例的 `p11Restart=write` 与 `read` 两阶段。用合成响应保存并切换到第二个库，再强制停止进程。新进程复用测试专用的加密记录，恢复第二个库、无已同步字样、零次索引读取。第二阶段清理测试记录。这不验证真实网盘令牌有效期，也不代表视频已离线可播。

@@ -24,4 +24,4 @@
 ## Impact
 
 - 影响 `:blitzwatch` 的导航、设置、网络、本机授权存储、测试及必要的依赖声明。复用 `:core:cloud-contract` 与 `:core:designsystem`，不改下载器、网页、网盘格式或服务部署。
-- 覆盖[实施计划](../../../blitzwatch/docs/implementation-plan.md)中 P1.1 及 [A17、A25](../../../blitzwatch/docs/decisions.md) 的连接部分。Room 和增量更新归 P1.2，播放、缓存、列表服务、扫码配对分别在后续工作包实施。
+- 覆盖[实施计划](../../../../blitzwatch/docs/implementation-plan.md)中 P1.1 及 [A17、A25](../../../../blitzwatch/docs/decisions.md) 的连接部分。Room 和增量更新归 P1.2，播放、缓存、列表服务、扫码配对分别在后续工作包实施。

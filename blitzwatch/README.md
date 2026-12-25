@@ -14,7 +14,7 @@
 
 ## 实施入口
 
-[P1.1 手动连接](../openspec/changes/blitzwatch-openlist-connection/proposal.md)已通过[工程验收](docs/verification/p1.1/README.md)。支持只读登录、单库自动选择、多库手选、重新检查和换库确认。配置与同步分开显示，真实站点联调仍待进行。
+[P1.1 手动连接](../openspec/changes/archive/2026-12-25-blitzwatch-openlist-connection/proposal.md)已通过[工程验收](docs/verification/p1.1/README.md)。支持只读登录、单库自动选择、多库手选、重新检查和换库确认。配置与同步分开显示，真实站点联调仍待进行。
 
 [P0.3 车机验证](../openspec/changes/archive/2026-12-24-blitzwatch-vehicle-playback-probe/proposal.md)已通过[工程验收](docs/verification/p0.3/README.md)。Android 14 模拟器的前台按键和直接控制器均可切片，系统全局分发未送达。
 

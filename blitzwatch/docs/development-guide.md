@@ -59,7 +59,7 @@ P0.3 审查时已协调最小扩展 `:core:designsystem` 的设置行及全局 U
 
 ## P1.1 派发内容
 
-`blitzwatch-openlist-connection` 按[任务清单](../../openspec/changes/blitzwatch-openlist-connection/tasks.md)实施。允许修改东看看代码与测试、必要版本目录及变更交接材料。只用隔离的本地模拟服务、合成账号和主会话指定模拟器验证。主会话复核同源代理前缀、只读权限、原始索引校验、令牌保护、迟到结果与双端可用性。保持下载器、网页和 v1 协议不变。
+`blitzwatch-openlist-connection` 按[任务清单](../../openspec/changes/archive/2026-12-25-blitzwatch-openlist-connection/tasks.md)实施。允许修改东看看代码与测试、必要版本目录及变更交接材料。只用隔离的本地模拟服务、合成账号和主会话指定模拟器验证。主会话复核同源代理前缀、只读权限、原始索引校验、令牌保护、迟到结果与双端可用性。保持下载器、网页和 v1 协议不变。
 
 ## 交接记录格式
 
