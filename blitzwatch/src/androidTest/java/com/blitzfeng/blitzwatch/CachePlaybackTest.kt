@@ -109,6 +109,7 @@ internal class CachePlaybackTest {
                             WatchNavigation(WatchState(settings), DisplayMode(carLayout, dark), {}, {}, false, {}, {}, {},
                                 modifier = if (copies == null && size.width <= 360.dp) Modifier.systemBarsPadding() else Modifier,
                                 connection = connection, library = library, covers = covers, playback = session,
+                                persistQuota = { repository.adjustQuota(it) },
                                 persistLimit = { settings = settings.copy(cacheLimit = it) })
                         }
                     }
@@ -224,6 +225,150 @@ internal class CachePlaybackTest {
             playerFailed(player!!, turn!!, androidx.media3.common.PlaybackException(null,
                 StreamFailure(Problem.NETWORK), androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
         }
+    }
+
+    @Test fun offlineManagementPlaybackAndRelease() {
+        render(listOf(0, 16000, 17000, 18000), null, pictures = true)
+        network = Route.NONE
+        for (i in 0..3) { seed(i); download(i) }
+        cache.adjust(clear = true)
+        compose.onNodeWithTag("navigation-Offline").performClick()
+        compose.waitUntilExactlyOneExists(hasTestTag("offline-grid"), 5000)
+        click("短片2")
+        frame(2)
+        ui {
+            assertEquals(OFFLINE_SOURCE, round!!.source)
+            assertEquals(1, turn!!.index)
+            assertTrue(usingCopy)
+            settings = settings.copy(loop = true, shuffle = true)
+            modes()
+            assertTrue(round!!.shuffled)
+        }
+        compose.onNodeWithContentDescription("返回首页").performClick()
+        runBlocking {
+            session.flush()
+            val point = fixture.db.viewing().point(revision.localId)!!
+            assertEquals(OFFLINE_SOURCE, point.source)
+            assertTrue(fixture.db.round(point)!!.shuffled)
+        }
+        compose.waitUntilExactlyOneExists(hasTestTag("offline-grid"), 5000)
+        network = Route.OTHER
+        compose.onNodeWithTag("resume").performClick()
+        frame(2)
+        val state = repository.state.value
+        val copy = runBlocking { repository.find(revision, "02")!! }
+        runBlocking {
+            repository.manage(state.access!!, listOf(state.files.getValue("02"), state.files.getValue("01")), emptySet(), false)
+        }
+        compose.waitUntil(5000) { repository.usage().pending > 0 }
+        assertTrue(copy.file.exists())
+        ui { jump("01") }
+        waitFor { frame && playing && turn?.id in setOf("00", "03") }
+        compose.waitUntil(5000) { !copy.file.exists() }
+        assertTrue(site.paths.isEmpty())
+        assertEquals(0L, repository.usage().pending)
+    }
+
+    @Test fun narrowOfflineAnchorAndNewVersion() {
+        render(listOf(0, 16000, 17000, 18000, 19000, 20000), null)
+        network = Route.NONE
+        for (i in 0..5) { seed(i); download(i) }
+        cache.adjust(clear = true)
+        replaceCatalog(Sample(6, 2, title = "短片", cover = false,
+            movies = listOf(site.movies[1]) + site.movies.drop(1)))
+        ui { carLayout = true; size = DpSize(320.dp, 640.dp) }
+        compose.onNodeWithTag("navigation-Offline").performClick()
+        compose.waitUntilExactlyOneExists(hasTestTag("offline-grid"), 5000)
+        compose.onNodeWithTag("offline-grid").performScrollToKey("00")
+        compose.onNodeWithText("有新版", substring = true).assertIsDisplayed()
+        screenshot("p62-update")
+        click("短片0")
+        frame(0)
+        compose.onNodeWithContentDescription("返回首页").performClick()
+        compose.waitUntilExactlyOneExists(hasTestTag("offline-grid"), 5000)
+        compose.onNodeWithText("有新版", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("下载任务").assertIsDisplayed()
+        assertTrue(site.paths.isEmpty())
+        click("管理")
+        click("全选")
+        click("更新 1 条")
+        compose.waitUntil(5000) { repository.state.value.files.size == 6 && repository.state.value.tasks["00"]?.status == DownloadStatus.WAITING }
+    }
+
+    @Test fun managementScreens() {
+        render(listOf(0, 16000, 17000, 18000, 19000, 20000), null, pictures = true)
+        network = Route.NONE
+        compose.onNodeWithTag("navigation-Offline").performClick()
+        compose.waitUntilExactlyOneExists(hasText("暂无离线视频", substring = true), 5000)
+        screenshot("p62-empty")
+        for (i in 0..3) { seed(i); download(i) }
+        val lists = library.playlists(revision, library.state.value.session)
+        runBlocking { lists.create("周末短片", listOf("04", "05")) }
+        compose.waitUntilExactlyOneExists(hasText("短片3"), 5000)
+        for ((w, h) in listOf(360 to 800, 720 to 1100, 1024 to 600, 320 to 640)) {
+            for (night in listOf(true, false)) {
+                ui { carLayout = w != 360; size = DpSize(w.dp, h.dp); dark = night }
+                compose.onNodeWithText("添加视频").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+                compose.onNodeWithText("下载任务").assertIsDisplayed()
+                screenshot("p62-grid-$w-" + if (night) "dark" else "light")
+            }
+        }
+        ui { size = DpSize(720.dp, 1100.dp); dark = true }
+        click("管理")
+        click("选中 30 天未播放")
+        compose.waitForIdle()
+        compose.onNodeWithText("移除 0 条", substring = true).assertIsNotEnabled()
+        click("全选")
+        screenshot("p62-manage")
+        compose.onNodeWithText("移除 4 条", substring = true).performClick()
+        screenshot("p62-confirm", true)
+        click("返回")
+        assertEquals(4, repository.state.value.files.size)
+        compose.onNodeWithContentDescription("返回离线页").performClick()
+        click("短片3")
+        frame(3)
+        ui { assertTrue(usingCopy) }
+        compose.onNodeWithContentDescription("返回首页").performClick()
+        ui { carLayout = false; size = DpSize(360.dp, 800.dp); dark = false }
+        click("添加视频")
+        click("来源 · 全部短视频 ▾")
+        click("周末短片")
+        click("全选")
+        screenshot("p62-add")
+        compose.onNodeWithText("下载 2 条", substring = true).performClick()
+        compose.waitUntil(10000) { repository.state.value.tasks.values.count { it.status == DownloadStatus.WAITING } == 2 }
+        click("全部暂停")
+        compose.waitUntil(5000) { repository.state.value.tasks.values.count { it.status == DownloadStatus.PAUSED } == 2 }
+        screenshot("p62-tasks")
+        click("自动离线")
+        click("周末短片")
+        screenshot("p62-auto")
+        compose.onNodeWithContentDescription("返回离线页").performClick()
+        assertFalse(runBlocking { repository.lists(repository.state.value.access!!).single().autoOffline })
+        click("自动离线")
+        click("周末短片")
+        click("保存")
+        compose.waitUntilExactlyOneExists(hasText("已保存本机自动离线设置"), 5000)
+        compose.onAllNodesWithText("取消下载").onFirst().performClick()
+        screenshot("p62-cancel", true)
+        click("返回")
+        assertEquals(2, repository.state.value.tasks.size)
+        compose.onAllNodesWithText("取消下载").onFirst().performClick()
+        click("确认取消")
+        compose.waitUntil(5000) { repository.state.value.tasks.size == 1 }
+        compose.onNodeWithContentDescription("返回离线页").performClick()
+        click("空间管理")
+        compose.waitUntilExactlyOneExists(hasText("离线视频配额"), 5000)
+        screenshot("p62-space")
+        compose.onNodeWithText("离线视频配额").performScrollTo().performClick()
+        val input = compose.onNode(hasSetTextAction())
+        input.performClick().performTextReplacement("0")
+        compose.onNodeWithText("保存").assertIsNotEnabled()
+        input.performTextReplacement("2")
+        screenshot("p62-quota", true)
+        click("保存")
+        compose.waitUntil(5000) { cache.offlineLimit() == 2 * GB }
+        assertTrue(site.paths.isEmpty())
     }
 
     @Test fun offlineLayoutsAndCarEditor() {

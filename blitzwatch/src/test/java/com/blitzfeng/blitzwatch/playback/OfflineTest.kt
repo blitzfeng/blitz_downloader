@@ -20,6 +20,32 @@ internal class OfflineTest {
     private val task = DownloadTask(asset, false)
     private val file = OfflineFile(asset, task.token, "合成", "作者", null)
 
+    @Test fun shortcutRequiresReliableLocalEvidence() {
+        val now = 40L * 86400000
+        val old = CopyAge("00", now - 30L * 86400000, false, null)
+        assertTrue(old.eligible(now))
+        assertFalse(old.eligible(now - 1))
+        assertFalse(old.copy(watched = true).eligible(now))
+        assertFalse(old.copy(savedMs = null).eligible(now))
+        assertFalse(old.copy(savedMs = now).eligible(now))
+        assertFalse(old.copy(lastMs = now + 1).eligible(now))
+        assertTrue(old.copy(watched = true, lastMs = old.savedMs).eligible(now))
+        assertFalse(old.copy(watched = true, lastMs = old.savedMs!! + 1).eligible(now))
+    }
+
+    @Test fun loweringQuotaRevokesExcessBeforeNextWrite() {
+        for (bad in listOf("", "0", "-1", "2.4", " 2", "8589934592", Long.MAX_VALUE.toString())) assertNull(parseQuota(bad))
+        assertEquals(GB, parseQuota("1"))
+        val budget = OfflineBudget(false)
+        assertTrue(budget.acquire("a", GB, GB, 20 * GB))
+        assertTrue(budget.acquire("b", GB, GB, 20 * GB))
+        budget.adjust(2 * GB, GB)
+        assertEquals(GB, budget.pending)
+        assertTrue(runCatching { budget.write("b", 1, 20 * GB) { fail() } }.exceptionOrNull() is NoSpace)
+        budget.write("a", 1, 20 * GB) {}
+        assertFalse(budget.acquire("c", 1, GB + 1, 20 * GB))
+    }
+
     @Test fun publishSampleClearCacheAndReopen() = runBlocking {
         val sample = File("../app/src/androidTest/assets/video-tap.mp4").readBytes()
         val target = asset.copy(size = sample.size.toLong(), sha256 = sample.toByteString().sha256().hex())

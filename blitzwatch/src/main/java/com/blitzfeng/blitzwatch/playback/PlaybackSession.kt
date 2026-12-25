@@ -372,6 +372,7 @@ internal class PlaybackSession(
             if (selection !== request) return@launch
             if (result == null) return@launch invalidate()
             queue = result
+            offlineOnly = result.round.source == OFFLINE_SOURCE && result.round.origin == null
             loop = settings().loop
             result.modes(settings().shuffle, settings().loop)
             if (startPaused) result.pause()
@@ -558,7 +559,7 @@ internal class PlaybackSession(
 
     fun playOffline() {
         if (offlineIds.isEmpty() || error != PlaybackError.OFFLINE) return
-        queue = PlaybackQueue.start(offlineIds, offlineIds.first(), settings().shuffle, settings().loop, "已离线")
+        queue = PlaybackQueue.start(offlineIds, offlineIds.first(), settings().shuffle, settings().loop, OFFLINE_SOURCE)
         expected = null
         direction = true
         offlineOnly = true

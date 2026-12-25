@@ -48,7 +48,8 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
     private val cache = com.blitzfeng.blitzwatch.playback.PlaybackCache.get(application)
     val offline = com.blitzfeng.blitzwatch.data.library.OfflineRepository(
         viewModelScope, { WatchDatabase.get(application) }, library.state, cache,
-        java.io.File(application.noBackupFilesDir, "offline"), { application.route() != Route.NONE }, cloud::video)
+        java.io.File(application.noBackupFilesDir, "offline"), { application.route() != Route.NONE }, cloud::video,
+        ready = { state.first { it.settings != null && !it.readFailed } })
     val playback = PlaybackSession(application, viewModelScope, library, cloud::video,
         { application.route() != Route.NONE }, {
             val current = state.value
@@ -60,6 +61,11 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
 
     private var observation: Job = observeSettings()
 
+    suspend fun persistQuota(bytes: Long) {
+        repository.setQuota(bytes)
+        offline.adjustQuota(bytes)
+    }
+
     suspend fun persistLimit(limit: com.blitzfeng.blitzwatch.playback.CacheLimit) = repository.setCacheLimit(limit)
 
     private fun observeSettings() = viewModelScope.launch {
@@ -67,8 +73,9 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
             if (error !is IOException) throw error
             current.value = WatchState(current.value.settings ?: WatchSettings(), readFailed = true)
         }.collect {
-            if (current.value.settings == null) {
+            if (current.value.settings == null || current.value.readFailed) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    offline.adjustQuota(it.offlineQuota ?: com.blitzfeng.blitzwatch.playback.quota(cache.carDevice))
                     runCatching { playback.cache.adjust(it.cacheLimit.bytes) }
                 }
             }

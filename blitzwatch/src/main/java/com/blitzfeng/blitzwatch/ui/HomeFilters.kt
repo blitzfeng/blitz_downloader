@@ -11,6 +11,7 @@ internal enum class Panel(val title: String) { AUTHORS("作者"), TAGS("标签�
 
 // 只保存稳定键和输入，不把候选、计数、卡片或版本快照带过重建。
 internal class HomeFilters {
+    var offline by mutableStateOf(false)
     var lists by mutableStateOf(false)
     var listOrder by mutableIntStateOf(0)
     var applied by mutableStateOf(VideoQuery())
@@ -23,6 +24,7 @@ internal class HomeFilters {
         private set
 
     fun open(value: Panel?) {
+        offline = false
         lists = false
         panel = if (panel == value) null else value
         draft = applied
@@ -74,6 +76,7 @@ internal class HomeFilters {
                     putLong("session", session)
                     putBundle("applied", state.applied.bundle())
                     putBundle("draft", state.draft.bundle())
+                    putBoolean("offline", state.offline)
                     putBoolean("lists", state.lists)
                     putInt("listOrder", state.listOrder)
                     putString("panel", state.panel?.name)
@@ -83,6 +86,7 @@ internal class HomeFilters {
             restore = { bundle ->
                 if (bundle.getString("library") != libraryId || bundle.getLong("session") != session) null
                 else HomeFilters().also {
+                    it.offline = bundle.getBoolean("offline")
                     it.lists = bundle.getBoolean("lists")
                     it.listOrder = bundle.getInt("listOrder")
                     it.applied = requireNotNull(bundle.getBundle("applied")).query()

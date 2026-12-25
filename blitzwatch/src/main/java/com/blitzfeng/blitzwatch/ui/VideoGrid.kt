@@ -125,7 +125,7 @@ internal fun VideoGrid(
                     ) {
                         items(current.total) { index ->
                             VideoCard(car, ratio, current[index], revision, covers,
-                                highlighted == current[index]?.videoId, onPlay)
+                                highlighted == current[index]?.videoId, onPlay = onPlay)
                         }
                     }
                 }

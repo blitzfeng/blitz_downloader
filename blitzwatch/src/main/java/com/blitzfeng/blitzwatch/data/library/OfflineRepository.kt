@@ -22,6 +22,7 @@ internal class OfflineRepository(
     root: File,
     private val online: () -> Boolean,
     private val resolve: suspend (HomeRevision, Asset) -> VideoLink,
+    private val ready: suspend () -> Unit = {},
 ) : LocalCopies {
     private val scope = CoroutineScope(owner.coroutineContext + Dispatchers.IO)
     private val disk = OfflineFiles(root)
@@ -44,6 +45,7 @@ internal class OfflineRepository(
 
     init {
         scope.launch {
+            ready()
             library.map { state ->
                 state.revision?.let { Access(it, state.session) }?.takeIf { it.valid(state) }
             }.distinctUntilChanged().collectLatest { access ->
@@ -60,6 +62,115 @@ internal class OfflineRepository(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    fun usage() = disk.usage()
+    fun adjustQuota(bytes: Long) = cache.adjustQuota(bytes) {
+        runCatching { disk.used() }.getOrDefault(Long.MAX_VALUE)
+    }
+    fun space() = cache.space()
+
+    fun cards(access: Access) = dao.cards(access.id).map {
+        if (access.valid(library.value)) it else emptyList()
+    }
+
+    private suspend fun <T> transaction(access: Access, block: suspend () -> T) = withContext(Dispatchers.IO) {
+        db.withTransaction {
+            check(access.valid(library.value) && db.library().find(access.revision.scope)?.revision == access.revision)
+            block().also { check(access.valid(library.value)) }
+        }
+    }
+
+    private suspend fun change(access: Access, block: suspend () -> Unit) {
+        lock.withLock { transaction(access, block) }
+        signal()
+    }
+
+    suspend fun taskCards(access: Access, ids: Set<String>) = transaction(access) {
+        ids.chunked(400).flatMap { dao.taskCards(access.id, it) }.associateBy { it.videoId }
+    }
+
+    suspend fun lists(access: Access) = transaction(access) { db.playlists().active(access.id) }
+
+    suspend fun automatic(access: Access, original: List<Playlist>, selected: Set<String>) = change(access) {
+        val active = db.playlists().active(access.id).associateBy { it.playlistId }
+        for (row in original) {
+            val enabled = row.playlistId in selected
+            if (row.autoOffline == enabled) continue
+            val latest = active.getValue(row.playlistId)
+            check(latest.localId == row.localId && latest.revision == row.revision && latest.epoch == row.epoch)
+            db.playlists().write(latest.copy(autoOffline = enabled, revision = latest.revision + 1))
+        }
+    }
+
+    private suspend fun choices(access: Access, source: Playlist?): List<DownloadChoice> {
+        if (source != null) {
+            val latest = db.playlists().find(access.id, source.playlistId)
+            check(source.localId == access.id && latest?.activeName != null &&
+                latest.revision == source.revision && latest.epoch == source.epoch)
+        }
+        return dao.choices(access.id, source?.playlistId)
+    }
+
+    suspend fun preview(access: Access, source: Playlist?) = transaction(access) {
+        DownloadPreview(access, source, choices(access, source))
+    }
+
+    suspend fun submit(preview: DownloadPreview) = change(preview.access) {
+        val selected = preview.rows.map { it.asset.videoId }.toSet()
+        check(selected.isNotEmpty() && selected.size == preview.rows.size)
+        val latest = choices(preview.access, preview.source).filter { it.asset.videoId in selected }
+        check(latest == preview.rows)
+        for (batch in latest.chunked(400)) {
+            dao.allowBatch(preview.access.id, batch.map { it.asset.videoId })
+            dao.enqueue(batch.map { DownloadTask(it.asset, true) })
+        }
+    }
+
+    suspend fun control(access: Access, rows: List<DownloadTask>, action: TaskAction) = change(access) {
+        val latest = dao.tasks(access.id).associateBy { it.token }
+        val auto = if (action == TaskAction.CANCEL) dao.automatic(access.id).toSet() else emptySet()
+        val changes = mutableListOf<DownloadTask>()
+        for (row in rows) {
+            val task = latest[row.token] ?: continue
+            if (!action.accepts(task.status) || !action.accepts(row.status)) continue
+            val command = when (action) {
+                TaskAction.PAUSE -> OfflineCommand.PAUSE
+                TaskAction.CANCEL -> OfflineCommand.CANCEL
+                else -> OfflineCommand.CONTINUE
+            }
+            val next = task.control(command, task.asset.videoId in auto)
+            if (next == null) dao.drop(task) else changes += next
+        }
+        for (batch in changes.chunked(400)) dao.enqueue(batch)
+    }
+
+    private suspend fun eligible(id: String): Set<String> {
+        val now = System.currentTimeMillis()
+        return dao.ages(id).filter { it.eligible(now) }.mapTo(mutableSetOf()) { it.videoId }
+    }
+
+    suspend fun inactive(access: Access) = transaction(access) { eligible(access.id) }
+
+    suspend fun manage(access: Access, rows: List<OfflineFile>, shortcut: Set<String>, update: Boolean) = change(access) {
+        val files = dao.files(access.id).associateBy { it.asset.videoId }
+        val tasks = dao.tasks(access.id).associateBy { it.asset.videoId }
+        val assets = if (update) dao.assets(access.id).associateBy { it.videoId } else emptyMap()
+        val stale = if (shortcut.isEmpty()) emptySet() else shortcut - eligible(access.id)
+        for (row in rows) {
+            val video = row.asset.videoId
+            check(files[video] == row && video !in stale)
+            val task = tasks[video]
+            if (update) {
+                val asset = assets.getValue(video)
+                check(!asset.sameVersion(row.asset) && (task == null || task.status == CANCELLED))
+                dao.save(DownloadTask(asset, true))
+            } else {
+                dao.exclude(Exclusion(access.id, video))
+                dao.remove(row)
+                if (task != null) dao.drop(task)
             }
         }
     }
@@ -239,7 +350,7 @@ internal class OfflineRepository(
                     db.withTransaction { dao.save(checked(access, task).copy(written = written)) }
                     current.update { state ->
                         val row = state.tasks[asset.videoId]
-                        if (row?.token != task.token) state else state.copy(
+                        if (state.access != access || !access.valid(library.value) || row?.token != task.token) state else state.copy(
                             tasks = state.tasks + (asset.videoId to row.copy(written = written)),
                             partialBytes = state.partialBytes + written - row.written)
                     }
@@ -247,7 +358,7 @@ internal class OfflineRepository(
                 out.fd.sync()
             }
             val film = db.film(access.revision, asset.videoId) ?: throw YieldDownload()
-            val file = OfflineFile(asset, task.token, film.title, film.author, film.publishedAtSec)
+            val file = OfflineFile(asset, task.token, film.title, film.author, film.publishedAtSec, System.currentTimeMillis())
             lock.withLock {
                 checked(access, task)
                 disk.stage(task, file)

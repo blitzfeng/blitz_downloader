@@ -81,10 +81,9 @@ internal fun ClearDuringPlayback(cache: PlaybackCache, close: () -> Unit) {
 }
 
 @Composable
-private fun Usage(space: Space, covers: Long?, car: Boolean) {
-    val offline = LocalOffline.current
+private fun Usage(space: Space, covers: Long?, car: Boolean, offline: OfflineUsage?, limit: Long, promised: Long) {
     val video = space.used
-    val total = if (video != null && covers != null) video + covers + offline.completeBytes + offline.partialBytes + offline.pendingBytes else null
+    val total = if (video != null && covers != null && offline != null) video + covers + offline.complete + offline.partial else null
     val colors = MaterialTheme.colorScheme
     Surface(shape = MaterialTheme.shapes.medium) {
         Column(Modifier.fillMaxWidth().padding(BlitzSpacing.content),
@@ -102,17 +101,21 @@ private fun Usage(space: Space, covers: Long?, car: Boolean) {
                 }
                 Column {
                     Text("本机占用 · ${capacity(total)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("离线视频  ${capacity(offline.completeBytes)}")
-                    Text("未完成下载  ${capacity(offline.partialBytes)}")
+                    Text("离线视频  ${capacity(offline?.complete)}")
+                    Text("未完成下载  ${capacity(offline?.partial)}")
                     Text("播放缓存  ${capacity(video)}", color = colors.primary)
                     Text("封面缓存  ${capacity(covers)}", color = colors.tertiary)
                 }
             }
             HorizontalDivider()
             Text("设备剩余空间  ${capacity(space.available)}")
-            Text("系统预留 ${reserve(car) / GB} GB · 封面上限 256 MB\n离线上限 ${quota(car) / GB} GB",
+            Text("系统预留 ${reserve(car) / GB} GB · 封面上限 256 MB\n离线上限 ${limit / GB} GB",
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            if (space.pending + offline.pendingBytes > 0) Text("待释放 ${capacity(space.pending + offline.pendingBytes)}")
+            Text("所有库合计 · 在途待写 ${capacity(promised)}（未计入占用）", style = MaterialTheme.typography.bodySmall)
+            if (offline != null && offline.complete + offline.partial + promised >= limit) {
+                Text("离线配额已满，请清理或调高上限", color = colors.error)
+            }
+            Text("待释放 ${capacity(offline?.let { space.pending + it.pending })}（已计入占用）")
         }
     }
 }
@@ -120,7 +123,7 @@ private fun Usage(space: Space, covers: Long?, car: Boolean) {
 @Composable
 internal fun CacheScreen(
     cache: PlaybackCache, covers: CoverLoader, car: Boolean, enabled: Boolean,
-    persist: suspend (CacheLimit) -> Unit, back: () -> Unit,
+    persist: suspend (CacheLimit) -> Unit, persistQuota: suspend (Long) -> Unit, back: () -> Unit,
 ) {
     val owner = rememberCoroutineScope()
     var action by remember { mutableStateOf<Action?>(null) }
@@ -128,10 +131,14 @@ internal fun CacheScreen(
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     var space by remember { mutableStateOf<Space?>(null) }
+    val repo = LocalRepository.current
+    var usage by remember { mutableStateOf<OfflineUsage?>(null) }
+    var editing by remember { mutableStateOf(false) }
     var cover by remember { mutableStateOf<Long?>(null) }
     suspend fun refresh() {
-        val (usage, images) = withContext(Dispatchers.IO) { cache.space() to runCatching { covers.diskBytes() }.getOrNull() }
-        space = usage
+        val (snapshot, images) = withContext(Dispatchers.IO) { cache.space() to runCatching { covers.diskBytes() }.getOrNull() }
+        usage = withContext(Dispatchers.IO) { runCatching { repo?.usage() }.getOrNull() }
+        space = snapshot
         cover = images
     }
     LaunchedEffect(cache) {
@@ -172,9 +179,11 @@ internal fun CacheScreen(
             val images = cover ?: 0L
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = BlitzSpacing.content),
                 verticalArrangement = Arrangement.spacedBy(BlitzSpacing.content)) {
-                Usage(current, cover, car)
+                Usage(current, cover, car, usage, cache.offlineLimit(), cache.promised())
                 Surface(shape = MaterialTheme.shapes.medium) {
                     Column {
+                        SettingsRow("离线视频配额", "${cache.offlineLimit() / GB} GB · 调低不会删除已有文件",
+                            enabled = enabled && !busy) { editing = true }
                         val label = CacheLimit.entries.firstOrNull { it.bytes == current.limit }?.label
                         SettingsRow("播放缓存上限", "${label ?: capacity(current.limit)} · 超限时清理最久未用的片段",
                             enabled = enabled && !busy) { choosing = true }
@@ -187,6 +196,32 @@ internal fun CacheScreen(
                     }
                 }
                 result?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            if (editing) {
+                var input by remember { mutableStateOf((cache.offlineLimit() / GB).toString()) }
+                val bytes = parseQuota(input)
+                AlertDialog(onDismissRequest = { editing = false }, title = { Text("调整离线视频配额") },
+                    text = {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            OutlinedTextField(input, { input = it }, label = { Text("正整数（GB）") },
+                                singleLine = true, isError = bytes == null,
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
+                            Text("所有库共用。调低后空间不足的任务将暂停，保留已有文件和断点。")
+                        }
+                    },
+                    dismissButton = { TextButton({ editing = false }) { Text("取消") } },
+                    confirmButton = { TextButton({
+                        editing = false
+                        busy = true
+                        owner.launch {
+                            result = withContext(NonCancellable + Dispatchers.IO) {
+                                runCatching { persistQuota(requireNotNull(bytes)); "配额已保存" }.getOrDefault("保存配额失败")
+                            }
+                            refresh()
+                            busy = false
+                        }
+                    }, enabled = bytes != null) { Text("保存") } })
             }
             if (choosing) WatchSheet("播放缓存上限", { choosing = false }) {
                 Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {

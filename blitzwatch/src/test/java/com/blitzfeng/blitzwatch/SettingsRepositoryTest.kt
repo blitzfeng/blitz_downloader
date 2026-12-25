@@ -69,6 +69,16 @@ class SettingsRepositoryTest {
         }
     }
 
+    @Test fun quotaSurvivesLayoutAndRestart() {
+        withStore {
+            val repo = SettingsRepository(it)
+            assertEquals(null, repo.settings.first().offlineQuota)
+            repo.setQuota(1073741824L)
+            repo.setLayout(LayoutMode.CAR)
+        }
+        withStore { assertEquals(1073741824L, SettingsRepository(it).settings.first().offlineQuota) }
+    }
+
     @Test fun cacheLimitReopens() {
         withStore { assertEquals("3 GB", SettingsRepository(it).settings.first().cacheLimit.label) }
         for (limit in com.blitzfeng.blitzwatch.playback.CacheLimit.entries) {

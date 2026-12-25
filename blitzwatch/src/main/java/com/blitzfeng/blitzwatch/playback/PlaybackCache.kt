@@ -31,7 +31,7 @@ internal fun videoKey(scope: LibraryScope, asset: Asset): String {
     return identity.joinToString("\u0000").encodeUtf8().sha256().hex()
 }
 
-internal data class Space(val used: Long?, val pending: Long, val available: Long, val limit: Long)
+internal data class Space(val used: Long?, val pending: Long, val available: Long?, val limit: Long)
 internal data class Reclaimed(val released: Long, val pending: Long)
 
 internal data class Coverage(val ranges: List<LongRange>, val size: Long) {
@@ -88,6 +88,10 @@ internal class PlaybackCache(
 
     private val offline = OfflineBudget(carDevice)
 
+    @Synchronized fun adjustQuota(bytes: Long, used: () -> Long) = offline.adjust(bytes, used())
+    @Synchronized fun offlineLimit() = offline.limit
+    @Synchronized fun promised() = offline.pending
+
     @Synchronized fun reserveDownload(token: String, missing: Long, used: () -> Long) =
         offline.acquire(token, missing, used(), available() - committed.values.sum())
 
@@ -143,7 +147,9 @@ internal class PlaybackCache(
     private fun Cache.spans() = keys.flatMap { getCachedSpans(it) }
     private fun Cache.pending() = if (deferred.isEmpty()) 0L else spans().filter { it.id in deferred }.sumOf { it.length }
 
-    @Synchronized fun space() = Space(disk?.cacheSpace, disk?.pending() ?: 0, available(), limit)
+    @Synchronized fun space() = runCatching {
+        Space(disk?.cacheSpace, disk?.pending() ?: 0, runCatching { available() }.getOrNull(), limit)
+    }.getOrElse { Space(null, 0, null, limit) }
 
     @Synchronized fun metadataIsPrivate(): Boolean {
         val cache = disk ?: return false
