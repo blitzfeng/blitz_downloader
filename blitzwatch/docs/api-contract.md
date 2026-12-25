@@ -14,7 +14,15 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 
 [连接仓库](../src/main/java/com/blitzfeng/blitzwatch/data/connection/CloudConnectionRepository.kt)的 `restore` 只恢复已保存的 `LibraryScope`。`login` 与 `recheck` 通过服务端身份校验后返回 `ConnectionCheck`。`discover` 取得候选，`verify` 仅验证所选库并返回 `VerifiedConnection`。页面主动保存时才提交，候选和令牌不进入导航参数。重检时若账号 ID 变化或原库消失，不自动替换原库。
 
-[资源读取](../src/main/java/com/blitzfeng/blitzwatch/data/connection/CloudMediaResolver.kt)只允许公开标记和索引。标记单独限制在 16 MiB，索引按已验证的声明长度接收并遵循 v1 的 16 MiB 约束。当前结果只含发布摘要，P1.2 需通过同一可信读取路径取得完整资料，在作用域和版本核对后再提交 Room。未入库前重复测试可能重复传输索引。
+[资源读取](../src/main/java/com/blitzfeng/blitzwatch/data/connection/CloudMediaResolver.kt)只允许公开标记和索引。标记单独限制在 16 MiB，索引按已验证的声明长度接收并遵循 v1 的 16 MiB 约束。P1.2 通过内存一次性交接已验证索引，测试未保存时不提交。显式重测连接仍会读取完整索引，日常更新则先检查标记。
+
+## P1.2 本机视频库
+
+[MediaLibraryRepository](../src/main/java/com/blitzfeng/blitzwatch/data/library/MediaLibraryRepository.kt) 管理连接激活、手动更新、持久化恢复及新增提示。先观察当前库，随后检查更新。未建库的数量为空，已提交空库的数量为零。仅对当前作用域消费一次新增提示，切库后不沿用旧数量。
+
+[LibraryDao](../src/main/java/com/blitzfeng/blitzwatch/data/library/LibraryDao.kt) 使用库内稳定身份定位作品。按下载时间、发布时间或点赞数降序排列，相同值按字符串作品 ID 降序，缺失值在后。分页与完整 ID 序列共用排序。P2 应通过当前有效作用域取得本机库标识，不能以库名或账号输入代替身份。
+
+[差量提交](../src/main/java/com/blitzfeng/blitzwatch/data/library/LibraryImport.kt) 比较稳定键和实际字段，提交前复核库与基准版本。仅完整版本可触发软失效。普通列表请求保持 `refresh=false`，无写权限要求。
 
 ## 标识与版本
 

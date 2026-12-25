@@ -2,7 +2,7 @@
 
 东看看是面向比亚迪汉 EV 竖屏中控和 Android 手机的网盘短视频播放器。OpenList 提供视频，独立的 BlitzWatch Server 同步自建播放列表。**观看进度只保存在本机**，各端独立续播。首页恢复最近一次播放，每张自建列表独立续播。播放历史可在本机查看和清除。
 
-**P1.1 可手动连接 OpenList、验证并保存视频库。** 未联网也能打开首页、设置和 Debug 样片检测。桌面名称“东看看”，应用 ID 为 `com.blitzfeng.blitzwatch`，可与下载器同时安装。两款应用各自依赖 `:core:designsystem` 和 `:core:cloud-contract`。已保存的库尚未导入本机，视频浏览、正式播放、扫码和播放列表同步在后续阶段接入。实车物理旋转和方向盘路由仍待验证。
+**P1.2 可连接 OpenList，建立本机视频库并检查增量更新。** 断网可查看上次成功导入的数量、检查时间和设置，也可用 Debug 样片检测。应用 ID 为 `com.blitzfeng.blitzwatch`，可与下载器同时安装。视频卡片浏览、正式播放、离线原件、扫码和列表同步分期接入。实车物理旋转和方向盘路由仍待验证。
 
 ## 运行与试用
 
@@ -13,6 +13,8 @@
 5. 在设置的「车机控制」调整启动竖屏和方向盘切换。Debug 包长按顶部「设置」标题进入「按键检测」。三项使用同一段无声测试视频，按顶部序号观察切换。详见[检测说明与实车记录表](docs/steering-wheel.md)。
 
 ## 实施入口
+
+[P1.2 本机视频库](../openspec/changes/blitzwatch-local-video-library/proposal.md)的[验收报告与截图](docs/verification/p1.2/README.md)记录了首次建库、同版跳过、差量修改、断网重开和故障回滚。保存后自动建库。点首页“检查更新”手动检查，在设置中可关闭“启动时检查视频库”。
 
 [P1.1 手动连接](../openspec/changes/archive/2026-12-25-blitzwatch-openlist-connection/proposal.md)已通过[工程验收](docs/verification/p1.1/README.md)。支持只读登录、单库自动选择、多库手选、重新检查和换库确认。配置与同步分开显示，真实站点联调仍待进行。
 

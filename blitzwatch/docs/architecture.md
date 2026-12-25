@@ -2,7 +2,7 @@
 
 [模块概览](../README.md) · [产品需求](requirements.md) · [双端 UI](ui.md) · [网盘与同步](sync.md) · [播放与缓存](playback-cache.md) · [验收场景](decisions.md)
 
-当前[工程配置](../../settings.gradle.kts)包含两个应用 `:app` 与 `:blitzwatch`，以及两个公共模块 `:core:designsystem` 与 `:core:cloud-contract`。P0.2 已覆盖本地 v1 字节读取。P1.1 在东看看内部接入 OpenList 授权和只读验证，沿用公共 v1 校验器，凭据与下载器分开。索引入库、配对模块和列表服务按[实施计划](implementation-plan.md)逐步接入。视频库采用本机优先、检查版本、下载完整索引后差量写入 Room 的方案，详见[数据模型和更新流程](data-model.md)。
+当前[工程配置](../../settings.gradle.kts)包含两个应用 `:app` 与 `:blitzwatch`，以及两个公共模块 `:core:designsystem` 与 `:core:cloud-contract`。P0.2 已覆盖本地 v1 字节读取。P1.1 在东看看内部接入 OpenList 授权和只读验证，沿用公共 v1 校验器，凭据与下载器分开。P1.2 起使用东看看独立的 Room 数据库保存已核验的视频资料。配对模块和列表服务按[实施计划](implementation-plan.md)逐步接入。视频库采用本机优先、检查版本、下载完整索引后差量写入 Room 的方案，详见[数据模型和更新流程](data-model.md)。
 
 ## 1. 四项架构决定
 

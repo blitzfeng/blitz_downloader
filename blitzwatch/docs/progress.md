@@ -4,7 +4,8 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 至 P1.1 已归档，P1.2 待实施。
+- **阶段**　P0.1 至 P1.1 已归档，P1.2 已集成并通过工程验收，待归档。P2.1 尚未派发。
+- **P1.2 基线**　`76de90b`。实施会话 `01a2ab3f-5cc8-7462-a2a5-d83bd9604eeb` 使用独立工作树 `b5d1/BlitzDownloader` 和分支 `bw/p1-2-local-library`。
 - **P1.2**　[提案](../../openspec/changes/blitzwatch-local-video-library/proposal.md) · [本机库规范](../../openspec/changes/blitzwatch-local-video-library/specs/blitzwatch-local-video-library/spec.md) · [连接规范调整](../../openspec/changes/blitzwatch-local-video-library/specs/blitzwatch-openlist-connection/spec.md) · [技术设计](../../openspec/changes/blitzwatch-local-video-library/design.md) · [任务](../../openspec/changes/blitzwatch-local-video-library/tasks.md)。覆盖 A17、A41、A42 的资料部分。
 - **P1.1 基线**　`6005f4b`。实施会话 `01a2a7cb-38f1-7f10-9849-bc83700694d4` 使用独立工作树 `4695/BlitzDownloader` 和分支 `bw/p1-1-openlist`。
 - **P1.1**　[提案](../../openspec/changes/archive/2026-12-25-blitzwatch-openlist-connection/proposal.md) · [连接规范](../../openspec/changes/archive/2026-12-25-blitzwatch-openlist-connection/specs/blitzwatch-openlist-connection/spec.md) · [技术设计](../../openspec/changes/archive/2026-12-25-blitzwatch-openlist-connection/design.md) · [任务](../../openspec/changes/archive/2026-12-25-blitzwatch-openlist-connection/tasks.md)。实施任务 **16 / 16**。交付 `71138a6`，详见[验收与双端截图](verification/p1.1/README.md)。覆盖 A17、A25 的连接部分，Room、列表服务和扫码配对分别留给 P1.2、P7、P8。
@@ -26,7 +27,7 @@
 | P0.2 | 公共 v1 协议 | 已归档 | `blitzwatch-cloud-contract` | `01a2a782` / `bw/p0-2-cloud-contract` | `657c8d2` · [验收通过](verification/p0.2/README.md) |
 | P0.3 | 旋转、按键、样片验证 | 已归档 | `blitzwatch-vehicle-playback-probe` | `01a2a7a0` / `bw/p0-3-vehicle-playback` | `93b6ba3` · [工程验收](verification/p0.3/README.md) |
 | P1.1 | OpenList 手动配置 | 已归档 | `blitzwatch-openlist-connection` | `01a2a7cb` / `bw/p1-1-openlist` | `71138a6` · [工程验收](verification/p1.1/README.md) |
-| P1.2 | Room 视频库 | 待实施 | `blitzwatch-local-video-library` | — | — |
+| P1.2 | Room 视频库 | 已集成 | `blitzwatch-local-video-library` | `01a2ab3f` / `bw/p1-2-local-library` | `db3c650` · [工程验收](verification/p1.2/README.md) |
 | P2.1 | 双端首页 | 待规划 | — | — | — |
 | P2.2 | 筛选、搜索与排序 | 待规划 | — | — | — |
 | P3.1 | 取流与重复播放 | 待规划 | — | — | — |
@@ -48,7 +49,7 @@
 | --- | --- | --- | --- |
 | 手机和模拟器 | 日夜截图、布局切换、样片与媒体会话、下载器兼容 | Android 14 模拟器已验证前台按键和控制器。全局分发未送达，实体手机未测 | P0.1、P0.3、P3.2、P8.3 |
 | 2020 款汉 EV · DiLink 3.0 | Android 版本、窗口 dp 和密度、物理旋转、横屏回退、按键来源与去重 | 待实车 | P0.3、P3.2、P8.3 |
-| OpenList 与索引 | 可读库、实际体积、3,000 / 5,000 / 10,000 条下的导入、筛选和断网重启 | 合成站点的登录、选库和索引校验通过，飞行模式重启能恢复授权范围。真实站点、索引入库及规模测试待做 | P1.1、P1.2、P2.2 |
+| OpenList 与索引 | 可读库、实际体积、3,000 / 5,000 / 10,000 条下的导入、筛选和断网重启 | 三档合成数据建库、重开、排序和全量 ID 核对通过。飞行模式重启能恢复授权范围与有效空库。真实站点和组合筛选待测 | P1.1、P1.2、P2.2 |
 | 播放与存储 | 复播流量、预加载、热点切换、断网顺序、完整离线与空间保护 | 未执行 | P4、P6、P8.3 |
 | 独立服务和配对 | 幂等、冲突、回收站、备份恢复、跨端观看点隔离、热点扫码 | 未执行 | P7、P8 |
 
@@ -69,3 +70,5 @@
 | P1.1 派发 | `2408aa7` 归档 P0.3 后，以 `6005f4b` 派发 16 项任务，覆盖网盘身份、选库验证、凭据和双端手动配置 | 独立工作树使用本地合成数据与专用模拟器，主会话复核 6 条需求和 17 个场景 |
 | P1.1 验收 | `71138a6` 已快进集成。双应用构建、473 项 JVM、18 项 Android 仪器测试及跨进程离线恢复通过。下载器 KSP 冲突已用独立输出目录复测 | P1.2 接续索引入库和失败回退，实际部署另行验证 |
 | P1.1 归档 | `5af5591` 同步[正式规范](../../openspec/specs/blitzwatch-openlist-connection/spec.md)并归档，保留 `063a278` 只读目录修复 | 列目录使用 `refresh=false`。已复跑 CloudMediaResolverTest |
+| P1.2 派发 | `76de90b` 派发 16 项任务，验证首次建库、版本检查、差量写入和回滚 | 主会话复核三档规模、离线重开和双端状态，保留真实部署待测项 |
+| P1.2 验收 | `db3c650` 快进集成。16/16 项任务完成，58 项 JVM、24 项设备测试和两阶段跨进程恢复通过，详见[验收报告与截图](verification/p1.2/README.md) | 待归档。P2.1 接入视频卡片和封面 |
