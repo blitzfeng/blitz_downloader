@@ -4,7 +4,8 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 至 P4 已通过工程验收并归档。P5 已通过工程验收并归档。P6.1 尚未派发。分期只构建 Debug，最终收尾时再构建 Release。
+- **阶段**　P0.1 至 P4 已通过工程验收并归档。P5 已通过工程验收并归档。P6.1 已完成规划，待实施。分期只构建 Debug，最终收尾时再构建 Release。
+- **P6.1**　[提案](../../openspec/changes/blitzwatch-offline-downloads/proposal.md) · [离线规范](../../openspec/changes/blitzwatch-offline-downloads/specs/blitzwatch-offline-downloads/spec.md) · [设计](../../openspec/changes/blitzwatch-offline-downloads/design.md) · [任务](../../openspec/changes/blitzwatch-offline-downloads/tasks.md)。覆盖 A08–A10、A13、A16、A25、A27–A29、A33 的本机部分。
 - **P5 基线**　`6f81dec`。实施会话 `01a2ac7c-0284-7f12-9f48-8e6cae95e9a2` 使用独立工作树 `70aa/BlitzDownloader` 和分支 `bw/p5-local-playlists`。
 - **P5**　[提案](../../openspec/changes/archive/2026-12-25-blitzwatch-local-playlists/proposal.md) · [本机列表规范](../../openspec/changes/archive/2026-12-25-blitzwatch-local-playlists/specs/blitzwatch-local-playlists/spec.md) · [设计](../../openspec/changes/archive/2026-12-25-blitzwatch-local-playlists/design.md) · [任务](../../openspec/changes/archive/2026-12-25-blitzwatch-local-playlists/tasks.md)。覆盖 A06、A07、A16、A17、A30、A35–A38 的本机部分。
 - **P4 基线**　`293c9cb`。实施会话 `01a2ac4f-4905-7742-a866-9ea7366ab9fd` 使用独立工作树 `420f/BlitzDownloader` 和分支 `bw/p4-playback-cache`。
@@ -49,7 +50,7 @@
 | P3.3 | 队列、历史与续播 | 已归档 | `blitzwatch-queue-history-resume` | `01a2ac18` / `bw/p3-3-queue-history-resume` | `d05ec8e` · [工程验收](verification/p3.3/README.md) |
 | P4 | 缓存、预取与弱网 | 已归档 | `blitzwatch-playback-cache` | `01a2ac4f` / `bw/p4-playback-cache` | `b240423` · [工程验收](verification/p4/README.md) |
 | P5 | 本机自建列表 | 已归档 | `blitzwatch-local-playlists` | `01a2ac7c` / `bw/p5-local-playlists` | `59eacaf` · [工程验收](verification/p5/README.md) |
-| P6.1 | 离线任务 | 待规划 | — | — | — |
+| P6.1 | 离线任务 | 待实施 | `blitzwatch-offline-downloads` | — | — |
 | P6.2 | 离线管理与空间 | 待规划 | — | — | — |
 | P7.1 | 独立列表服务 | 待规划 | — | — | — |
 | P7.2 | Android 列表同步 | 待规划 | — | — | — |
