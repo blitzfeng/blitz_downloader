@@ -1,0 +1,552 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "path": "/files/watch-api/v1/libraries/demo/access",
+      "headers": {
+        "Authorization": "phone"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "libraryId": "demo",
+        "spaceId": "family",
+        "generation": "00000000-0000-4000-8000-000000000000",
+        "canEdit": true,
+        "head": 0,
+        "backup": {
+          "pending": true,
+          "failed": false,
+          "savedAt": null
+        }
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "path": "/files/watch-api/v1/libraries/demo/snapshot",
+      "headers": {
+        "Authorization": "car"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "libraryId": "demo",
+        "spaceId": "family",
+        "generation": "00000000-0000-4000-8000-000000000000",
+        "cursor": 0,
+        "playlists": []
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/files/watch-api/v1/libraries/demo/operations",
+      "headers": {
+        "Authorization": "phone",
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "generation": "00000000-0000-4000-8000-000000000000",
+        "format": 1,
+        "operationId": "00000000-0000-4000-8000-000000000002",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "baseVersion": null,
+        "kind": "create",
+        "arguments": [
+          {
+            "videoId": "001",
+            "relation": "00000000-0000-4000-8000-000000000002",
+            "ordinal": 0
+          }
+        ],
+        "name": "通勤",
+        "manual": 1
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "operationId": "00000000-0000-4000-8000-000000000002",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "version": 1,
+        "outcome": "applied"
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/files/watch-api/v1/libraries/demo/operations",
+      "headers": {
+        "Authorization": "car",
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "generation": "00000000-0000-4000-8000-000000000000",
+        "format": 1,
+        "operationId": "00000000-0000-4000-8000-000000000003",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "baseVersion": 1,
+        "kind": "append",
+        "arguments": [
+          {
+            "videoId": "X",
+            "relation": "00000000-0000-4000-8000-000000000003",
+            "ordinal": 1
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "operationId": "00000000-0000-4000-8000-000000000003",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "version": 2,
+        "outcome": "applied"
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "path": "/files/watch-api/v1/libraries/demo/changes?generation=00000000-0000-4000-8000-000000000000&after=0&limit=2",
+      "headers": {
+        "Authorization": "phone"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "generation": "00000000-0000-4000-8000-000000000000",
+        "changes": [
+          {
+            "sequence": 1,
+            "playlist": {
+              "deletedAt": null,
+              "manual": 1,
+              "members": [
+                {
+                  "ordinal": 0,
+                  "relation": "00000000-0000-4000-8000-000000000002",
+                  "videoId": "001"
+                }
+              ],
+              "name": "通勤",
+              "playlistId": "00000000-0000-4000-8000-000000000001",
+              "version": 1
+            }
+          },
+          {
+            "sequence": 2,
+            "playlist": {
+              "deletedAt": null,
+              "manual": 1,
+              "members": [
+                {
+                  "ordinal": 0,
+                  "relation": "00000000-0000-4000-8000-000000000002",
+                  "videoId": "001"
+                },
+                {
+                  "ordinal": 1,
+                  "relation": "00000000-0000-4000-8000-000000000003",
+                  "videoId": "X"
+                }
+              ],
+              "name": "通勤",
+              "playlistId": "00000000-0000-4000-8000-000000000001",
+              "version": 2
+            }
+          }
+        ],
+        "next": 2,
+        "hasMore": false
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/files/watch-api/v1/libraries/demo/operations",
+      "headers": {
+        "Authorization": "car",
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "generation": "00000000-0000-4000-8000-000000000000",
+        "format": 1,
+        "operationId": "00000000-0000-4000-8000-000000000004",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "baseVersion": 2,
+        "kind": "rename",
+        "arguments": [],
+        "name": "周末"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "operationId": "00000000-0000-4000-8000-000000000004",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "version": 3,
+        "outcome": "applied"
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/files/watch-api/v1/libraries/demo/operations",
+      "headers": {
+        "Authorization": "phone",
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "generation": "00000000-0000-4000-8000-000000000000",
+        "format": 1,
+        "operationId": "00000000-0000-4000-8000-000000000005",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "baseVersion": 3,
+        "kind": "order",
+        "arguments": [],
+        "manual": 0
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "operationId": "00000000-0000-4000-8000-000000000005",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "version": 4,
+        "outcome": "applied"
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/files/watch-api/v1/libraries/demo/operations",
+      "headers": {
+        "Authorization": "car",
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "generation": "00000000-0000-4000-8000-000000000000",
+        "format": 1,
+        "operationId": "00000000-0000-4000-8000-000000000006",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "baseVersion": 4,
+        "kind": "edit",
+        "arguments": [
+          {
+            "videoId": "001",
+            "relation": "00000000-0000-4000-8000-000000000002",
+            "ordinal": 1
+          },
+          {
+            "videoId": "X",
+            "relation": "00000000-0000-4000-8000-000000000003",
+            "ordinal": 0
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "operationId": "00000000-0000-4000-8000-000000000006",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "version": 5,
+        "outcome": "applied"
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/files/watch-api/v1/libraries/demo/operations",
+      "headers": {
+        "Authorization": "phone",
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "generation": "00000000-0000-4000-8000-000000000000",
+        "format": 1,
+        "operationId": "00000000-0000-4000-8000-000000000007",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "baseVersion": 5,
+        "kind": "clean",
+        "arguments": [
+          {
+            "videoId": "001",
+            "relation": "00000000-0000-4000-8000-000000000002",
+            "ordinal": null
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "operationId": "00000000-0000-4000-8000-000000000007",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "version": 6,
+        "outcome": "applied"
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/files/watch-api/v1/libraries/demo/operations",
+      "headers": {
+        "Authorization": "car",
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "generation": "00000000-0000-4000-8000-000000000000",
+        "format": 1,
+        "operationId": "00000000-0000-4000-8000-000000000008",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "baseVersion": 6,
+        "kind": "undo",
+        "arguments": [
+          {
+            "videoId": "001",
+            "relation": "00000000-0000-4000-8000-000000000008",
+            "ordinal": 1
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "operationId": "00000000-0000-4000-8000-000000000008",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "version": 7,
+        "outcome": "applied"
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/files/watch-api/v1/libraries/demo/operations",
+      "headers": {
+        "Authorization": "phone",
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "generation": "00000000-0000-4000-8000-000000000000",
+        "format": 1,
+        "operationId": "00000000-0000-4000-8000-000000000009",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "baseVersion": 7,
+        "kind": "delete",
+        "arguments": []
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "operationId": "00000000-0000-4000-8000-000000000009",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "version": 8,
+        "outcome": "applied"
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "path": "/files/watch-api/v1/libraries/demo/snapshot",
+      "headers": {
+        "Authorization": "car"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "libraryId": "demo",
+        "spaceId": "family",
+        "generation": "00000000-0000-4000-8000-000000000000",
+        "cursor": 8,
+        "playlists": [
+          {
+            "deletedAt": 1800000000000,
+            "manual": 0,
+            "members": [
+              {
+                "ordinal": 0,
+                "relation": "00000000-0000-4000-8000-000000000003",
+                "videoId": "X"
+              },
+              {
+                "ordinal": 1,
+                "relation": "00000000-0000-4000-8000-000000000008",
+                "videoId": "001"
+              }
+            ],
+            "name": "周末",
+            "playlistId": "00000000-0000-4000-8000-000000000001",
+            "version": 8
+          }
+        ]
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/files/watch-api/v1/libraries/demo/operations",
+      "headers": {
+        "Authorization": "phone",
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "generation": "00000000-0000-4000-8000-000000000000",
+        "format": 1,
+        "operationId": "00000000-0000-4000-8000-000000000010",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "baseVersion": 8,
+        "kind": "restore",
+        "arguments": [],
+        "name": "周末"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "operationId": "00000000-0000-4000-8000-000000000010",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "version": 9,
+        "outcome": "applied"
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/files/watch-api/v1/libraries/demo/operations",
+      "headers": {
+        "Authorization": "car",
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "generation": "00000000-0000-4000-8000-000000000000",
+        "format": 1,
+        "operationId": "00000000-0000-4000-8000-000000000011",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "baseVersion": 9,
+        "kind": "rename",
+        "arguments": [],
+        "name": "周六"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "operationId": "00000000-0000-4000-8000-000000000011",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "version": 10,
+        "outcome": "applied"
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/files/watch-api/v1/libraries/demo/operations",
+      "headers": {
+        "Authorization": "phone",
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "generation": "00000000-0000-4000-8000-000000000000",
+        "format": 1,
+        "operationId": "00000000-0000-4000-8000-000000000012",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "baseVersion": 9,
+        "kind": "rename",
+        "arguments": [],
+        "name": "周日"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "operationId": "00000000-0000-4000-8000-000000000012",
+        "playlistId": "00000000-0000-4000-8000-000000000001",
+        "version": 10,
+        "outcome": "conflict",
+        "conflictId": "00000000-0000-4000-8000-000000000020"
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "path": "/files/watch-api/v1/libraries/demo/snapshot",
+      "headers": {
+        "Authorization": "car"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "libraryId": "demo",
+        "spaceId": "family",
+        "generation": "00000000-0000-4000-8000-000000000000",
+        "cursor": 11,
+        "playlists": [
+          {
+            "deletedAt": null,
+            "manual": 0,
+            "members": [
+              {
+                "ordinal": 0,
+                "relation": "00000000-0000-4000-8000-000000000003",
+                "videoId": "X"
+              },
+              {
+                "ordinal": 1,
+                "relation": "00000000-0000-4000-8000-000000000008",
+                "videoId": "001"
+              }
+            ],
+            "name": "周六",
+            "playlistId": "00000000-0000-4000-8000-000000000001",
+            "version": 10
+          },
+          {
+            "conflictOf": "00000000-0000-4000-8000-000000000001",
+            "deletedAt": null,
+            "manual": 0,
+            "members": [
+              {
+                "ordinal": 0,
+                "relation": "00000000-0000-4000-8000-000000000003",
+                "videoId": "X"
+              },
+              {
+                "ordinal": 1,
+                "relation": "00000000-0000-4000-8000-000000000008",
+                "videoId": "001"
+              }
+            ],
+            "name": "周日（冲突副本 1）",
+            "playlistId": "00000000-0000-4000-8000-000000000020",
+            "version": 1
+          }
+        ]
+      }
+    }
+  }
+]
