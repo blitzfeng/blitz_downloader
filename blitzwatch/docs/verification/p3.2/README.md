@@ -1,8 +1,8 @@
 # 东看看 P3.2 · 播放页交互与媒体控制验收
 
-[实施进度](../../progress.md) · [播放基准](../../ui.md#play) · [方向盘实车表](../../steering-wheel.md) · [控制规范](../../../../openspec/changes/blitzwatch-playback-controls/specs/blitzwatch-playback-controls/spec.md) · [实施验证记录](../../../../openspec/changes/blitzwatch-playback-controls/verification.md)
+[实施进度](../../progress.md) · [播放基准](../../ui.md#play) · [方向盘实车表](../../steering-wheel.md) · [控制规范](../../../../openspec/changes/archive/2026-12-25-blitzwatch-playback-controls/specs/blitzwatch-playback-controls/spec.md) · [实施验证记录](../../../../openspec/changes/archive/2026-12-25-blitzwatch-playback-controls/verification.md)
 
-2026-12-25。P3.1 在 `abbb44b` 归档。独立实施会话从 `87aaebb` 建立工作树 `869e/BlitzDownloader` 与分支 `bw/p3-2-playback-controls`，交付 `5d63ef2`。主会话审查后快进集成至本地 `master`。P3.2 工程验收通过，待归档。
+2026-12-25。P3.1 在 `abbb44b` 归档。独立实施会话从 `87aaebb` 建立工作树 `869e/BlitzDownloader` 与分支 `bw/p3-2-playback-controls`，交付 `5d63ef2`。主会话审查后快进集成至本地 `master`。P3.2 工程验收通过，已于 2026-12-25 归档。
 
 ## 主会话审查
 

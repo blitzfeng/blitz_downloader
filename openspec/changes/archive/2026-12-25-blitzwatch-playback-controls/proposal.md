@@ -23,4 +23,4 @@ P3.1 已能从筛选结果连播，但驾驶位左下操作、手机单手定位
 
 ## Impact
 
-涉及 `:blitzwatch` 主源集播放界面、设置、播放器与媒体会话、测试及 UI 规范。按[实施计划](../../../blitzwatch/docs/implementation-plan.md)覆盖 A14、A15、A21、A24、A34 的播放部分。保持下载器、签名、网盘、Room 和服务端协议不变。仅构建 Debug。
+涉及 `:blitzwatch` 主源集播放界面、设置、播放器与媒体会话、测试及 UI 规范。按[实施计划](../../../../blitzwatch/docs/implementation-plan.md)覆盖 A14、A15、A21、A24、A34 的播放部分。保持下载器、签名、网盘、Room 和服务端协议不变。仅构建 Debug。

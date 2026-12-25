@@ -2,7 +2,7 @@
 
 ## Context
 
-P3.1 已有 PlaybackSession、PlaybackQueue、TextureView、前台生命周期与 ExoPlayer 焦点处理。P0.3 诊断使用独立样片。对照[播放页](../../../blitzwatch/docs/ui.md#play)、[需求](../../../blitzwatch/docs/requirements.md)与[方控记录](../../../blitzwatch/docs/steering-wheel.md)。模拟器曾出现应用会话活跃但系统未指定媒体按钮目标的情况。
+P3.1 已有 PlaybackSession、PlaybackQueue、TextureView、前台生命周期与 ExoPlayer 焦点处理。P0.3 诊断使用独立样片。对照[播放页](../../../../blitzwatch/docs/ui.md#play)、[需求](../../../../blitzwatch/docs/requirements.md)与[方控记录](../../../../blitzwatch/docs/steering-wheel.md)。模拟器曾出现应用会话活跃但系统未指定媒体按钮目标的情况。
 
 ## Goals / Non-Goals
 

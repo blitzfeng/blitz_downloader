@@ -18,7 +18,7 @@
 
 ## 实施入口
 
-[P3.2 播放页交互与媒体控制](../openspec/changes/blitzwatch-playback-controls/proposal.md)的[验收报告与截图](docs/verification/p3.2/README.md)记录双端定位、自动隐藏、画面模式、媒体按键和焦点恢复。
+[P3.2 播放页交互与媒体控制](../openspec/changes/archive/2026-12-25-blitzwatch-playback-controls/proposal.md)的[验收报告与截图](docs/verification/p3.2/README.md)记录双端定位、自动隐藏、画面模式、媒体按键和焦点恢复。
 
 [P3.1 正式视频播放](../openspec/changes/archive/2026-12-25-blitzwatch-video-playback/proposal.md)的[验收报告与截图](docs/verification/p3.1/README.md)记录双端点播、循环与前后台恢复。在线播放会复用有效取流地址，重复播放仍可能消耗流量。
 
