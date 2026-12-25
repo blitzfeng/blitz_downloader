@@ -16,6 +16,13 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 
 [资源读取](../src/main/java/com/blitzfeng/blitzwatch/data/connection/CloudMediaResolver.kt)只允许公开标记和索引。标记单独限制在 16 MiB，索引按已验证的声明长度接收并遵循 v1 的 16 MiB 约束。P1.2 通过内存一次性交接已验证索引，测试未保存时不提交。显式重测连接仍会读取完整索引，日常更新则先检查标记。
 
+## P3.3 队列、历史与续播
+
+- [播放队列](../src/main/java/com/blitzfeng/blitzwatch/playback/PlaybackQueue.kt)保存来源排列及实际轮序。随机点播先播选中的作品，中途切换随机只重排剩余部分。继续播放按当前授权库、稳定作品 ID 和视频内容引用恢复，保留片内毫秒位置和原遍次，按最新全局上限在本遍结束时决策。
+- [观看存储](../src/main/java/com/blitzfeng/blitzwatch/data/library/ViewingStore.kt)按提交顺序处理已确认观看和清除请求。写入核对活动会话及库。页面退出后允许已受理的最后一个检查点完成，旧回调不能重建已清除的数据。[数据库事务](../src/main/java/com/blitzfeng/blitzwatch/data/library/ViewingDao.kt)保证队列替换与历史更新一致。
+- 首页和冷启动共用最近实际播放的队列。默认冷启动停在首页，开启后播放中记录自动接续，手动暂停记录仍暂停，已结束记录允许从本轮首项重新播放。无法验证作品身份时不依据序号改播其他作品。
+- 前台出首帧且实际播放才记已看，清历史保留已看，另勾选可同时清续播。观看点、已看与历史均不进入上传或列表同步。
+
 ## P3.2 交互、会话与音频
 
 - [手势处理](../src/main/java/com/blitzfeng/blitzwatch/ui/PlaybackInput.kt)在按下时记录当前播放实例、遍次和位置。方向锁定后，画面横滑按相对位移计算，进度条按绝对位置计算。横滑一屏取片长与 120 秒中较短者。只在有效操作完成时提交一次，手势取消、换遍、换片、退后台或原播放器释放后丢弃旧操作。
@@ -24,7 +31,7 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 
 ## P3.1 在线播放
 
-- [播放会话](../src/main/java/com/blitzfeng/blitzwatch/playback/PlaybackSession.kt)从点击时的授权范围、库版本和已应用查询获得完整有序 ID，交给[队列](../src/main/java/com/blitzfeng/blitzwatch/playback/PlaybackQueue.kt)按点击项定位。每遍结束只决策一次，手动切片跳过剩余遍数。退出释放播放器和会话，当前阶段不写观看历史。
+- [播放会话](../src/main/java/com/blitzfeng/blitzwatch/playback/PlaybackSession.kt)从点击时的授权范围、库版本和已应用查询获得完整有序 ID，交给[队列](../src/main/java/com/blitzfeng/blitzwatch/playback/PlaybackQueue.kt)按点击项定位。每遍结束只决策一次，手动切片跳过剩余遍数。退出释放播放器和会话。P3.3 起按上述规则记录观看。
 - 连接仓库按当前作品的 v1 视频引用请求 `/api/fs/get`。检查签名地址的源、代理前缀和文件路径。[媒体读取](../src/main/java/com/blitzfeng/blitzwatch/data/connection/VideoStream.kt)不携带账号令牌，不跟随重定向。按请求范围校验 206 响应。服务端忽略 Range 返回完整 200 时校验长度并跳过前缀，可能额外消耗流量。
 - [Media3 数据源](../src/main/java/com/blitzfeng/blitzwatch/playback/VideoDataSource.kt)流式交付视频。在线每遍至多自动重试两次，签名失效重取至多一次并计入总预算。正常重播可复用播放器和有效签名，P4 再验证首遍完整缓存后的流量复用。下文的历史、离线和预取规则为后续目标。
 
@@ -116,4 +123,4 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 | 空间不足、校验失败、播放中清理 | 明确受影响任务和可释放空间，旧文件继续可用。车机离线上限与预留默认 30 / 10 GB，手机为 10 / 5 GB | A08、A12、A13、A25、A33 |
 | 服务离线、拒绝授权、冲突 | 保留本机结果，区分等待重试、重新授权和查看副本。身份未确认前不提交 | A07、A17、A35、A40 |
 
-工作包变更输入、返回、幂等性或错误处理时，在此记录兼容方案、调用方和回归场景。已看判定、清历史对已看的影响、服务 HTTP 结构和配对消息格式仍由对应阶段细化。
+工作包变更输入、返回、幂等性或错误处理时，在此记录兼容方案、调用方和回归场景。服务 HTTP 结构和配对消息格式仍由对应阶段细化。
