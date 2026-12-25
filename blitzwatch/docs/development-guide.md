@@ -59,7 +59,7 @@ P0.3 审查时已协调最小扩展 `:core:designsystem` 的设置行及全局 U
 
 ## P1.2 派发内容
 
-`blitzwatch-local-video-library` 按[任务清单](../../openspec/changes/blitzwatch-local-video-library/tasks.md)实施。仅限东看看模块代码、测试、构建、Room schema、必要版本目录与交接材料。使用合成账号、回环站点和专用模拟器。主会话核对差量实际写入、旧响应隔离、断网重开和三档规模数据。P2 的封面网格与筛选页面留到后续派发。
+`blitzwatch-local-video-library` 按[任务清单](../../openspec/changes/archive/2026-12-25-blitzwatch-local-video-library/tasks.md)实施。仅限东看看模块代码、测试、构建、Room schema、必要版本目录与交接材料。使用合成账号、回环站点和专用模拟器。主会话核对差量实际写入、旧响应隔离、断网重开和三档规模数据。P2 的封面网格与筛选页面留到后续派发。
 
 ## P1.1 派发内容
 

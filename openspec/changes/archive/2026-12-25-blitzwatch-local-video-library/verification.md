@@ -1,6 +1,6 @@
 # 东看看 P1.2 本机视频库实施验证
 
-基线 `76de90b528a4e5114a3299f5baab5615b139813c`，独立分支 `bw/p1-2-local-library`。仅变更东看看模块及本变更任务与验证记录。无下载器模块依赖。Room 2.6.1、KSP 沿用版本目录，导出 [WatchDatabase v1](../../../blitzwatch/schemas/com.blitzfeng.blitzwatch.data.library.WatchDatabase/1.json)。六张表仅存作用域、版本、统计与公开展示资料。授权仍走原 Keystore 存储，媒体只存公开相对路径和内容标识。
+基线 `76de90b528a4e5114a3299f5baab5615b139813c`，独立分支 `bw/p1-2-local-library`。仅变更东看看模块及本变更任务与验证记录。无下载器模块依赖。Room 2.6.1、KSP 沿用版本目录，导出 [WatchDatabase v1](../../../../blitzwatch/schemas/com.blitzfeng.blitzwatch.data.library.WatchDatabase/1.json)。六张表仅存作用域、版本、统计与公开展示资料。授权仍走原 Keystore 存储，媒体只存公开相对路径和内容标识。
 
 ## 环境与复测
 

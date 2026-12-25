@@ -2,7 +2,7 @@
 
 ## Context
 
-[P1.1](../../../blitzwatch/docs/api-contract.md) 保留加密连接并能校验索引。现有展示样例是 2,172 字节的混合索引。沿用[数据库方案 B](../../../blitzwatch/docs/data-model.md)和[容量约束](../../../blitzwatch/docs/catalog-capacity.md)，检查新版后下载完整索引，在设备上差量提交。只读列目录沿用修复 `063a278` 的 `refresh=false`。
+[P1.1](../../../../blitzwatch/docs/api-contract.md) 保留加密连接并能校验索引。现有展示样例是 2,172 字节的混合索引。沿用[数据库方案 B](../../../../blitzwatch/docs/data-model.md)和[容量约束](../../../../blitzwatch/docs/catalog-capacity.md)，检查新版后下载完整索引，在设备上差量提交。只读列目录沿用修复 `063a278` 的 `refresh=false`。
 
 ## Goals / Non-Goals
 

@@ -1,8 +1,8 @@
 # 东看看 P1.2 · 本机视频库与增量更新验收
 
-[进度](../../progress.md) · [本机库设计](../../data-model.md) · [OpenSpec](../../../../openspec/changes/blitzwatch-local-video-library/proposal.md) · [独立会话记录、两轮数据与复测命令](../../../../openspec/changes/blitzwatch-local-video-library/verification.md)
+[进度](../../progress.md) · [本机库设计](../../data-model.md) · [OpenSpec](../../../../openspec/changes/archive/2026-12-25-blitzwatch-local-video-library/proposal.md) · [独立会话记录、两轮数据与复测命令](../../../../openspec/changes/archive/2026-12-25-blitzwatch-local-video-library/verification.md)
 
-2026-12-25。实施基线 `76de90b`，分支 `bw/p1-2-local-library` 交付 `db3c650`，已快进集成本地 `master`。工程验收通过，变更保留为活动状态。验收范围限 A17、A41、A42 的资料部分。
+2026-12-25。实施基线 `76de90b`，分支 `bw/p1-2-local-library` 交付 `db3c650`，已快进集成本地 `master`。工程验收通过，已于 2026-12-25 归档。验收范围限 A17、A41、A42 的资料部分。
 
 ## 主会话复核
 

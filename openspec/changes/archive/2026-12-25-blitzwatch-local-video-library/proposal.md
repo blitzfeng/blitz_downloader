@@ -23,4 +23,4 @@ P1.1 能验证网盘并保存连接，但每次验证后的索引随即释放。
 
 ## Impact
 
-仅修改 `:blitzwatch` 及必要的依赖声明。复用只读连接和公共 v1 接口，不调整下载器、网页、云端格式或 16 MiB 索引上限。覆盖[实施计划](../../../blitzwatch/docs/implementation-plan.md)的 P1.2 和 [A17、A41、A42](../../../blitzwatch/docs/decisions.md) 的资料部分。封面网格、筛选交互、播放队列、离线原件和列表同步另行实施。
+仅修改 `:blitzwatch` 及必要的依赖声明。复用只读连接和公共 v1 接口，不调整下载器、网页、云端格式或 16 MiB 索引上限。覆盖[实施计划](../../../../blitzwatch/docs/implementation-plan.md)的 P1.2 和 [A17、A41、A42](../../../../blitzwatch/docs/decisions.md) 的资料部分。封面网格、筛选交互、播放队列、离线原件和列表同步另行实施。

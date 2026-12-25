@@ -14,7 +14,7 @@
 
 ## 实施入口
 
-[P1.2 本机视频库](../openspec/changes/blitzwatch-local-video-library/proposal.md)的[验收报告与截图](docs/verification/p1.2/README.md)记录了首次建库、同版跳过、差量修改、断网重开和故障回滚。保存后自动建库。点首页“检查更新”手动检查，在设置中可关闭“启动时检查视频库”。
+[P1.2 本机视频库](../openspec/changes/archive/2026-12-25-blitzwatch-local-video-library/proposal.md)的[验收报告与截图](docs/verification/p1.2/README.md)记录了首次建库、同版跳过、差量修改、断网重开和故障回滚。保存后自动建库。点首页“检查更新”手动检查，在设置中可关闭“启动时检查视频库”。
 
 [P1.1 手动连接](../openspec/changes/archive/2026-12-25-blitzwatch-openlist-connection/proposal.md)已通过[工程验收](docs/verification/p1.1/README.md)。支持只读登录、单库自动选择、多库手选、重新检查和换库确认。配置与同步分开显示，真实站点联调仍待进行。
 
