@@ -16,6 +16,12 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 
 [资源读取](../src/main/java/com/blitzfeng/blitzwatch/data/connection/CloudMediaResolver.kt)只允许公开标记和索引。标记单独限制在 16 MiB，索引按已验证的声明长度接收并遵循 v1 的 16 MiB 约束。P1.2 通过内存一次性交接已验证索引，测试未保存时不提交。显式重测连接仍会读取完整索引，日常更新则先检查标记。
 
+## P3.1 在线播放
+
+- [播放会话](../src/main/java/com/blitzfeng/blitzwatch/playback/PlaybackSession.kt)从点击时的授权范围、库版本和已应用查询获得完整有序 ID，交给[队列](../src/main/java/com/blitzfeng/blitzwatch/playback/PlaybackQueue.kt)按点击项定位。每遍结束只决策一次，手动切片跳过剩余遍数。退出释放播放器和会话，当前阶段不写观看历史。
+- 连接仓库按当前作品的 v1 视频引用请求 `/api/fs/get`。检查签名地址的源、代理前缀和文件路径。[媒体读取](../src/main/java/com/blitzfeng/blitzwatch/data/connection/VideoStream.kt)不携带账号令牌，不跟随重定向。按请求范围校验 206 响应。服务端忽略 Range 返回完整 200 时校验长度并跳过前缀，可能额外消耗流量。
+- [Media3 数据源](../src/main/java/com/blitzfeng/blitzwatch/playback/VideoDataSource.kt)流式交付视频。在线每遍至多自动重试两次，签名失效重取至多一次并计入总预算。正常重播可复用播放器和有效签名，P4 再验证首遍完整缓存后的流量复用。下文的历史、离线和预取规则为后续目标。
+
 ## P2.2 筛选、搜索与排序
 
 - [VideoQuery](../src/main/java/com/blitzfeng/blitzwatch/data/library/VideoQuery.kt) 描述作者稳定键、标签集合和匹配模式、关键词、点赞、收藏、已看三态与排序。类别之间取交集。作品关键词去除首尾空白，按字面子串匹配 v1 的 `title` 或作者名，不匹配 AI 摘要。条件只作用于本机库。
