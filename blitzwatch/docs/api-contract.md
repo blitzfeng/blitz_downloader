@@ -16,6 +16,13 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 
 [资源读取](../src/main/java/com/blitzfeng/blitzwatch/data/connection/CloudMediaResolver.kt)只允许公开标记和索引。标记单独限制在 16 MiB，索引按已验证的声明长度接收并遵循 v1 的 16 MiB 约束。P1.2 通过内存一次性交接已验证索引，测试未保存时不提交。显式重测连接仍会读取完整索引，日常更新则先检查标记。
 
+## P2.2 筛选、搜索与排序
+
+- [VideoQuery](../src/main/java/com/blitzfeng/blitzwatch/data/library/VideoQuery.kt) 描述作者稳定键、标签集合和匹配模式、关键词、点赞、收藏、已看三态与排序。类别之间取交集。作品关键词去除首尾空白，按字面子串匹配 v1 的 `title` 或作者名，不匹配 AI 摘要。条件只作用于本机库。
+- [查询接口](../src/main/java/com/blitzfeng/blitzwatch/data/library/HomeWindow.kt)按当前库和已提交版本查询。`preview` 提供组合数量，`candidates` 排除自身类别后统计候选，`window` 返回结果总数、位置与分页投影，`orderedIds` 按需取得完整有序 ID。旧版本不可用时返回空引用，成功但无匹配时返回零或空集合。
+- 快捷搜索以当前查询去除关键词后的有效作者原名为建议。去重、排除空项，同名展示编号不参与检索。选择具体作者仍按稳定键过滤。
+- [偏好](../src/main/java/com/blitzfeng/blitzwatch/data/SettingsRepository.kt)在本设备保存首页排序。缺失或无效时回退最近下载。观看状态仅读取本机记录，不修改网盘点赞、收藏或列表。
+
 ## P2.1 首页与封面
 
 - [首页查询](../src/main/java/com/blitzfeng/blitzwatch/data/library/HomeWindow.kt)以作用域、库标识、发布版本与资料摘要等确认同一批结果。当前只查询全部有效作品，按下载时间和字符串作品 ID 降序，每页 48 条，窗口最多三页。按作品 ID 恢复位置，缺失时限制到有效索引范围。
