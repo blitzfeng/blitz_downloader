@@ -35,6 +35,8 @@ P3.1 已完成[播放任务](../../openspec/changes/archive/2026-12-25-blitzwatc
 
 P4 已完成[缓存任务](../../openspec/changes/archive/2026-12-25-blitzwatch-playback-cache/tasks.md)，见[流量验收方案](playback-cache.md)。使用合成媒体、受限回环站点和指定模拟器，分别核算分遍媒体字节、预加载、拖动、断网重开和清理。P6 接入正式离线文件与混合队列联调。
 
+P5 按[本机列表任务](../../openspec/changes/blitzwatch-local-playlists/tasks.md)实施。P5 负责 Room v4、列表编辑和待提交记录。最近实际播放目标和各表观看点保留在本机，服务确认前不启动回收站计时。
+
 P2.2 按[筛选任务](../../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/tasks.md)推进。对照车机作者侧栏和手机标签弹层，验证组合计数、离线排序、已看隔离、换库和完整 ID 序列。有 Room 变化时保留旧 schema，验证升级。仅用合成库和指定模拟器。
 
 从 P2.1 起，每阶段仅构建 Debug，禁用会连带打 Release 包的聚合命令。Release 统一到最终收尾。两款应用的 Debug 和 Release 对应复用下载器现有签名。可用 `:app:signingReport :blitzwatch:signingReport` 核对证书，只记录指纹比对结果。P1.2 旧 Debug 包证书不同，不能直接覆盖安装，需先妥善保存重要本机数据。
