@@ -191,6 +191,63 @@ internal class CachePlaybackTest {
         assertTrue(cache.write(keys[i], site.movies[i].size, cache.epoch, 0, 0, site.clips[i], length))
     }
 
+    @Test fun p5RemovedWithCacheCopyAndOnlineExhaustion() {
+        settings = settings.copy(loop = true)
+        val files = mutableMapOf<String, LocalCopy>()
+        val copies = object : LocalCopies {
+            override suspend fun find(revision: HomeRevision, id: String) = files[id]
+            override suspend fun ids(revision: HomeRevision) = files.keys.toList()
+        }
+        render(listOf(16000, 17000, 18000, 19000), copies)
+        val lists = library.playlists(revision, library.state.value.session)
+        seed(3)
+        seed(1)
+        val file = File(dir.parentFile, "p5-copy.mp4")
+        file.writeBytes(site.clips[2])
+        val film = runBlocking { fixture.db.film(revision, "02")!! }
+        files["02"] = LocalCopy(film, file)
+        runBlocking {
+            lists.create("出发", listOf("03", "02", "00", "01"))
+            lists.create("已失效", listOf("03"))
+            fixture.apply(Sample(2, 2, cover = false, movies = site.movies), site.scope)
+        }
+        ui { library.activate(site.scope, false) }
+        compose.waitUntil(10000) { library.state.value.revision?.sequence == 2L }
+        network = Route.NONE
+        click("播放列表")
+        click("出发")
+        click("播放全部")
+        frame(2)
+        runBlocking {
+            session.flush()
+            val point = fixture.db.viewing().point(revision.localId)!!
+            assertEquals("02", point.videoId)
+            assertEquals(point.videoId, fixture.db.viewing().point(revision.localId, point.origin!!.purpose)!!.videoId)
+        }
+        ui { move(true) }
+        frame(1)
+        assertTrue(site.paths.isEmpty())
+        compose.onNodeWithContentDescription("返回首页").performClick()
+        network = Route.OTHER
+        click("播放列表")
+        click("已失效")
+        click("播放全部")
+        waitFor { error == PlaybackError.OFFLINE }
+        compose.onNodeWithText("当前列表暂无可播放的视频").assertIsDisplayed()
+        Thread.sleep(500)
+        ui { assertFalse(playing); assertEquals("03", turn?.id) }
+        assertTrue(site.paths.isEmpty())
+        compose.onNodeWithContentDescription("返回首页").performClick()
+        click("管理")
+        click("清理失效视频")
+        click("确认清理")
+        compose.waitUntilExactlyOneExists(hasText("0 条 · 待同步"), 10000)
+        val rows = runBlocking { fixture.db.playlists().observe(revision.localId).first() }
+        assertEquals(4, rows.single { it.name == "出发" }.count)
+        assertTrue(coverage(3).complete)
+        file.delete()
+    }
+
     @Test fun offlineCandidatesAndRecovery() {
         val files = mutableMapOf<String, LocalCopy>()
         val local = object : LocalCopies {

@@ -39,6 +39,8 @@ internal class MediaLibraryRepository(
     private val current = MutableStateFlow(LibraryState())
     val state = current.asStateFlow()
     val viewing = ViewingStore(database) { current.value }
+    fun playlists(revision: HomeRevision, session: Long) =
+        PlaylistRepository(database, revision, session) { current.value }
     private var pending: Job? = null
     @Volatile private var generation = 0L
 

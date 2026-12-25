@@ -11,6 +11,8 @@ internal enum class Panel(val title: String) { AUTHORS("作者"), TAGS("标签�
 
 // 只保存稳定键和输入，不把候选、计数、卡片或版本快照带过重建。
 internal class HomeFilters {
+    var lists by mutableStateOf(false)
+    var listOrder by mutableIntStateOf(0)
     var applied by mutableStateOf(VideoQuery())
         private set
     var draft by mutableStateOf(VideoQuery())
@@ -21,6 +23,7 @@ internal class HomeFilters {
         private set
 
     fun open(value: Panel?) {
+        lists = false
         panel = if (panel == value) null else value
         draft = applied
         input = if (panel == Panel.SEARCH) applied.keyword else ""
@@ -45,6 +48,9 @@ internal class HomeFilters {
 
     companion object {
         private fun VideoQuery.bundle() = Bundle().apply {
+            putString("playlist", playlist)
+            putBoolean("manual", manual)
+            putString("order", order.name)
             putString("author", author)
             putStringArrayList("tags", ArrayList(tags))
             putBoolean("any", anyTag)
@@ -58,6 +64,7 @@ internal class HomeFilters {
             getString("author"), TagKeys(getStringArrayList("tags").orEmpty()), getBoolean("any"),
             getString("keyword").orEmpty(), getBoolean("liked"), getBoolean("collected"),
             Watched.valueOf(requireNotNull(getString("watched"))),
+            VideoOrder.valueOf(requireNotNull(getString("order"))), getString("playlist"), getBoolean("manual"),
         )
 
         fun saver(libraryId: String?, session: Long) = Saver<HomeFilters, Bundle>(
@@ -67,6 +74,8 @@ internal class HomeFilters {
                     putLong("session", session)
                     putBundle("applied", state.applied.bundle())
                     putBundle("draft", state.draft.bundle())
+                    putBoolean("lists", state.lists)
+                    putInt("listOrder", state.listOrder)
                     putString("panel", state.panel?.name)
                     putString("input", state.input)
                 }
@@ -74,6 +83,8 @@ internal class HomeFilters {
             restore = { bundle ->
                 if (bundle.getString("library") != libraryId || bundle.getLong("session") != session) null
                 else HomeFilters().also {
+                    it.lists = bundle.getBoolean("lists")
+                    it.listOrder = bundle.getInt("listOrder")
                     it.applied = requireNotNull(bundle.getBundle("applied")).query()
                     it.draft = requireNotNull(bundle.getBundle("draft")).query()
                     it.panel = bundle.getString("panel")?.let(Panel::valueOf)

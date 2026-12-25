@@ -175,7 +175,9 @@ internal fun WatchNavigation(
             }
             androidx.activity.compose.BackHandler(onBack = exit)
             PlaybackScreen(playback, display.car, state, onCount, exit, library.viewing, covers, local.revision,
-                onShuffle, onLoop) {
+                onShuffle, onLoop, if (local.loginRequired) null else local.revision?.let {
+                    remember(library, it, local.session) { library.playlists(it, local.session) }
+                }) {
                 exit()
                 configure()
             }

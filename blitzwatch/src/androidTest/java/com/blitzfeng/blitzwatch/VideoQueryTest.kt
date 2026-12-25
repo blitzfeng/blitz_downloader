@@ -15,6 +15,7 @@ import org.junit.Test
 internal class VideoQueryTest {
     @Test fun migratePopulatedV1AndReopenWithoutLosingCatalog() = migrate(1)
     @Test fun migratePopulatedV2AndKeepWatched() = migrate(2)
+    @Test fun migratePopulatedV3AndKeepRound() = migrate(3)
 
     private fun migrate(version: Int) = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -44,7 +45,12 @@ internal class VideoQueryTest {
                 db.execSQL("INSERT INTO video_tags VALUES('old','001','t')")
                 db.execSQL("INSERT INTO media_assets VALUES('old','001','cover','cover.jpg','image',123)")
                 db.execSQL("INSERT INTO media_assets VALUES('old','001','video','clip.mp4','video',456)")
-                if (version == 2) db.execSQL("INSERT INTO watched_videos VALUES('old','001')")
+                if (version >= 2) db.execSQL("INSERT INTO watched_videos VALUES('old','001')")
+                if (version == 3) {
+                    db.execSQL("INSERT INTO play_history VALUES(1,'old','001',100,8000)")
+                    db.execSQL("INSERT INTO playback_progress VALUES('old','recent','r','作者',0,'001','video',456,0,1,2,8000,'PAUSED',100)")
+                    db.execSQL("INSERT INTO playback_queue_items VALUES('old','recent',0,'001','001')")
+                }
                 db.version = version
             }
             repeat(2) {
@@ -54,13 +60,21 @@ internal class VideoQueryTest {
                     assertTrue(base.complete)
                     val revision = HomeRevision(demo, "old", 17, "v17", "digest", 1)
                     assertEquals(revision, base.library!!.revision)
-                    assertEquals(3, db.openHelper.readableDatabase.version)
+                    assertEquals(4, db.openHelper.readableDatabase.version)
+                    assertTrue(db.playlists().pending("old").isEmpty())
                     val query = VideoQuery(author = "a", liked = true, collected = true,
                         watched = if (version == 1) Watched.UNSEEN else Watched.SEEN).toggle("t")
                     assertEquals(listOf("001"), db.orderedIds(revision, query))
                     assertEquals(Cover("cover.jpg", "image", 123), db.window(revision, 0)!![0]!!.cover)
                     assertEquals(if (version == 1) 0 else 1, db.preview(revision, query.copy(watched = Watched.SEEN)))
-                    assertNull(db.viewing().point("old"))
+                    if (version < 3) assertNull(db.viewing().point("old")) else {
+                        val point = db.viewing().point("old")!!
+                        assertNull(point.origin)
+                        assertEquals(2L, point.pass)
+                        assertEquals(8000L, point.positionMs)
+                        assertEquals(listOf("001"), db.round(point)!!.ids)
+                        assertEquals(8000L, db.viewing().last("old")!!.positionMs)
+                    }
                 } finally {
                     db.close()
                 }

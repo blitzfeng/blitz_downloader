@@ -106,8 +106,9 @@ internal class PlaybackSession(
         } else position
         val point = PlaybackPoint(asset.localId, RECENT, activeRound.key, activeRound.source, activeRound.shuffled,
             source.id, asset.sha256, asset.size, source.index, activeRound.ids.size, source.pass,
-            safePosition, intent, System.currentTimeMillis())
-        val result = library.viewing.record(token, request.session, point, activeRound)
+            safePosition, intent, System.currentTimeMillis(), activeRound.origin)
+        val result = library.viewing.record(token, request.session, point, activeRound,
+            localCopy = local?.film?.asset == asset)
         owner.launch {
             val saved = runCatching { result.await() }.getOrDefault(false)
             if (writer === token) saveFailed = !saved
@@ -572,7 +573,7 @@ internal class PlaybackSession(
         val current = queue ?: return null
         val id = current.turn.id
         if (id !in rejected) canPlay(request, id)?.let { return it }
-        if (online() && !offlineOnly) return null
+        if (online() && !offlineOnly && current.round.origin == null) return null
         rejected += id
         val order = current.round
         for (candidate in current.candidates(direction)) {
@@ -613,7 +614,7 @@ internal class PlaybackSession(
                 ensureActive()
                 if (!authorized(request)) return@launch invalidate()
                 if (item == null) {
-                    if (online() && !offlineOnly) return@launch failPlayback(PlaybackError.RESOURCE)
+                    if (online() && !offlineOnly && round?.origin == null) return@launch failPlayback(PlaybackError.RESOURCE)
                     val revision = library.state.value.revision ?: return@launch invalidate()
                     offlineIds = copies.ids(revision).distinct().filter { copyFor(revision, it, null) != null }
                     return@launch failPlayback(PlaybackError.OFFLINE)

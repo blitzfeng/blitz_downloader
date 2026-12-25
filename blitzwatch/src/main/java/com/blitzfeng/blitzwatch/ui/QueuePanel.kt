@@ -36,18 +36,23 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WatchSheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    // 弹层使用独立窗口，沿用宿主的字号缩放。
+    val scale = LocalDensity.current.fontScale
     ModalBottomSheet(
         onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = BlitzSpacing.content)
-            .padding(bottom = BlitzSpacing.content)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold)
-                IconButton(close) { Icon(painterResource(R.drawable.ic_close), "关闭$title") }
+        val density = androidx.compose.ui.unit.Density(LocalDensity.current.density, scale)
+        CompositionLocalProvider(LocalDensity provides density) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = BlitzSpacing.content)
+                .padding(bottom = BlitzSpacing.content)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold)
+                    IconButton(close) { Icon(painterResource(R.drawable.ic_close), "关闭$title") }
+                }
+                content()
             }
-            content()
         }
     }
 }
@@ -112,8 +117,13 @@ internal fun videoCard(store: ViewingStore, revision: HomeRevision, id: String):
 
 @Composable
 internal fun Thumbnail(card: HomeVideo?, revision: HomeRevision, covers: CoverLoader) {
-    val image by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, card?.cover, revision) {
-        value = card?.cover?.let { covers.load(revision, it)?.asImageBitmap() }
+    Thumbnail(card?.cover, revision, covers)
+}
+
+@Composable
+internal fun Thumbnail(cover: Cover?, revision: HomeRevision, covers: CoverLoader) {
+    val image by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, cover, revision) {
+        value = cover?.let { covers.load(revision, it)?.asImageBitmap() }
     }
     Box(Modifier.size(38.dp, 50.dp).clip(MaterialTheme.shapes.small)
         .background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
@@ -138,7 +148,7 @@ private fun location(source: String, index: Int, size: Int) = "$source · 第 ${
 @Composable
 internal fun QueuePanel(
     revision: HomeRevision, store: ViewingStore, covers: CoverLoader, round: Round, index: Int,
-    close: () -> Unit, jump: (String) -> Unit,
+    close: () -> Unit, jump: (String) -> Unit, save: (() -> Unit)? = null,
 ) {
     WatchSheet("播放队列", close) {
         Text(location(round.source, index, round.ids.size), Modifier.padding(vertical = BlitzSpacing.inline),
@@ -147,7 +157,7 @@ internal fun QueuePanel(
         LaunchedEffect(index) {
             if (list.layoutInfo.visibleItemsInfo.none { it.index == index }) list.scrollToItem(index)
         }
-        LazyColumn(Modifier.fillMaxWidth().testTag("queue-list"), state = list) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, false).testTag("queue-list"), state = list) {
             items(round.ids.size, key = { round.ids[it] }) { i ->
                 val id = round.ids[i]
                 val item by videoCard(store, revision, id)
@@ -166,11 +176,12 @@ internal fun QueuePanel(
                         else Text((i + 1).toString(), style = MaterialTheme.typography.labelMedium, maxLines = 1)
                     }
                     Thumbnail(card, revision, covers)
-                    ItemLabel(card?.description?.ifBlank { "暂无描述" } ?: if (item == null) "读取中" else "作品已失效",
+                    ItemLabel(card?.description?.ifBlank { "暂无描述" } ?: if (item == null) "读取中" else "作品资料不可用",
                         card?.author.orEmpty(), Modifier.weight(1f))
                 }
             }
         }
+        if (save != null) TextButton(save) { Text("加入播放列表") }
     }
 }
 

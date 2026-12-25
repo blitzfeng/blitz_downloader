@@ -33,28 +33,31 @@ internal val Watched.title get() = when (this) {
 }
 
 @Composable
-internal fun OrderMenu(order: VideoOrder, enabled: Boolean, label: Boolean, select: (VideoOrder) -> Unit) {
+internal fun OrderMenu(order: VideoOrder, enabled: Boolean, label: Boolean, select: (VideoOrder) -> Unit,
+    manual: Boolean? = null, reset: () -> Unit = {}) {
+    val title = if (manual == true) "列表顺序" else order.title
     var expanded by remember { mutableStateOf(false) }
     Box {
         Row(
             Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                 .clickable(enabled = enabled, role = Role.Button) { expanded = true }
-                .semantics { stateDescription = order.title },
+                .semantics { stateDescription = title },
             horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.inline, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(painterResource(R.drawable.ic_sort), "排序", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (label) Text(order.title, style = MaterialTheme.typography.bodyMedium,
+            if (label) Text(title, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         DropdownMenu(expanded, { expanded = false }, shape = MaterialTheme.shapes.extraSmall,
             containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+            if (manual != null) DropdownMenuItem({ Text("列表顺序") }, { expanded = false; reset() })
             VideoOrder.entries.forEach { choice ->
                 DropdownMenuItem(
                     text = { Text(choice.title) },
                     onClick = { expanded = false; select(choice) },
-                    modifier = Modifier.semantics { selected = order == choice },
-                    trailingIcon = { if (choice == order) Icon(painterResource(R.drawable.ic_check), null) },
+                    modifier = Modifier.semantics { selected = manual != true && order == choice },
+                    trailingIcon = { if (manual != true && choice == order) Icon(painterResource(R.drawable.ic_check), null) },
                 )
             }
         }

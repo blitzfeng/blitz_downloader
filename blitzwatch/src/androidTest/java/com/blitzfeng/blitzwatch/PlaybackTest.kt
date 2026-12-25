@@ -105,7 +105,7 @@ internal class PlaybackTest {
                 DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size) then
                     DeviceConfigurationOverride.FontScale(if (size.width == 320.dp) 1.6f else 1f)) {
                     WatchTheme(dark) {
-                        val frame = if (size.width == 360.dp) Modifier.systemBarsPadding() else Modifier
+                        val frame = if (size.width == 360.dp || p5Mode) Modifier.systemBarsPadding() else Modifier
                         Surface(frame.fillMaxSize()) {
                             WatchNavigation(WatchState(settings), DisplayMode(carOverride || size.width >= 600.dp, dark),
                                 {}, {}, false, {}, {}, {}, connection = connection, library = repository,
@@ -305,6 +305,309 @@ internal class PlaybackTest {
         File(compose.activity.cacheDir, "p33-$name.png").outputStream().use {
             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
         }
+    }
+
+    private var p5Mode = false
+    private fun p5(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("p5Screens") != "true") return
+        compose.waitForIdle()
+        Thread.sleep(400)
+        val bitmap = if (name.startsWith("720-") || name.startsWith("1024-") || name == "narrow-car")
+            compose.onRoot().captureToImage().asAndroidBitmap()
+        else InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        File(compose.activity.cacheDir, "p5-$name.png").outputStream().use {
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    private fun p5Click(label: String) {
+        val match = hasText(label) and hasClickAction()
+        waitFor(match)
+        compose.onNode(match).performClick()
+    }
+
+    private fun p5Render(): PlaylistRepository {
+        p5Mode = true
+        pictures = (0..11).map { landscape(it) }.associateBy { it.reference() }
+        settings = WatchSettings(playCount = PlayCount.unlimited, autoHide = false)
+        render()
+        val state = repository.state.value
+        return repository.playlists(state.revision!!, state.session)
+    }
+
+    private fun p5Name(value: String) {
+        waitFor(hasTestTag("playlist-name"))
+        compose.onNodeWithTag("playlist-name").performTextReplacement(value)
+    }
+
+    @Test fun p5LayoutsAndFilteredCreation() {
+        val lists = p5Render()
+        p5Click("作者")
+        val author = hasAnyAncestor(hasTestTag("filter-panel")) and hasText("远山") and hasClickAction()
+        waitFor(author)
+        compose.onNode(author).performClick()
+        waitFor(hasTestTag("result-count") and hasText("3"))
+        p5Click("播放列表")
+        waitFor(hasText("还没有播放列表"))
+        p5Click("新建播放列表")
+        p5Name("周末出发")
+        p5Click("加入全部筛选结果（3 条）")
+        p5("create")
+        p5Click("创建")
+        waitFor(hasText("播放全部"))
+        val row = runBlocking { lists.observe().first().single() }
+        val order = listOf("011", "07", "03")
+        assertEquals(order, runBlocking { lists.members(row.playlistId, row.revision).map { it.videoId } })
+        runBlocking {
+            lists.create("海边散步", listOf("01", "02"))
+            lists.create("晚风收藏", listOf("04", "05"))
+        }
+        p5Click("管理")
+        p5Click("排序 / 移除")
+        waitFor(hasTestTag("remove-03"))
+        control("上移第2项").performClick()
+        compose.onNodeWithTag("remove-07").performClick()
+        p5("edit")
+        p5Click("取消")
+        assertEquals(order, runBlocking { lists.members(row.playlistId, row.revision).map { it.videoId } })
+        p5Click("管理")
+        p5Click("排序 / 移除")
+        waitFor(hasTestTag("remove-03"))
+        control("上移第2项").performClick()
+        compose.onNodeWithTag("remove-07").performClick()
+        p5Click("保存顺序")
+        p5Click("撤销移除")
+        waitFor(hasText("3 条 · 待同步"))
+        control("关闭管理播放列表").performClick()
+        waitFor(hasTestTag("home-grid"))
+        for ((w, h) in listOf(360 to 800, 720 to 1100, 1024 to 600, 320 to 640)) {
+            for (night in listOf(true, false)) {
+                ui { size = DpSize(w.dp, h.dp); dark = night }
+                p5Click("播放列表")
+                waitFor(hasTestTag("playlists"))
+                p5("$w-" + if (night) "dark" else "light")
+                if (w >= 600) control("收起").performClick() else control("关闭我的播放列表").performClick()
+                compose.waitUntilDoesNotExist(hasTestTag("playlists"), 5000)
+            }
+        }
+        ui { carOverride = true }
+        p5Click("播放列表")
+        waitFor(hasTestTag("playlists"))
+        p5("narrow-car")
+        control("收起").performClick()
+        p5Click("管理")
+        waitFor(hasText("重命名"))
+        p5("large-manage")
+    }
+
+    @Test fun p5ManageAndOrder() {
+        val lists = p5Render()
+        val a = runBlocking { lists.create("旅程") }
+        val b = runBlocking { lists.create("夕阳") }
+        p5Click("播放列表")
+        p5Click("最近播放")
+        p5Click("最近创建")
+        waitFor(hasTestTag("playlists"))
+        p5Click("最近创建")
+        p5Click("手动排序")
+        p5Click("调整列表顺序")
+        control("上移第2项").performClick()
+        p5Click("保存顺序")
+        waitFor(hasTestTag("playlists"))
+        assertEquals(listOf(b, a), runBlocking { lists.observe().first().map { it.playlistId } })
+        p5Click("旅程")
+        p5Click("管理")
+        p5Click("重命名")
+        p5Name("春日")
+        p5Click("保存")
+        waitFor(hasText("春日"))
+        p5Click("管理")
+        p5Click("添加视频")
+        waitFor(hasTestTag("add-011"))
+        compose.onNodeWithTag("add-011").performClick()
+        compose.onNodeWithTag("add-010").performClick()
+        p5Click("加入（2）")
+        waitFor(hasTestTag("result-count") and hasText("2"))
+        p5Click("播放全部")
+        frame("011")
+        assertEquals(listOf("011", "010"), ui { round!!.ids })
+        control("返回首页").performClick()
+        p5Click("全部")
+        p5Click("山海来信 · 9")
+        frame("09")
+        canvas.performTouchInput { doubleClick() }
+        waitFor(hasText("已加入「春日」"))
+        val shown = SystemClock.elapsedRealtime()
+        compose.waitUntilDoesNotExist(hasText("撤销"), 8000)
+        assertTrue(SystemClock.elapsedRealtime() - shown in 3500L..6500L)
+        assertTrue(ui { wantsPlay })
+        assertEquals(setOf(a), runBlocking { lists.assignment("09").relations.keys })
+    }
+
+    @Test fun p5ResumeAndFilteredSources() {
+        val lists = p5Render()
+        val ids = listOf("00", "01", "02", "03")
+        val a = runBlocking { lists.create("甲表", ids) }
+        val b = runBlocking { lists.create("乙表", ids.reversed()) }
+        fun whole(key: String) = runBlocking {
+            session.flush()
+            fixture.db.viewing().point(lists.revision.localId, "playlist/$key")
+        }
+        p5Click("播放列表")
+        p5Click("甲表")
+        p5Click("山海来信 · 1")
+        frame("01", 2)
+        ui { toggle(); assertTrue(seek(input, 700)) }
+        control("返回首页").performClick()
+        waitFor(hasTestTag("playlist-resume"))
+        val first = whole(a)!!
+        assertEquals(2L, first.pass)
+        assertEquals(700L, first.positionMs)
+        p5Click("播放列表")
+        p5Click("乙表")
+        p5Click("山海来信 · 1")
+        frame("01")
+        ui { toggle(); assertTrue(seek(input, 350)) }
+        control("返回首页").performClick()
+        waitFor(hasTestTag("playlist-resume"))
+        assertEquals(350L, whole(b)!!.positionMs)
+        p5Click("播放列表")
+        p5Click("甲表")
+        waitFor(hasTestTag("playlist-resume"))
+        for (type in listOf("作者", "标签", "搜索")) {
+            when (type) {
+                "作者" -> {
+                    p5Click(type)
+                    val match = hasAnyAncestor(hasTestTag("filter-panel")) and hasText("远山") and hasClickAction()
+                    waitFor(match)
+                    compose.onNode(match).performClick()
+                }
+                "标签" -> { p5Click(type); p5Click("自然"); p5Click("查看 2 条") }
+                else -> {
+                    control(type).performClick()
+                    waitFor(hasTestTag("filter-input"))
+                    compose.onNodeWithTag("filter-input").performTextReplacement("来信 · 3")
+                    p5Click("查看 1 条")
+                }
+            }
+            p5Click("播放筛选结果")
+            frame(if (type == "标签") "01" else "03")
+            control("返回首页").performClick()
+            waitFor(hasTestTag("resume"))
+            assertEquals(Origin(a, 0, true), point()!!.origin)
+            assertEquals(first, whole(a))
+            assertEquals(a, runBlocking { lists.observe().first().single { it.recent }.playlistId })
+            p5Click("返回整表")
+        }
+        ui { settings = settings.copy(playCount = PlayCount(1)) }
+        compose.onNodeWithTag("playlist-resume").performClick()
+        frame("01", 2)
+        frame("02")
+        ui { toggle() }
+        control("列表").performClick()
+        waitFor(hasTestTag("queue-01") and isEnabled())
+        compose.onNodeWithTag("queue-01").performClick()
+        await { frame && turn?.id == "01" && !playing }
+        control("播放").performClick()
+        frame("01")
+        control("返回首页").performClick()
+        waitFor(hasTestTag("playlist-resume"))
+        runBlocking { lists.save(a, 1, listOf("03", "00")) }
+        compose.onNodeWithTag("playlist-resume").performClick()
+        frame("03")
+        assertEquals(listOf("03", "00"), ui { round!!.ids })
+        control("返回首页").performClick()
+        waitFor(hasTestTag("playlist-resume"))
+        runBlocking { lists.save(a, 2, emptyList()) }
+        compose.onNodeWithTag("playlist-resume").performClick()
+        waitFor(hasText("没有后续作品，请重新选择"))
+        assertFalse(ui { active })
+        compose.onNodeWithTag("resume").performClick()
+        frame("03")
+        assertEquals(listOf("03", "00"), ui { round!!.ids })
+    }
+
+    @Test fun p5QuickChangeAfterCutAndRecycle() {
+        val lists = p5Render()
+        val a = runBlocking { lists.create("周末出发", listOf("01", "02")) }
+        val b = runBlocking { lists.create("海边散步", listOf("011")) }
+        p5Click("播放列表")
+        p5Click("周末出发")
+        p5Click("播放全部")
+        frame("01")
+        control("返回首页").performClick()
+        waitFor(hasTestTag("resume"))
+        p5Click("播放列表")
+        p5Click("海边散步")
+        waitFor(hasText("播放全部"))
+        p5Click("全部")
+        p5Click("山海来信 · 11")
+        frame("011")
+        val queue = ui { round }
+        canvas.performTouchInput { doubleClick() }
+        waitFor(hasText("已加入「周末出发」"))
+        p5("quick")
+        ui { move(true) }
+        await { frame && turn?.id != "011" }
+        p5Click("更改")
+        waitFor(hasText("更改播放列表"))
+        p5("change")
+        p5Click("海边散步")
+        waitFor(hasText("已保存在本机 · 待同步"))
+        assertEquals(setOf(b), runBlocking { lists.assignment("011").relations.keys })
+        val next = ui { turn!!.id }
+        canvas.performTouchInput { doubleClick() }
+        waitFor(hasText("撤销"))
+        ui { move(false) }
+        frame("011")
+        p5Click("撤销")
+        waitFor(hasText("已撤销"))
+        assertTrue(runBlocking { lists.assignment(next).relations.isEmpty() })
+        assertSame(queue, ui { round })
+        assertTrue(ui { wantsPlay })
+        canvas.performTouchInput { longClick() }
+        p5Click("周末出发")
+        p5Click("取消")
+        assertEquals(setOf(b), runBlocking { lists.assignment("011").relations.keys })
+        control("更多操作").performClick()
+        p5Click("加入播放列表")
+        p5Click("周末出发")
+        p5Click("保存")
+        waitFor(hasText("已保存在本机 · 待同步"))
+        assertEquals(setOf(a, b), runBlocking { lists.assignment("011").relations.keys })
+        canvas.performTouchInput { doubleClick() }
+        waitFor(hasText("已在「周末出发」中"))
+        compose.onNodeWithText("撤销").assertDoesNotExist()
+        control("返回首页").performClick()
+        waitFor(hasTestTag("resume"))
+        p5Click("播放列表")
+        p5Click("周末出发")
+        p5Click("管理")
+        p5Click("删除列表")
+        p5Click("确认删除")
+        waitFor(hasText("回收站"))
+        p5("trash")
+        control("关闭回收站").performClick()
+        waitFor(hasTestTag("resume"))
+        val saved = point()!!
+        compose.onNodeWithTag("resume").performClick()
+        await { frame && playing && turn?.id == saved.videoId && turn!!.pass >= saved.pass }
+        canvas.performTouchInput { doubleClick() }
+        waitFor(hasText("加入播放列表"))
+        p5Click("新建播放列表")
+        p5Name("周末出发")
+        p5Click("创建并加入")
+        waitFor(hasText("已保存在本机 · 待同步"))
+        control("返回首页").performClick()
+        p5Click("播放列表")
+        p5Click("回收站")
+        p5Click("恢复")
+        p5Click("确认恢复")
+        waitFor(hasText("名称已存在，请改名"))
+        p5Name("重拾周末")
+        p5Click("确认恢复")
+        waitFor(hasText("重拾周末"))
+        assertEquals(a, runBlocking { lists.observe().first().single { it.name == "重拾周末" }.playlistId })
     }
 
     @Test fun queueDetailsBothLayoutsAndHistoryClearing() {
@@ -804,7 +1107,11 @@ internal class PlaybackTest {
         filtered(3)
         frame("03")
         canvas.performTouchInput { doubleClick() }
+        waitFor(hasText("加入播放列表"))
+        control("关闭加入播放列表").performClick()
         canvas.performTouchInput { longClick() }
+        waitFor(hasText("加入播放列表"))
+        control("关闭加入播放列表").performClick()
         Thread.sleep(500)
         assertTrue(ui { wantsPlay })
         control("每条播放次数，无限").performClick()

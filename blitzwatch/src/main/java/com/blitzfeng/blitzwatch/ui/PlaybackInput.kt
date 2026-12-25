@@ -37,6 +37,8 @@ internal class PlaybackInput(private val scope: CoroutineScope) {
     var preview by mutableStateOf<Preview?>(null)
         private set
     private var pending: Job? = null
+    var save: (Boolean) -> Unit = {}
+    private var firstToken: Any? = null
     private var secondTap = false
     private var multiple = false
 
@@ -81,6 +83,15 @@ internal class PlaybackInput(private val scope: CoroutineScope) {
                 preview = Preview(token, range, target)
             }
             if (absolute) previewAt(down.position.x)
+            var held = false
+            val timeoutMs = viewConfiguration.longPressTimeoutMillis
+            val hold = if (absolute) null else scope.launch {
+                delay(timeoutMs)
+                if (session.accepts(token) && !multiple) {
+                    held = true
+                    save(false)
+                }
+            }
             try {
                 while (session.accepts(token)) {
                     val change = awaitPointerEvent().changes.singleOrNull() ?: break
@@ -88,13 +99,18 @@ internal class PlaybackInput(private val scope: CoroutineScope) {
                     val delta = change.position - down.position
                     val axis = lock.update(delta.x, delta.y)
                     change.consume()
+                    if (held) break
+                    if (axis == Axis.HORIZONTAL || axis == Axis.VERTICAL) hold?.cancel()
                     if (absolute || axis == Axis.HORIZONTAL) previewAt(change.position.x)
                     if (change.pressed) continue
                     when {
                         absolute || axis == Axis.HORIZONTAL ->
                             preview?.let { session.seek(it.token, it.target) }
                         axis == Axis.VERTICAL -> lock.step(delta.y, threshold)?.let(session::move)
-                        !secondTap && change.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis -> {
+                        change.uptimeMillis - down.uptimeMillis >= timeoutMs -> save(false)
+                        secondTap -> if (token === firstToken) save(true)
+                        else -> {
+                            firstToken = token
                             val timeout = viewConfiguration.doubleTapTimeoutMillis
                             // 已经抬手的单击允许在双击等待期内自然换遍，拖动仍严格绑定原遍次。
                             val engine = session.player
@@ -110,6 +126,7 @@ internal class PlaybackInput(private val scope: CoroutineScope) {
                     break
                 }
             } finally {
+                hold?.cancel()
                 if (preview?.token === token) preview = null
             }
         }

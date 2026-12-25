@@ -91,7 +91,11 @@ internal fun HomeScreen(
     LaunchedEffect(car) {
         if (car && filters.draft != filters.applied) filters.apply(filters.applied, close = false)
     }
-    val query = filters.applied.copy(order = order)
+    val query = if (filters.applied.playlist == null) filters.applied.copy(order = order) else filters.applied
+    val lists = if (repository != null && covers != null && library.revision != null && !library.loginRequired)
+        rememberPlaylistHome(repository, library.revision, library.session, covers, filters, onPlay) else null
+    val selected = lists?.active?.find { it.playlistId == query.playlist }
+    val showLists = lists != null && filters.lists
     val position = rememberSaveable(query, saver = HomePosition.saver(libraryId, library.session, query)) { HomePosition() }
     // 本次返回可以定位暂停预览。再次进入首页时只认库中仍存在的续播点。
     val highlighted = returned ?: recentId
@@ -110,7 +114,7 @@ internal fun HomeScreen(
     }
     val revision = library.revision
     val populated = (library.count ?: 0) > 0 && revision != null
-    val enabled = populated && repository != null
+    val enabled = !library.loginRequired && ((populated && repository != null) || lists != null)
     val watched by produceState<Int?>(null, libraryId, repository) {
         if (repository != null && libraryId != null) {
             repository.viewing.watchedCount(libraryId).collect { value = it }
@@ -126,17 +130,22 @@ internal fun HomeScreen(
         key(watchedKey) { choices(repository, revision, if (!car && panel == Panel.TAGS) filters.draft else query, Facet.TAG) }
     } else null
     val results: @Composable () -> Unit = {
-        if (!locating) key(watched.takeIf { query.watched != Watched.ANY }) {
+        if (!locating) key(watched.takeIf { query.watched != Watched.ANY }, selected?.revision) {
             LibraryContent(car, cloud, onConfigure, library, refresh, repository, covers, position,
-                filters, query, authors?.getOrNull().orEmpty(), tags?.getOrNull().orEmpty(), onOrder, highlighted, onPlay)
+                filters, query, authors?.getOrNull().orEmpty(), tags?.getOrNull().orEmpty(), onOrder, highlighted, onPlay,
+                lists, selected)
         }
     }
     val panelContent: @Composable () -> Unit = {
-        if (panel != null && repository != null && revision != null) {
+        if (lists != null && showLists) {
+            if (car || lists.page == null) PlaylistPanel(lists, car, query)
+        } else if (panel != null && repository != null && revision != null) {
             FilterPanel(car, filters, panel, repository, revision, authors, tags)
         }
     }
-    BackHandler(car && panel != null) { filters.open(null) }
+    if (lists != null) PlaylistEditor(lists, query)
+    BackHandler(query.playlist != null && panel == null && !showLists) { filters.apply(VideoQuery()) }
+    BackHandler(car && (panel != null || showLists)) { filters.open(null) }
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(
@@ -170,12 +179,12 @@ internal fun HomeScreen(
                     val sideBySide = maxWidth >= 536.dp && maxWidth >= 440.dp * LocalDensity.current.fontScale
                     val panelWidth = (maxWidth * 0.38f).coerceIn(212.dp, 288.dp)
                     Row(Modifier.fillMaxSize()) {
-                        if (sideBySide && panel != null) {
+                        if (sideBySide && (panel != null || showLists)) {
                             Box(Modifier.width(panelWidth)) { panelContent() }
                         }
                         Box(Modifier.weight(1f)) { results() }
                     }
-                    if (!sideBySide && panel != null) {
+                    if (!sideBySide && (panel != null || showLists)) {
                         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { panelContent() }
                     }
                 }
@@ -238,11 +247,21 @@ private fun NavigationItem(
     modifier: Modifier = Modifier,
     onSettings: (() -> Unit)? = null,
 ) {
-    val active = (item == Destination.All || item.panel != null) && item.panel == filters.panel
+    val active = when {
+        filters.lists -> item == Destination.Playlists
+        filters.panel != null -> filters.panel == item.panel
+        filters.applied.playlist != null -> item == Destination.Playlists
+        else -> item == Destination.All
+    }
     val onClick: (() -> Unit)? = when {
         item == Destination.Settings -> onSettings
         !enabled -> null
         item == Destination.All -> ({ filters.apply(VideoQuery()) })
+        item == Destination.Playlists -> ({
+            val open = !filters.lists
+            filters.open(null)
+            filters.lists = open
+        })
         item.panel != null -> ({ filters.open(item.panel) })
         else -> null
     }
@@ -321,6 +340,7 @@ private fun LibraryContent(
     filters: HomeFilters, query: VideoQuery, authors: List<Candidate>, tags: List<Candidate>,
     onOrder: (VideoOrder) -> Unit,
     highlighted: String?, onPlay: ((Selection) -> Unit)?,
+    lists: PlaylistHome?, selected: PlaylistSummary?,
 ) {
     val revision = library.revision
     val enabled = revision != null && revision.total > 0 && repository != null
@@ -340,7 +360,8 @@ private fun LibraryContent(
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "短视频", Modifier.semantics { heading() },
+                        selected?.name ?: "短视频", Modifier.semantics { heading() },
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = if (large) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                     )
@@ -354,13 +375,17 @@ private fun LibraryContent(
                         )
                     }
                 }
-                OrderMenu(query.order, enabled, showSortLabel, onOrder)
+                if (selected == null) OrderMenu(query.order, enabled, showSortLabel, onOrder)
+                else OrderMenu(query.order, enabled, showSortLabel, {
+                    filters.apply(query.copy(order = it, manual = false), close = false)
+                }, query.manual) { filters.apply(query.copy(manual = true), close = false) }
                 if (!car) {
                     IconButton(onClick = { filters.open(Panel.SEARCH) }, enabled = enabled) {
                         Icon(painterResource(R.drawable.ic_search), "搜索")
                     }
                 }
             }
+            if (lists != null && selected != null) PlaylistActions(lists, selected, query)
             if (enabled) Conditions(filters, authors, tags)
             if (revision != null && revision.total > 0 && library.problem != null) {
                 Text("检查失败，已保留本机资料 · " + library.problem.hint,
@@ -372,11 +397,13 @@ private fun LibraryContent(
                 onRefresh = { if (cloud.saved != null && !library.busy) refresh() },
                 modifier = Modifier.weight(1f),
             ) {
-                if (revision != null && revision.total > 0 && repository != null && covers != null) {
+                if (revision != null && (revision.total > 0 || selected != null) && repository != null && covers != null) {
                     VideoGrid(car, revision, repository, covers, position, query, highlighted,
                         onPlay?.let { play -> { id -> play(Selection(revision, library.session, query, id)) } }
                     ) { count = it }
-                    if (count == 0) NoMatches { filters.apply(VideoQuery(), close = false) }
+                    if (count == 0 && selected != null && !query.filtered) {
+                        Text(if (selected.count == 0) "列表为空，请在管理中添加视频" else "暂无可用资料，请在管理中查看成员")
+                    } else if (count == 0) NoMatches { filters.apply(VideoQuery(playlist = query.playlist), close = false) }
                 } else {
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                         LibraryStatus(car, cloud, onConfigure, library, refresh,

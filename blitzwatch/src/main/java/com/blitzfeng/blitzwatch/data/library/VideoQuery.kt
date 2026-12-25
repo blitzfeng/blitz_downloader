@@ -22,7 +22,11 @@ internal data class VideoQuery(
     val collected: Boolean = false,
     val watched: Watched = Watched.ANY,
     val order: VideoOrder = VideoOrder.DOWNLOADED,
+    val playlist: String? = null,
+    val manual: Boolean = true,
 ) {
+    val filtered get() = author != null || tags.isNotEmpty() || keyword.isNotBlank() ||
+        liked || collected || watched != Watched.ANY || (playlist != null && !manual)
     fun toggle(key: String) = copy(tags = TagKeys(if (key in tags) tags - key else tags + key))
     fun without(facet: Facet) = when (facet) {
         Facet.AUTHOR -> copy(author = null)
@@ -37,9 +41,17 @@ internal data class Candidate(val key: String, val name: String, val count: Int)
 internal class VideoSql(private val id: String, query: VideoQuery) {
     private val args = mutableListOf<Any>(id)
     private val column = query.order.column
-    private val order = "ORDER BY v.$column DESC, v.videoId DESC"
+    private val value = if (query.playlist != null && query.manual) "-i.ordinal" else "v.$column"
+    private val order = "ORDER BY $value DESC, v.videoId DESC"
     private val from = buildString {
-        append("FROM videos v JOIN authors a USING(localId, authorKey) WHERE v.localId = ? AND v.available = 1")
+        append("FROM videos v JOIN authors a USING(localId, authorKey)")
+        if (query.playlist != null) append(" JOIN playlist_items i USING(localId, videoId)")
+        append(" WHERE v.localId = ? AND v.available = 1")
+        query.playlist?.let {
+            append(" AND i.playlistId = ? AND i.ordinal IS NOT NULL")
+            append(" AND EXISTS (SELECT 1 FROM playlists p WHERE p.localId=i.localId AND p.playlistId=i.playlistId AND p.activeName IS NOT NULL)")
+            args.add(it)
+        }
         query.author?.let {
             append(" AND v.authorKey = ?")
             args.add(it)
@@ -85,14 +97,14 @@ internal class VideoSql(private val id: String, query: VideoQuery) {
     fun cards(offset: Int, limit: Int) = bind("""
         SELECT p.*, c.path AS cover_path, c.sha256 AS cover_sha256, c.size AS cover_size
         FROM (SELECT v.localId, v.videoId, a.name AS author, v.title AS description,
-              v.publishedAtSec, v.downloadedAtMs, v.diggCount $from $order LIMIT ? OFFSET ?) p
+              v.publishedAtSec, $value AS sortKey $from $order LIMIT ? OFFSET ?) p
         LEFT JOIN media_assets c ON c.localId = p.localId AND c.videoId = p.videoId AND c.role = 'cover'
-        ORDER BY p.$column DESC, p.videoId DESC
+        ORDER BY p.sortKey DESC, p.videoId DESC
     """, limit, offset)
 
     // 旧系统不依赖窗口函数。IS 让空值同样能按字符串 ID 分出先后。
     fun rank(video: String) = bind("""
-        WITH hits AS (SELECT v.videoId, v.$column AS value $from)
+        WITH hits AS (SELECT v.videoId, $value AS value $from)
         SELECT (SELECT count(*) FROM hits h WHERE h.value > x.value
             OR (h.value IS NOT NULL AND x.value IS NULL)
             OR (h.value IS x.value AND h.videoId > x.videoId))

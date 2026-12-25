@@ -56,10 +56,12 @@ internal fun PlaybackScreen(
     session: PlaybackSession, car: Boolean, state: WatchState,
     onCount: (PlayCount) -> Unit, back: () -> Unit,
     store: ViewingStore, covers: CoverLoader, revision: HomeRevision?,
-    shuffle: (Boolean) -> Unit, loop: (Boolean) -> Unit, login: () -> Unit,
+    shuffle: (Boolean) -> Unit, loop: (Boolean) -> Unit, lists: PlaylistRepository?, login: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val input = remember(session) { PlaybackInput(scope) }
+    val adding = remember(lists) { lists?.let { QuickSave(it, store, scope) } }
+    SideEffect { input.save = { quick -> session.film?.let { adding?.open(it, quick) } } }
     val activity = checkNotNull(LocalActivity.current)
     val media = session.mediaSession
     DisposableEffect(activity, media) {
@@ -81,7 +83,8 @@ internal fun PlaybackScreen(
     var panel by remember { mutableStateOf<PlayerPanel?>(null) }
     var fill by rememberSaveable { mutableStateOf(false) }
     val preview = input.preview?.takeIf { session.accepts(it.token) }
-    val pinned = editing || panel != null || !session.accepts(session.input) || !session.wantsPlay || session.ended ||
+    val pinned = editing || panel != null || adding?.choice != null || adding?.notice != null ||
+        !session.accepts(session.input) || !session.wantsPlay || session.ended ||
         session.error != null || state.writeFailed || state.settings?.autoHide == false ||
         session.interrupted
     LaunchedEffect(pinned, input.touching, input.activity, session.interaction) {
@@ -169,12 +172,14 @@ internal fun PlaybackScreen(
                         }
                         DropdownMenu(panel == PlayerPanel.MORE, { panel = null }) {
                             DropdownMenuItem({ Text("视频详情") }, { panel = PlayerPanel.DETAILS })
+                            DropdownMenuItem({ Text("加入播放列表") }, { panel = null; input.save(false) })
                             DropdownMenuItem({ Text("清理播放缓存") }, { panel = PlayerPanel.CLEAR })
                         }
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     if (preview == null) Feedback(session, state.writeFailed, login)
+                    if (adding != null) QuickFeedback(adding, Modifier.align(Alignment.BottomCenter))
                 }
                 Column(Modifier.fillMaxWidth().background(bottomShade).padding(BlitzSpacing.content)
                     .padding(top = BlitzSpacing.section), verticalArrangement = Arrangement.spacedBy(BlitzSpacing.cardGap)) {
@@ -208,6 +213,7 @@ internal fun PlaybackScreen(
             }
         }
     }
+    if (adding != null) QuickChoice(adding, covers)
     if (editing) PlayCountSheet(state.settings?.playCount ?: PlayCount(), onCount) { editing = false }
     val close = { panel = null }
     when (panel) {
@@ -215,7 +221,10 @@ internal fun PlaybackScreen(
             val round = session.round
             val turn = session.turn
             if (round != null && turn != null && revision != null) {
-                QueuePanel(revision, store, covers, round, turn.index, close, session::jump)
+                QueuePanel(revision, store, covers, round, turn.index, close, session::jump) {
+                    close()
+                    input.save(false)
+                }
             }
         }
         PlayerPanel.ORDER -> WatchSheet("播放顺序", close) {

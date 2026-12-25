@@ -33,11 +33,11 @@ internal class ViewingStore(
 
     fun begin(): Any = Any().also { Writes.active = it }
 
-    fun record(token: Any, session: Long, point: PlaybackPoint, round: Round): Deferred<Boolean> {
+    fun record(token: Any, session: Long, point: PlaybackPoint, round: Round, localCopy: Boolean = false): Deferred<Boolean> {
         if (Writes.active !== token || !authorized(point.localId, session)) return CompletableDeferred(false)
         return Writes.submit {
             if (!authorized(point.localId, session)) false else {
-                database().saveViewing(point, round)
+                database().saveViewing(point, round, localCopy)
                 true
             }
         }
@@ -73,8 +73,9 @@ internal class ViewingStore(
 
     suspend fun flush() = Writes.submit { Unit }.await()
 
-    fun observe(id: String, session: Long = state().session) = database().viewing().observe(id)
-        .map { it.takeIf { authorized(id, session) } }.distinctUntilChanged()
+    fun observe(id: String, session: Long = state().session, purpose: String = RECENT) =
+        database().viewing().observe(id, purpose)
+            .map { it.takeIf { authorized(id, session) } }.distinctUntilChanged()
     fun history(id: String, session: Long = state().session) = database().viewing().history(id)
         .map { if (authorized(id, session)) it else emptyList() }
     fun watchedCount(id: String, session: Long = state().session) = database().viewing().watchedCount(id)

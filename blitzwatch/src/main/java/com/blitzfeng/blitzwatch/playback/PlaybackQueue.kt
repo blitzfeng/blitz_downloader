@@ -13,10 +13,26 @@ internal class Selection(
     val point: PlaybackPoint? = null,
     val jump: Boolean = false,
     val cold: Boolean = false,
+    private val prepared: PlaylistStart? = null,
 ) {
-    val resume get() = point?.takeUnless { jump || it.intent == PlayIntent.ENDED }
+    val resume get() = prepared?.resume ?: point?.takeUnless { jump || it.intent == PlayIntent.ENDED }
 
     suspend fun resolve(library: MediaLibraryRepository, settings: WatchSettings): PlaybackQueue? {
+        if (query.playlist != null) {
+            val lists = library.playlists(revision, session)
+            val start = prepared?.also { lists.verify(it) } ?: lists.start(query, selected) ?: return null
+            val source = start.name + if (start.origin.filtered) " · 表内筛选" else " · 播放列表"
+            val previous = start.previous
+            val ids = start.ids
+            val order = when {
+                start.resume != null && previous != null && previous.original == ids && previous.shuffled == settings.shuffle ->
+                    previous.ids
+                settings.shuffle -> listOf(start.selected) + ids.filterNot { it == start.selected }.shuffled()
+                else -> ids
+            }
+            return PlaybackQueue.restore(Round(source, ids, order, settings.shuffle, origin = start.origin),
+                start.selected, start.resume?.pass ?: 1, settings.loop)
+        }
         if (point != null) {
             if (point.localId != revision.localId) return null
             val round = library.viewing.restore(point, session) ?: return null
@@ -69,7 +85,8 @@ internal class PlaybackQueue private constructor(
         val prefix = ids.take(turn.index + 1)
         val played = prefix.toHashSet()
         val remaining = round.original.filterNot { it in played }
-        round = Round(round.source, round.original, prefix + if (shuffle) remaining.shuffled(random) else remaining, shuffle)
+        round = Round(round.source, round.original, prefix + if (shuffle) remaining.shuffled(random) else remaining,
+            shuffle, origin = round.origin)
     }
 
     fun pause() { wantsPlay = false }
@@ -89,7 +106,7 @@ internal class PlaybackQueue private constructor(
         if (size > 1 && order.first() == ids.last()) {
             java.util.Collections.swap(order, 0, if (round.shuffled) random.nextInt(1, size) else 1)
         }
-        return Round(round.source, round.original, order, round.shuffled).also { following = it }
+        return Round(round.source, round.original, order, round.shuffled, origin = round.origin).also { following = it }
     }
 
     fun preview(count: PlayCount): String? {

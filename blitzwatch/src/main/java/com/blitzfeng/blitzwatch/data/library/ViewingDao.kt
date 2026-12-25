@@ -6,6 +6,9 @@ import kotlinx.coroutines.flow.Flow
 
 internal const val RECENT = "recent"
 internal enum class PlayIntent { PLAY, PAUSED, INTERRUPTED, FAILED, ENDED }
+internal data class Origin(val playlistId: String, val epoch: Long, val filtered: Boolean) {
+    val purpose get() = "playlist/$playlistId"
+}
 
 // 来源和轮序不可变。只在排列改变时换标识，进度检查点复用已有条目。
 internal class Round(
@@ -14,6 +17,7 @@ internal class Round(
     val ids: List<String>,
     val shuffled: Boolean,
     val key: String = UUID.randomUUID().toString(),
+    val origin: Origin? = null,
 ) {
     init {
         require(ids.isNotEmpty() && ids.size == original.size)
@@ -29,6 +33,7 @@ internal data class PlaybackPoint(
     val localId: String, val purpose: String, val roundId: String, val source: String, val shuffled: Boolean,
     val videoId: String, val sha256: String, val size: Long, val ordinal: Int, val total: Int,
     val pass: Long, val positionMs: Long, val intent: PlayIntent, val updatedMs: Long,
+    @Embedded val origin: Origin? = null,
 ) {
     fun matches(asset: Asset?) = asset != null && asset.localId == localId && asset.videoId == videoId &&
         asset.role == "video" && asset.sha256 == sha256 && asset.size == size
@@ -56,6 +61,10 @@ internal data class HistoryEntry(
 internal interface ViewingDao {
     @Query("SELECT * FROM playback_progress WHERE localId=:id AND purpose=:purpose")
     fun observe(id: String, purpose: String = RECENT): Flow<PlaybackPoint?>
+
+    @Query("""SELECT m.* FROM media_assets m JOIN videos v USING(localId, videoId)
+        WHERE m.localId=:id AND m.videoId=:video AND m.role='video' AND v.available=0""")
+    suspend fun removedAsset(id: String, video: String): Asset?
 
     @Query("SELECT * FROM playback_progress WHERE localId=:id AND purpose=:purpose")
     suspend fun point(id: String, purpose: String = RECENT): PlaybackPoint?
@@ -99,17 +108,34 @@ internal interface ViewingDao {
     suspend fun card(id: String, video: String): HomeVideo?
 }
 
-internal suspend fun WatchDatabase.saveViewing(point: PlaybackPoint, round: Round) = withTransaction {
+internal suspend fun WatchDatabase.saveViewing(point: PlaybackPoint, round: Round, localCopy: Boolean = false) = withTransaction {
     val id = point.localId
     val dao = viewing()
     require(point.roundId == round.key && point.total == round.ids.size && round.ids[point.ordinal] == point.videoId)
-    require(library().resources(id, point.videoId).any(point::matches))
-    val replace = dao.point(id, point.purpose)?.roundId != round.key
-    if (replace) dao.drop(id, point.purpose)
-    dao.write(point)
-    if (replace) dao.insert(round.ids.mapIndexed { i, video ->
-        QueueRow(id, point.purpose, i, round.original[i], video)
-    })
+    // P4 已验证副本实际出帧时，可按软失效前保留的同版摘要记进度。普通缓存没有这项资格。
+    require(library().resources(id, point.videoId).any(point::matches) ||
+        localCopy && point.matches(dao.removedAsset(id, point.videoId)))
+    require(point.purpose == RECENT && point.origin == round.origin)
+    suspend fun save(snapshot: PlaybackPoint) {
+        val replace = dao.point(id, snapshot.purpose)?.roundId != round.key
+        if (replace) dao.drop(id, snapshot.purpose)
+        dao.write(snapshot)
+        if (replace) dao.insert(round.ids.mapIndexed { i, video ->
+            QueueRow(id, snapshot.purpose, i, round.original[i], video)
+        })
+    }
+    save(point)
+    round.origin?.let { origin ->
+        val lists = playlists()
+        val row = lists.find(id, origin.playlistId)
+        if (row?.activeName != null && row.epoch == origin.epoch) {
+            if (!row.recent) {
+                lists.resetRecent(id)
+                lists.markRecent(id, origin.playlistId)
+            }
+            if (!origin.filtered) save(point.copy(purpose = origin.purpose))
+        }
+    }
     val last = dao.last(id)
     if (last?.videoId == point.videoId) {
         dao.update(last.copy(watchedMs = point.updatedMs, positionMs = point.positionMs))
@@ -125,5 +151,5 @@ internal suspend fun WatchDatabase.round(point: PlaybackPoint): Round? = withTra
     if (dao.point(point.localId, point.purpose) != point) return@withTransaction null
     val rows = dao.rows(point.localId, point.purpose)
     if (rows.size != point.total || rows.getOrNull(point.ordinal)?.videoId != point.videoId) return@withTransaction null
-    Round(point.source, rows.map { it.originalId }, rows.map { it.videoId }, point.shuffled, point.roundId)
+    Round(point.source, rows.map { it.originalId }, rows.map { it.videoId }, point.shuffled, point.roundId, point.origin)
 }
