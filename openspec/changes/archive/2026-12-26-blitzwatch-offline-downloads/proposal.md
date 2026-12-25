@@ -22,4 +22,4 @@
 
 ## Impact
 
-限东看看模块，涉及 WatchDatabase v4 → v5、应用私有文件、OfflineRepository、播放与缓存调度、双端入口和测试。按[实施计划](../../../blitzwatch/docs/implementation-plan.md)验证 A08–A10、A13、A16、A25、A27–A29、A33 的本机部分。P6.2 负责完整离线页、批量管理和空间设置，P7 负责跨端同步。保持 v1 和下载器不变，仅 Debug。
+限东看看模块，涉及 WatchDatabase v4 → v5、应用私有文件、OfflineRepository、播放与缓存调度、双端入口和测试。按[实施计划](../../../../blitzwatch/docs/implementation-plan.md)验证 A08–A10、A13、A16、A25、A27–A29、A33 的本机部分。P6.2 负责完整离线页、批量管理和空间设置，P7 负责跨端同步。保持 v1 和下载器不变，仅 Debug。

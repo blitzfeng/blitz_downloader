@@ -2,7 +2,7 @@
 
 ## Context
 
-[需求 §5](../../../blitzwatch/docs/requirements.md)、[缓存方案](../../../blitzwatch/docs/playback-cache.md)、[接口](../../../blitzwatch/docs/api-contract.md)、[数据模型](../../../blitzwatch/docs/data-model.md)及[双端交互](../../../blitzwatch/docs/ui.md)约束本阶段。P5 已有 autoOffline 字段及删除、恢复时关闭的逻辑。P4 提供 LocalCopies 接口，PlaybackSession.copyFor 当前对存在的资料要求资源完全相等。
+[需求 §5](../../../../blitzwatch/docs/requirements.md)、[缓存方案](../../../../blitzwatch/docs/playback-cache.md)、[接口](../../../../blitzwatch/docs/api-contract.md)、[数据模型](../../../../blitzwatch/docs/data-model.md)及[双端交互](../../../../blitzwatch/docs/ui.md)约束本阶段。P5 已有 autoOffline 字段及删除、恢复时关闭的逻辑。P4 提供 LocalCopies 接口，PlaybackSession.copyFor 当前对存在的资料要求资源完全相等。
 
 ## Goals / Non-Goals
 

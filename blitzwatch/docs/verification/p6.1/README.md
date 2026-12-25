@@ -1,6 +1,6 @@
 # 东看看 P6.1 · 离线下载与自动离线验收
 
-[进度](../../progress.md) · [本次规范](../../../../openspec/changes/blitzwatch-offline-downloads/specs/blitzwatch-offline-downloads/spec.md) · [定向复测与数据](../../../../openspec/changes/blitzwatch-offline-downloads/verification.md)
+[进度](../../progress.md) · [本次规范](../../../../openspec/changes/archive/2026-12-26-blitzwatch-offline-downloads/specs/blitzwatch-offline-downloads/spec.md) · [定向复测与数据](../../../../openspec/changes/archive/2026-12-26-blitzwatch-offline-downloads/verification.md)
 
 2026-12-26。工程验收通过。基线 `858b96c`，实施分支 `bw/p6-1-offline-downloads` 首次交付 `088ac86`，退修至 `f2f5b0b`。主会话在独立工作树集成至 `4e8447e`，与实施提交的差异只有进度登记。仅使用合成索引、样片及本地回环服务。
 
