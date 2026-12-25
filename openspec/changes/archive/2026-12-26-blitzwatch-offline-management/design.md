@@ -2,7 +2,7 @@
 
 ## Context
 
-参考[需求 §5](../../../blitzwatch/docs/requirements.md)、[双端交互 §4](../../../blitzwatch/docs/ui.md#offline)、[P6.1 验收](../../../blitzwatch/docs/verification/p6.1/README.md)和[接口约定](../../../blitzwatch/docs/api-contract.md)。目前 Room v5 保存副本、任务、排除，历史可清理，已看表没有最后观看时间。已有单条命令、空间页面和断网候选接口。
+参考[需求 §5](../../../../blitzwatch/docs/requirements.md)、[双端交互 §4](../../../../blitzwatch/docs/ui.md#offline)、[P6.1 验收](../../../../blitzwatch/docs/verification/p6.1/README.md)和[接口约定](../../../../blitzwatch/docs/api-contract.md)。目前 Room v5 保存副本、任务、排除，历史可清理，已看表没有最后观看时间。已有单条命令、空间页面和断网候选接口。
 
 ## Goals / Non-Goals
 

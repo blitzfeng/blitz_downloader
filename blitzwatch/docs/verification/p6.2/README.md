@@ -1,6 +1,6 @@
 # 东看看 P6.2 · 离线管理与空间验收
 
-[进度](../../progress.md) · [本次规范](../../../../openspec/changes/blitzwatch-offline-management/specs/blitzwatch-offline-management/spec.md) · [定向复测与交接](../../../../openspec/changes/blitzwatch-offline-management/verification.md)
+[进度](../../progress.md) · [本次规范](../../../../openspec/changes/archive/2026-12-26-blitzwatch-offline-management/specs/blitzwatch-offline-management/spec.md) · [定向复测与交接](../../../../openspec/changes/archive/2026-12-26-blitzwatch-offline-management/verification.md)
 
 2026-12-26，工程验收通过。基线 `8d5511f`，实施分支 `bw/p6-2-offline-management`，首次交付 `94a6bb5`，退修后交付 `cb8df09`。主会话在独立工作树集成到 `3ae2d85`，与退修版差异仅为主线进度登记。19 项任务完成，复核 5 条需求、14 个场景。
 

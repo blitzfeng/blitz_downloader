@@ -23,4 +23,4 @@ P6.1 已能保存和播放独立副本。用户还需要在出发前集中查看
 
 ## Impact
 
-仅影响东看看导航、Compose 页面、播放入口、本机设置、离线仓库和测试。见[实施计划](../../../blitzwatch/docs/implementation-plan.md)与[交互稿 §4](../../../blitzwatch/docs/ui.md#offline)。完成 A08、A12、A13、A25、A33、A40 的本机部分，回归 A09、A10、A16、A24、A27–A29。服务同步失败恢复留 P7。仅 Debug，不改下载器、网页、云端协议或服务。
+仅影响东看看导航、Compose 页面、播放入口、本机设置、离线仓库和测试。见[实施计划](../../../../blitzwatch/docs/implementation-plan.md)与[交互稿 §4](../../../../blitzwatch/docs/ui.md#offline)。完成 A08、A12、A13、A25、A33、A40 的本机部分，回归 A09、A10、A16、A24、A27–A29。服务同步失败恢复留 P7。仅 Debug，不改下载器、网页、云端协议或服务。
