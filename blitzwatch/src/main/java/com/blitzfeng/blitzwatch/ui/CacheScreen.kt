@@ -123,7 +123,8 @@ private fun Usage(space: Space, covers: Long?, car: Boolean, offline: OfflineUsa
 @Composable
 internal fun CacheScreen(
     cache: PlaybackCache, covers: CoverLoader, car: Boolean, enabled: Boolean,
-    persist: suspend (CacheLimit) -> Unit, persistQuota: suspend (Long) -> Unit, back: () -> Unit,
+    persist: suspend (CacheLimit) -> Unit, persistQuota: suspend (Long) -> Unit,
+    backLabel: String, back: () -> Unit,
 ) {
     val owner = rememberCoroutineScope()
     var action by remember { mutableStateOf<Action?>(null) }
@@ -171,7 +172,7 @@ internal fun CacheScreen(
         Column(Modifier.widthIn(max = if (car) 960.dp else 560.dp).fillMaxWidth()
             .padding(horizontal = BlitzSpacing.content)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(back) { Icon(painterResource(R.drawable.ic_back), "返回设置") }
+                IconButton(back) { Icon(painterResource(R.drawable.ic_back), backLabel) }
                 Text("空间管理", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
             val current = space ?: return@Column

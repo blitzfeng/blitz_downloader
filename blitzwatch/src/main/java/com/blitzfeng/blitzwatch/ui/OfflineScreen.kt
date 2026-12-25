@@ -27,7 +27,13 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.catch
 
 private enum class Page(val label: String) {
-    GRID("离线视频"), ADD("添加视频"), MANAGE("管理离线视频"), TASKS("下载任务"), AUTO("自动离线")
+    GRID("离线视频"), ADD("添加视频"), MANAGE("管理离线视频"), TASKS("下载任务"), AUTO("自动离线");
+
+    val parent get() = when (this) {
+        GRID -> null
+        AUTO -> TASKS
+        else -> GRID
+    }
 }
 
 @Composable
@@ -50,11 +56,8 @@ internal fun OfflineScreen(
         var busy by remember { mutableStateOf(false) }
         fun back() {
             feedback = null
-            when (page) {
-                Page.GRID -> exit()
-                Page.AUTO -> page = Page.TASKS
-                else -> page = Page.GRID
-            }
+            val target = page.parent
+            if (target == null) exit() else page = target
         }
         BackHandler { if (!busy) back() }
         val run: Operation = { message, destination, action ->
@@ -93,7 +96,7 @@ internal fun OfflineScreen(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (page != Page.GRID) IconButton(::back, enabled = !busy) {
-                    Icon(painterResource(R.drawable.ic_back), "返回离线页")
+                    Icon(painterResource(R.drawable.ic_back), if (page.parent == Page.TASKS) "返回下载任务" else "返回离线页")
                 }
                 Text(page.label, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 when (page) {
@@ -318,23 +321,36 @@ private fun ColumnScope.Manage(
 ) {
     val rows = remember(state.files) { state.files.values.sortedByDescending { it.asset.size } }
     val images = remember(cards) { cards.associateBy { it.videoId } }
-    var selected by remember { mutableStateOf(emptySet<OfflineFile>()) }
-    var shortcut by remember { mutableStateOf(emptySet<String>()) }
-    var confirming by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf(CopySelection()) }
+    var confirming by remember { mutableStateOf<CopySelection?>(null) }
+    var changed by remember { mutableStateOf(false) }
+    val selection = remember(state.files, draft) { draft.current(state.files) }
+    val selected = selection.files
+    val all = selection.covers(state.files)
+    LaunchedEffect(selection, draft) {
+        if (selection != draft) {
+            changed = true
+            draft = selection
+        }
+    }
+    fun select(value: CopySelection) {
+        changed = false
+        draft = value
+    }
     val summary = "${selected.size} 条 · ${capacity(selected.sumOf { it.asset.size })}"
     val updates = selected.filter { it.asset.videoId in state.updates && it.asset.videoId !in state.tasks }
+    if (changed) Text("所选副本已变化，已取消失效项的勾选，请重新核对。", style = MaterialTheme.typography.bodySmall)
     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(BlitzSpacing.inline)) {
         item {
             Text("按体积从大到小 · ${rows.size} 条")
             FlowRow {
                 TextButton({
-                    selected = if (selected.size == rows.size) emptySet() else rows.toSet()
-                    shortcut = emptySet()
-                }) { Text(if (selected.isNotEmpty() && selected.size == rows.size) "取消全选" else "全选") }
+                    select(if (all) CopySelection() else CopySelection(rows.toSet()))
+                }) { Text(if (all) "取消全选" else "全选") }
                 TextButton({
                     run(null, null) {
-                        shortcut = repo.inactive(access)
-                        selected = rows.filter { it.asset.videoId in shortcut }.toSet()
+                        val shortcut = repo.inactive(access)
+                        select(CopySelection(rows.filter { it.asset.videoId in shortcut }.toSet(), shortcut))
                     }
                 }) { Text("选中 30 天未播放") }
                 TextButton({ run("已提交更新", Page.TASKS) { repo.manage(access, updates, emptySet(), true) } },
@@ -345,19 +361,29 @@ private fun ColumnScope.Manage(
             val id = file.asset.videoId
             val detail = "${file.author} · ${capacity(file.asset.size)}" + if (id in state.updates) " · 有新版" else ""
             Choice(file.title.ifBlank { id }, detail, file in selected, {
-                shortcut = shortcut - id
-                selected = if (it) selected + file else selected - file
+                select(CopySelection(if (it) selected + file else selected - file, selection.shortcut - id))
             }) { Thumbnail(images[id]?.cover, access.revision, covers) }
         }
     }
-    Button({ confirming = true }, Modifier.fillMaxWidth(), enabled = selected.isNotEmpty(),
+    Button({ confirming = selection }, Modifier.fillMaxWidth(), enabled = selected.isNotEmpty(),
         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)) {
         Text("移除 $summary")
     }
-    if (confirming) ConfirmRemoval("移除 $summary？",
-        "仅移除本机所选副本和对应更新任务。在读文件稍后释放。保留网盘原件、其他设备副本、列表和观看点。再次手动下载前，不会自动下载这些视频。",
-        "确认移除", { confirming = false }) {
-        confirming = false
-        run("已移除本机副本", Page.GRID) { repo.manage(access, selected.toList(), shortcut, false) }
+    confirming?.let { snapshot ->
+        val close = { confirming = null }
+        if (snapshot != selection) {
+            AlertDialog(onDismissRequest = close, title = { Text("所选副本已变化") },
+                text = { Text("本次移除已取消，未删除任何副本。请重新核对勾选和体积。") },
+                confirmButton = { TextButton(close) { Text("重新核对") } })
+        } else {
+            ConfirmRemoval("移除 $summary？",
+                "仅移除本机所选副本和对应更新任务。在读文件稍后释放。保留网盘原件、其他设备副本、列表和观看点。再次手动下载前，不会自动下载这些视频。",
+                "确认移除", close) {
+                close()
+                run("已移除本机副本", Page.GRID) {
+                    repo.manage(access, snapshot.files.toList(), snapshot.shortcut, false)
+                }
+            }
+        }
     }
 }

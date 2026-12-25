@@ -88,3 +88,15 @@ internal enum class TaskAction(val title: String) {
         CANCEL -> status != CANCELLED
     }
 }
+
+// 勾选绑定发布时的副本。更新同一作品后，新文件不继承旧文件的选择或快捷移除依据。
+internal data class CopySelection(val files: Set<OfflineFile> = emptySet(), val shortcut: Set<String> = emptySet()) {
+    fun current(available: Map<String, OfflineFile>): CopySelection {
+        val kept = files.filterTo(mutableSetOf()) { available[it.asset.videoId] == it }
+        if (kept.size == files.size) return this
+        return CopySelection(kept, shortcut.intersect(kept.map { it.asset.videoId }.toSet()))
+    }
+
+    fun covers(available: Map<String, OfflineFile>) =
+        files.isNotEmpty() && files.size == available.size && available.values.all { it in files }
+}

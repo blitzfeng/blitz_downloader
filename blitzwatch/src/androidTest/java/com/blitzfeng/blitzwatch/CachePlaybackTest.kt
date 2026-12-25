@@ -295,6 +295,47 @@ internal class CachePlaybackTest {
         compose.waitUntil(5000) { repository.state.value.files.size == 6 && repository.state.value.tasks["00"]?.status == DownloadStatus.WAITING }
     }
 
+    @Test fun automaticReplacementInvalidatesSelectionAndOpenConfirmation() {
+        render(listOf(16000, 17000), null)
+        network = Route.NONE
+        for (i in 0..1) { seed(i); download(i) }
+        // 交换两条原件，自动更新可以直接命中另一条已完整缓存的内容。
+        replaceCatalog(Sample(2, 2, title = "短片", cover = false, movies = site.movies.reversed()))
+        val lists = library.playlists(revision, library.state.value.session)
+        val original = repository.state.value.files
+        fun replace(id: String) {
+            runBlocking { lists.create("自动$id", listOf(id), true) }
+            compose.waitUntil(10000) {
+                repository.state.value.files[id]?.let { it.token != original.getValue(id).token } == true
+            }
+        }
+        compose.onNodeWithTag("navigation-Offline").performClick()
+        click("管理")
+        click("全选")
+        compose.onNodeWithText("取消全选").assertExists()
+        replace("00")
+        compose.waitUntilExactlyOneExists(hasText("移除 1 条 · ${capacity(original.getValue("01").asset.size)}"), 5000)
+        compose.onNodeWithText("短片0").assertIsOff()
+        compose.onNodeWithText("短片1").assertIsOn()
+        click("全选")
+        compose.onNodeWithText("移除 2 条", substring = true).performClick()
+        compose.onNodeWithText("确认移除").assertExists()
+        replace("01")
+        compose.waitUntilExactlyOneExists(hasText("重新核对"), 5000)
+        compose.onNodeWithText("确认移除").assertDoesNotExist()
+        click("重新核对")
+        compose.onNodeWithText("短片0").assertIsOn()
+        compose.onNodeWithText("短片1").assertIsOff()
+        compose.onNodeWithText("全选").assertExists()
+        compose.onNodeWithText("移除 1 条", substring = true).assertIsEnabled()
+        val dao = fixture.db.offline()
+        runBlocking {
+            assertEquals(2, dao.files(revision.localId).size)
+            assertTrue(dao.excluded(revision.localId).isEmpty())
+        }
+        assertTrue(site.paths.isEmpty())
+    }
+
     @Test fun managementScreens() {
         render(listOf(0, 16000, 17000, 18000, 19000, 20000), null, pictures = true)
         network = Route.NONE
@@ -343,7 +384,10 @@ internal class CachePlaybackTest {
         click("自动离线")
         click("周末短片")
         screenshot("p62-auto")
-        compose.onNodeWithContentDescription("返回离线页").performClick()
+        compose.onNodeWithContentDescription("返回下载任务").performClick()
+        compose.waitUntilExactlyOneExists(hasText("全部继续"), 5000)
+        compose.onNodeWithText("下载任务").assertIsDisplayed()
+        compose.onNodeWithText("全部继续").assertIsEnabled()
         assertFalse(runBlocking { repository.lists(repository.state.value.access!!).single().autoOffline })
         click("自动离线")
         click("周末短片")
@@ -360,6 +404,13 @@ internal class CachePlaybackTest {
         click("空间管理")
         compose.waitUntilExactlyOneExists(hasText("离线视频配额"), 5000)
         screenshot("p62-space")
+        compose.onNodeWithContentDescription("返回离线页").performClick()
+        compose.waitUntilExactlyOneExists(hasTestTag("offline-grid"), 5000)
+        compose.onNodeWithText("添加视频").assertIsDisplayed()
+        assertEquals(4, repository.state.value.files.size)
+        assertEquals(1, repository.state.value.tasks.size)
+        click("空间管理")
+        compose.waitUntilExactlyOneExists(hasText("离线视频配额"), 5000)
         compose.onNodeWithText("离线视频配额").performScrollTo().performClick()
         val input = compose.onNode(hasSetTextAction())
         input.performClick().performTextReplacement("0")
@@ -933,6 +984,9 @@ internal class CachePlaybackTest {
         assertTrue(images.size > 0)
         compose.waitForIdle()
         compose.onNodeWithText("清理播放缓存").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("返回设置").performClick()
+        compose.waitUntilExactlyOneExists(hasText("离线与缓存"), 5000)
+        compose.onNodeWithText("离线与缓存").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun prefetch8() = prefetch(8)

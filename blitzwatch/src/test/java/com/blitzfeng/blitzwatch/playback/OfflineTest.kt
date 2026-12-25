@@ -20,6 +20,23 @@ internal class OfflineTest {
     private val task = DownloadTask(asset, false)
     private val file = OfflineFile(asset, task.token, "合成", "作者", null)
 
+    @Test fun replacementDropsOnlyStaleSelectionAndPreservesConfirmationSnapshot() {
+        val other = file.copy(asset = asset.copy(videoId = "other"), token = "other")
+        val snapshot = CopySelection(setOf(file, other), setOf(asset.videoId, "other"))
+        val before = snapshot.files.associateBy { it.asset.videoId }
+        assertTrue(snapshot.covers(before))
+        assertSame(snapshot, snapshot.current(before))
+        val next = before + (asset.videoId to file.copy(token = "replacement"))
+        assertFalse(snapshot.covers(next))
+        val remaining = snapshot.current(next)
+        assertEquals(CopySelection(setOf(other), setOf("other")), remaining)
+        assertFalse(remaining.covers(next))
+        assertEquals(2, snapshot.files.size)
+        assertNotEquals(snapshot, remaining)
+        assertEquals(CopySelection(), remaining.current(emptyMap()))
+        assertFalse(CopySelection().covers(emptyMap()))
+    }
+
     @Test fun shortcutRequiresReliableLocalEvidence() {
         val now = 40L * 86400000
         val old = CopyAge("00", now - 30L * 86400000, false, null)
