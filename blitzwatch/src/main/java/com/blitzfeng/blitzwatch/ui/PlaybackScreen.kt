@@ -1,6 +1,17 @@
 package com.blitzfeng.blitzwatch.ui
 
+import android.os.SystemClock
 import android.view.TextureView
+import android.media.session.MediaController
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.platform.LocalDensity
+import com.blitzfeng.blitzwatch.playback.videoScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -28,30 +39,84 @@ import com.blitzfeng.blitzwatch.playback.PlaybackError
 import com.blitzfeng.blitzwatch.playback.PlaybackSession
 import com.blitzfeng.core.designsystem.BlitzSpacing
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
 
 private val topShade = Brush.verticalGradient(listOf(Color.Black.copy(alpha = .8f), Color.Transparent))
 private val bottomShade = Brush.verticalGradient(
     0f to Color.Transparent, .35f to Color.Black.copy(alpha = .72f), 1f to Color.Black.copy(alpha = .96f),
 )
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 internal fun PlaybackScreen(
     session: PlaybackSession, car: Boolean, state: WatchState,
     onCount: (PlayCount) -> Unit, back: () -> Unit, login: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    val input = remember(session) { PlaybackInput(scope) }
+    val activity = checkNotNull(LocalActivity.current)
+    val media = session.mediaSession
+    DisposableEffect(activity, media) {
+        val previous = activity.mediaController
+        if (media != null) activity.mediaController = MediaController(activity, media.platformToken)
+        onDispose { activity.mediaController = previous }
+    }
+    LaunchedEffect(state.settings?.steeringEnabled, state.readFailed) { session.updateMedia() }
     LifecycleResumeEffect(session) {
         session.enter()
-        onPauseOrDispose { session.leave() }
+        onPauseOrDispose {
+            input.interact()
+            session.leave()
+        }
     }
     var editing by rememberSaveable { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize().background(Color.Black).testTag("playback"), contentAlignment = Alignment.Center) {
+    var fill by rememberSaveable { mutableStateOf(false) }
+    val preview = input.preview?.takeIf { session.accepts(it.token) }
+    val pinned = editing || !session.accepts(session.input) || !session.wantsPlay || session.ended ||
+        session.error != null || state.writeFailed || state.settings?.autoHide == false ||
+        session.interrupted
+    LaunchedEffect(pinned, input.touching, input.activity, session.interaction) {
+        if (pinned) input.hidden = false
+        if (!pinned && !input.touching && !input.hidden) {
+            // 自然换遍和换片时保留累计播放时间，缓冲期间不计时。
+            withContext(Dispatchers.Main.immediate) {
+                var remaining = 5000L
+                snapshotFlow { session.playing }.collectLatest { running ->
+                    if (running && !input.hidden) {
+                        val start = SystemClock.uptimeMillis()
+                        try {
+                            delay(remaining)
+                            if (session.playing && !input.touching) input.hidden = true
+                        } finally {
+                            remaining -= SystemClock.uptimeMillis() - start
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(session.playing, session.player) {
+        while (session.playing) {
+            session.snapshot()
+            delay(200)
+        }
+        session.snapshot()
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).testTag("playback")
+        .observePlayback(input).clipToBounds(), contentAlignment = Alignment.Center) {
+        val scale = videoScale(session.aspect, maxWidth / maxHeight, fill)
         // 同一作品重试时保留原画面。切片和退出销毁旧纹理，避免串帧。
         val asset = session.film?.asset
         if (asset != null) key(asset) {
             AndroidView(
                 factory = { TextureView(it) },
-                modifier = Modifier.aspectRatio(session.aspect).testTag("playback-video"),
+                modifier = Modifier.aspectRatio(session.aspect).graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }.testTag("playback-video"),
                 onRelease = {
                     it.keepScreenOn = false
                     if (it.tag === session.player) session.player?.clearVideoTextureView(it)
@@ -68,15 +133,33 @@ internal fun PlaybackScreen(
             )
         }
         CompositionLocalProvider(LocalContentColor provides Color.White) {
-            Column(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().testTag("playback-canvas")
+                .playbackGestures(input, session, absolute = false)
+                .semantics {
+                    onClick(if (input.hidden) "显示播放控件" else "切换播放状态") {
+                        input.tap(session)
+                        true
+                    }
+                })
+            if (!input.hidden || pinned) Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().background(topShade).padding(BlitzSpacing.inline),
                     verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(back) { Icon(painterResource(R.drawable.ic_back), "返回首页", tint = Color.White) }
-                    Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold)
+                    IconButton(back, modifier = Modifier.size(BlitzSpacing.touchTarget)) {
+                        Icon(painterResource(R.drawable.ic_back), "返回首页", tint = Color.White)
+                    }
+                    Text(stringResource(R.string.app_name), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextButton({
+                        fill = !fill
+                        input.interact()
+                    }, Modifier.heightIn(min = BlitzSpacing.touchTarget).semantics {
+                        stateDescription = if (fill) "当前填充，切换到完整" else "当前完整，切换到填充"
+                    }) {
+                        Text(if (fill) "填充" else "完整", color = Color.White)
+                    }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Feedback(session, state.writeFailed, login)
+                    if (preview == null) Feedback(session, state.writeFailed, login)
                 }
                 Column(Modifier.fillMaxWidth().background(bottomShade).padding(BlitzSpacing.content)
                     .padding(top = BlitzSpacing.section), verticalArrangement = Arrangement.spacedBy(BlitzSpacing.cardGap)) {
@@ -98,10 +181,11 @@ internal fun PlaybackScreen(
                             }
                         }
                     }
-                    Progress(session)
+                    Progress(session, input, preview)
                     Controls(session, car)
                 }
             }
+            if (preview != null) SeekPreview(preview)
         }
     }
     if (editing) PlayCountSheet(state.settings?.playCount ?: PlayCount(), onCount) { editing = false }
@@ -119,8 +203,9 @@ private fun Feedback(session: PlaybackSession, writeFailed: Boolean, login: () -
         !session.playing -> "已暂停"
         else -> return
     }
-    Surface(shape = MaterialTheme.shapes.large, color = Color.Black.copy(alpha = .78f), contentColor = Color.White) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(BlitzSpacing.content),
+    PlaybackMessage {
+        val scroll = if (problem != null) Modifier.verticalScroll(rememberScrollState()) else Modifier
+        Column(scroll.padding(BlitzSpacing.content),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Text(message, style = MaterialTheme.typography.bodyLarge)
             if (problem != null && problem != PlaybackError.CHANGED) {
@@ -141,7 +226,7 @@ private fun Controls(session: PlaybackSession, car: Boolean) {
     val active = session.turn != null && session.error == null
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.section, if (car) Alignment.Start else Alignment.CenterHorizontally)) {
-        IconButton({ session.move(false) }, enabled = session.previous, colors = colors) {
+        IconButton({ session.move(false) }, Modifier.size(BlitzSpacing.touchTarget), enabled = session.previous, colors = colors) {
             Icon(painterResource(R.drawable.ic_previous), "上一条", Modifier.size(36.dp))
         }
         FilledIconButton(session::toggle, modifier = Modifier.size(if (car) 64.dp else 58.dp), enabled = active,
@@ -150,31 +235,68 @@ private fun Controls(session: PlaybackSession, car: Boolean) {
             Icon(painterResource(if (pause) R.drawable.ic_pause else R.drawable.ic_play),
                 if (session.ended) "重新播放" else if (pause) "暂停" else "播放", Modifier.size(32.dp))
         }
-        IconButton({ session.move(true) }, enabled = session.next, colors = colors) {
+        IconButton({ session.move(true) }, Modifier.size(BlitzSpacing.touchTarget), enabled = session.next, colors = colors) {
             Icon(painterResource(R.drawable.ic_next), "下一条", Modifier.size(36.dp))
         }
     }
 }
 
 @Composable
-private fun Progress(session: PlaybackSession) {
-    LaunchedEffect(session.playing) {
-        while (session.playing) {
-            session.snapshot()
-            delay(200)
+private fun PlaybackMessage(content: @Composable () -> Unit) {
+    Box(Modifier.background(Color.Black.copy(alpha = .78f), MaterialTheme.shapes.large)) { content() }
+}
+
+@Composable
+private fun SeekPreview(preview: Preview) {
+    val delta = (preview.target - preview.range.start) / 1000.0
+    PlaybackMessage {
+        Column(Modifier.padding(BlitzSpacing.content).widthIn(max = 220.dp).testTag("seek-preview"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(BlitzSpacing.inline)) {
+            Text(String.format(Locale.ROOT, "%+.1f 秒", delta), style = MaterialTheme.typography.headlineSmall)
+            Text("${time(preview.target)} / ${time(preview.range.duration)}", style = MaterialTheme.typography.bodyMedium)
+            LinearProgressIndicator(progress = { preview.target.toFloat() / preview.range.duration },
+                color = Color.White, trackColor = Color.White.copy(alpha = .35f), gapSize = 0.dp, drawStopIndicator = {})
         }
-        session.snapshot()
-    }
-    val duration = session.duration
-    val elapsed = session.position.coerceAtMost(duration)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.cardGap)) {
-        Text(time(elapsed), style = MaterialTheme.typography.labelMedium)
-        LinearProgressIndicator(progress = { elapsed.toFloat() / duration.coerceAtLeast(1) },
-            modifier = Modifier.weight(1f), color = Color.White, trackColor = Color.White.copy(alpha = .35f),
-            gapSize = 0.dp, drawStopIndicator = {})
-        Text(time(duration), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = .8f))
     }
 }
 
-private fun time(ms: Long) = String.format(Locale.ROOT, "%02d:%02d", ms / 60_000, ms / 1000 % 60)
+@Composable
+private fun Progress(session: PlaybackSession, input: PlaybackInput, preview: Preview?) {
+    val duration = session.duration
+    val elapsed = preview?.target ?: session.position.coerceAtMost(duration)
+    val fraction = elapsed.toFloat() / duration.coerceAtLeast(1)
+    val token = session.input
+    val enabled = session.seekable && duration > 0 && !session.ended && session.accepts(token)
+    val large = LocalDensity.current.fontScale > 1.3f && duration >= 3600000
+    val bar = @Composable { modifier: Modifier ->
+        Canvas(modifier.height(BlitzSpacing.touchTarget).testTag("seek-bar")
+            .playbackGestures(input, session, absolute = true).semantics {
+                contentDescription = "播放进度"
+                stateDescription = "${time(elapsed)} / ${time(duration)}"
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                if (!enabled) disabled() else setProgress { value ->
+                    input.interact()
+                    val target = session.seekRange(token)?.target(value, true)
+                    target != null && session.seek(token, target)
+                }
+            }) {
+            val radius = 6.dp.toPx()
+            val thumb = Offset((size.width * fraction).coerceIn(radius, maxOf(radius, size.width - radius)), center.y)
+            val left = Offset(radius, center.y)
+            drawLine(Color.White.copy(alpha = .35f), left, Offset(size.width - radius, center.y), 4.dp.toPx(), StrokeCap.Round)
+            drawLine(Color.White, left, thumb, 4.dp.toPx(), StrokeCap.Round)
+            if (enabled) drawCircle(Color.White, radius, thumb)
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.cardGap)) {
+        Text(time(elapsed), style = MaterialTheme.typography.labelMedium)
+        if (large) Spacer(Modifier.weight(1f)) else bar(Modifier.weight(1f))
+        Text(time(duration), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = .8f))
+    }
+    if (large) bar(Modifier.fillMaxWidth())
+}
+
+private fun time(ms: Long) = if (ms < 3600000) String.format(Locale.ROOT, "%02d:%02d", ms / 60000, ms / 1000 % 60)
+    else String.format(Locale.ROOT, "%d:%02d:%02d", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60)

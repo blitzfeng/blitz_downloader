@@ -29,6 +29,7 @@
 - **东看看**由 [WatchTheme](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/WatchTheme.kt) 传入日夜色表，默认跟随系统。本机可固定深色或浅色。`background` 为页面底色，`surface` 为卡片和浮层，`onSurface`、`onSurfaceVariant` 为主次文字，`secondary`、`secondaryContainer` 为导航强调和选中底色，`primary` 为主操作，详见[双端基准](../blitzwatch/docs/ui.md#home)。
 - **通用设置行**使用 [SettingsRow](../core/designsystem/src/main/java/com/blitzfeng/core/designsystem/SettingsRow.kt)，下载器仍可调用原包封装。标题 `bodyLarge`，说明 `bodySmall` 13 sp，间隔 2 dp。行内左右 16 dp、上下 14 dp。普通入口整行点击，传 `selected` 切换为整行单选，同组外层使用 `selectableGroup`。禁用传 `enabled = false`，装饰图标不另设点击和语义。分组外框统一使用内容卡片圆角。
 - **开关设置行**使用同文件的 `SettingsSwitchRow`，与普通设置行共享字阶、间距、触控范围和禁用样式。整行提供唯一的开关语义，右侧 `Switch` 只显示已保存状态。独立开关不放入单选组。
+- **东看看播放控件**统一使用 [PlaybackScreen](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/PlaybackScreen.kt)。日夜均用黑色画布与白色操作，视频等比完整或居中裁切，控件避开系统栏。顶部黑色渐变从 80% 到透明，左侧返回，右侧显示当前画面模式。底部从透明过渡到 72% 和 96%，资料左侧放次数，进度条触控高 48 dp，轨道 4 dp、滑块直径 12 dp。车机主按钮 64 dp 靠左下，手机 58 dp 居中。中央消息与定位预览统一用 78% 黑底、白字、圆角 `large` 和 16 dp 内边距。自动隐藏默认开启，播放中无操作 5 秒后隐藏，轻触唤出。
 - **东看看导航**通过同一个导航项组件呈现车机左栏和手机底栏。选中图标使用胶囊底，标签加粗，预留项降低对比并标记禁用。车机常规图标 28 dp、手机 24 dp，窄屏左栏允许滚动。
 - **东看看竖版作品卡片**统一使用 [VideoCard](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/VideoCard.kt)。车机常规三列，竖屏宽高比 0.58，宽横屏取 0.76 以便首行显示日期，圆角 `large`。手机常规两列，宽高比 2:3，圆角 `medium`。间距 12 dp，窄屏或大字可减少列数。封面居中裁切，缺图时保留尺寸。底部黑色渐变从透明过渡到 62% 和 90% 不透明度。作者、描述、发布日期均为白字，日期不透明度 87%。车机依次用加粗 `titleLarge`、`bodyLarge`、`bodyMedium`，手机用加粗 `titleMedium`、`bodyMedium`、`bodySmall`。长文本单行省略，读屏合并整张卡片。
 

@@ -28,6 +28,7 @@ internal class PlaybackQueue private constructor(private val ids: List<String>, 
         private set
     var wantsPlay = true
         private set
+    val size get() = ids.size
     val previous get() = turn.index > 0
     val next get() = turn.index < ids.lastIndex
 

@@ -46,7 +46,11 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
     val connection = ConnectionEditor(viewModelScope, cloud, library::activate)
     private val connectivity = application.getSystemService(ConnectivityManager::class.java)
     val playback = PlaybackSession(application, viewModelScope, library, cloud::video,
-        { connectivity.activeNetwork != null }, { state.value.settings ?: WatchSettings() })
+        { connectivity.activeNetwork != null }, {
+            val current = state.value
+            val settings = current.settings ?: WatchSettings()
+            if (current.readFailed) settings.copy(steeringEnabled = false) else settings
+        })
 
     override fun onCleared() = playback.close()
 
@@ -65,6 +69,7 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
 
     fun selectOrder(order: VideoOrder) = save { repository.setOrder(order) }
     fun setPlayCount(count: PlayCount) = save { repository.setPlayCount(count) }
+    fun setAutoHide(enabled: Boolean) = save { repository.setAutoHide(enabled) }
     fun setResumePlayback(enabled: Boolean) = save { repository.setResumePlayback(enabled) }
     fun selectLayout(mode: LayoutMode) = save { repository.setLayout(mode) }
     fun selectAppearance(mode: Appearance) = save { repository.setAppearance(mode) }

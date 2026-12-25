@@ -119,7 +119,8 @@ internal class VideoStreamTest : LocalSite() {
 
     @Test fun cancellingBlockedBodyDoesNotWaitForReadTimeout() = runBlocking {
         val calls = StreamCalls(link())
-        server.enqueue(MockResponse().setBody("01234567").setBodyDelay(5, TimeUnit.SECONDS))
+        // 延迟仍超过下方的 2 秒取消上限，同时给 MockWebServer 的 5 秒关停留出余量。
+        server.enqueue(MockResponse().setBody("01234567").setBodyDelay(3, TimeUnit.SECONDS))
         val started = CompletableDeferred<Unit>()
         val pending = async(Dispatchers.IO) {
             calls.stream().use {

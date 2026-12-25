@@ -58,6 +58,7 @@ internal fun SettingsScreen(
     modifier: Modifier = Modifier,
     titleModifier: Modifier = Modifier,
     onCount: (PlayCount) -> Unit,
+    onAutoHide: (Boolean) -> Unit,
     onResumePlayback: (Boolean) -> Unit,
 ) {
     val settings = state.settings ?: return
@@ -149,6 +150,8 @@ internal fun SettingsScreen(
                 SettingsRow("每条播放次数", settings.playCount.label, enabled = !state.readFailed) { edit = true }
                 SettingsSwitchRow("返回前台恢复播放", "仅恢复离开前正在播放的视频",
                     settings.resumePlayback, enabled = !state.readFailed, onCheckedChange = onResumePlayback)
+                SettingsSwitchRow("自动隐藏播放控件", "播放中 5 秒无操作后隐藏，轻触画面可再次显示",
+                    settings.autoHide, enabled = !state.readFailed, onCheckedChange = onAutoHide)
                 if (edit) PlayCountSheet(settings.playCount, onCount) { edit = false }
             }
             SettingsGroup("车机控制", Modifier, singleChoice = false) {

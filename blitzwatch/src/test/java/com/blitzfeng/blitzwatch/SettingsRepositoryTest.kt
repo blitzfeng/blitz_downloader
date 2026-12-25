@@ -69,6 +69,21 @@ class SettingsRepositoryTest {
         }
     }
 
+    @Test fun autoHideMigratesOldStoreAndSurvivesReopen() {
+        withStore { SettingsRepository(it).setSteering(false) }
+        withStore {
+            val repo = SettingsRepository(it)
+            assertEquals(true, repo.settings.first().autoHide)
+            repo.setAutoHide(false)
+        }
+        withStore {
+            val repo = SettingsRepository(it)
+            assertEquals(WatchSettings(steeringEnabled = false, autoHide = false), repo.settings.first())
+            it.edit { prefs -> prefs[stringPreferencesKey("auto_hide_controls")] = "unknown" }
+            assertEquals(WatchSettings(steeringEnabled = false), repo.settings.first())
+        }
+    }
+
     @Test
     fun startupCheckDefaultsOnAndCanBeDisabledAcrossRestarts() {
         withStore {

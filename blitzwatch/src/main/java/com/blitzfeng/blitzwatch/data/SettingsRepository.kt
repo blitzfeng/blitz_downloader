@@ -40,6 +40,7 @@ internal data class WatchSettings(
     val order: VideoOrder = VideoOrder.DOWNLOADED,
     val playCount: PlayCount = PlayCount(),
     val resumePlayback: Boolean = true,
+    val autoHide: Boolean = true,
 )
 
 /** 只观察已落盘的偏好。写入使用单键事务，失败交给界面提示，保留上次确认的选择。 */
@@ -52,6 +53,7 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
 
     private val orderKey = stringPreferencesKey("home_order")
     private val countKey = stringPreferencesKey("play_count")
+    private val hideKey = booleanPreferencesKey("auto_hide_controls")
     private val resumeKey = booleanPreferencesKey("resume_playback")
 
     val settings: Flow<WatchSettings> = store.data.map { values ->
@@ -66,12 +68,17 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
                 "unlimited" -> PlayCount.unlimited
                 else -> PlayCount.custom(raw.orEmpty()) ?: PlayCount()
             },
+            autoHide = values.asMap()[hideKey] as? Boolean ?: true,
             resumePlayback = values.asMap()[resumeKey] as? Boolean ?: true,
         )
     }.distinctUntilChanged()
 
     suspend fun setPlayCount(count: PlayCount) {
         store.edit { it[countKey] = count.times?.toString() ?: "unlimited" }
+    }
+
+    suspend fun setAutoHide(enabled: Boolean) {
+        store.edit { it[hideKey] = enabled }
     }
 
     suspend fun setResumePlayback(enabled: Boolean) {

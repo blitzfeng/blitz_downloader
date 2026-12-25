@@ -47,6 +47,7 @@ internal fun WatchNavigation(
     onCheckOnStart: (Boolean) -> Unit = viewModel<WatchViewModel>()::setCheckOnStart,
     playback: PlaybackSession = viewModel<WatchViewModel>().playback,
     onCount: (PlayCount) -> Unit = viewModel<WatchViewModel>()::setPlayCount,
+    onAutoHide: (Boolean) -> Unit = viewModel<WatchViewModel>()::setAutoHide,
     onResumePlayback: (Boolean) -> Unit = viewModel<WatchViewModel>()::setResumePlayback,
 ) {
     val controller = rememberNavController()
@@ -120,7 +121,7 @@ internal fun WatchNavigation(
                 library = local, refresh = refresh, onCheckOnStart = onCheckOnStart,
                 onBack = { controller.popBackStack() },
                 titleModifier = titleModifier,
-                onCount = onCount, onResumePlayback = onResumePlayback,
+                onCount = onCount, onResumePlayback = onResumePlayback, onAutoHide = onAutoHide,
             )
         }
     }

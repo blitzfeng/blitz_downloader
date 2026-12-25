@@ -52,6 +52,7 @@ internal class PlaybackSession(
     private val resolve: suspend (HomeRevision, Asset) -> VideoLink,
     private val online: () -> Boolean,
     private val settings: () -> WatchSettings,
+    requestFocus: RequestFocus = context::requestPlaybackFocus,
 ) {
     private var selection by mutableStateOf<Selection?>(null)
     private var queue: PlaybackQueue? = null
@@ -64,6 +65,27 @@ internal class PlaybackSession(
     private var startPaused = false
     private var listener: Player.Listener? = null
 
+    private val focus = PlaybackFocus(requestFocus, { playing }, ::focusChanged)
+
+    var interrupted by mutableStateOf(false)
+        private set
+
+    private fun focusChanged() {
+        if (!focus.controls) interaction++
+        interrupted = focus.waiting
+        if (focus.blocked) queue?.pause()
+        applyIntent()
+    }
+    private var normalVolume: Float? = null
+    private var media by mutableStateOf<PlaybackMedia?>(null)
+    val mediaSession get() = media?.session
+    val queueSize get() = queue?.size ?: 0
+    var interaction by mutableIntStateOf(0)
+        private set
+    var input by mutableStateOf(Any())
+        private set
+    var seekable by mutableStateOf(false)
+        private set
     var player by mutableStateOf<ExoPlayer?>(null)
         private set
     var turn by mutableStateOf<Turn?>(null)
@@ -96,6 +118,7 @@ internal class PlaybackSession(
         val replacing = foreground.value
         close()
         foreground.value = replacing
+        focus.reset(lost = false)
         selection = request
         startPaused = false
         error = null
@@ -136,13 +159,16 @@ internal class PlaybackSession(
     fun enter() {
         if (!active) return
         foreground.value = true
+        input = Any()
         applyIntent()
     }
 
     fun leave() {
         if (!foreground.value) return
         foreground.value = false
-        if (!settings().resumePlayback || player?.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS) {
+        interaction++
+        input = Any()
+        if (!focus.leave(settings().resumePlayback)) {
             startPaused = true
             queue?.pause()
         }
@@ -150,31 +176,94 @@ internal class PlaybackSession(
         player?.pause()
         playing = false
         wantsPlay = queue?.wantsPlay == true
+        updateMedia()
     }
 
     fun toggle() {
         val current = queue ?: return
         if (!foreground.value || error != null) return
-        if (current.wantsPlay) current.pause() else current.play()
+        interaction++
+        if (current.wantsPlay) {
+            current.pause()
+            focus.reset()
+        } else current.play()
         if (current.turn !== turn) startTurn() else applyIntent()
     }
 
     fun move(forward: Boolean) {
         if (!foreground.value || error == PlaybackError.CHANGED) return
-        if (queue?.move(forward) == true) startTurn()
+        interaction++
+        if (queue?.move(forward) == true) {
+            if (focus.waiting) {
+                focus.reset()
+                queue?.pause()
+            }
+            startTurn()
+        }
+    }
+
+    private fun mediaAllowed() = foreground.value && queue != null && !ended && error == null &&
+        settings().steeringEnabled && focus.controls
+
+    fun mediaStep(source: PlaybackMedia, forward: Boolean) {
+        if (source === media && mediaAllowed()) move(forward)
+    }
+
+    fun updateMedia() {
+        if (!mediaAllowed()) {
+            val old = media
+            media = null
+            old?.close()
+        } else if (media == null) {
+            media = PlaybackMedia(context, this)
+        } else media?.refresh()
+    }
+
+    fun accepts(token: Any) = input === token && foreground.value && active
+
+    fun seekRange(token: Any): SeekRange? {
+        val engine = player ?: return null
+        if (!accepts(token) || ended || error != null || !engine.isCurrentMediaItemSeekable ||
+            engine.duration <= 0 || engine.playbackState == Player.STATE_ENDED) return null
+        return SeekRange(engine.currentPosition, engine.duration)
+    }
+
+    fun seek(token: Any, target: Long): Boolean {
+        val range = seekRange(token) ?: return false
+        val engine = player ?: return false
+        engine.seekTo(target.coerceIn(0, range.duration - 1))
+        snapshot()
+        media?.refresh()
+        return true
     }
 
     private fun applyIntent() {
         val current = queue ?: return
+        val engine = player
+        if (engine != null) {
+            if (focus.duck && normalVolume == null) {
+                normalVolume = engine.volume
+                engine.volume *= .2f
+            } else if (!focus.duck) {
+                normalVolume?.let { engine.volume = it }
+                normalVolume = null
+            }
+            if (foreground.value && current.wantsPlay && error == null && !focus.waiting) {
+                if (!focus.acquire()) {
+                    current.pause()
+                    engine.pause()
+                } else if (engine.playbackState == Player.STATE_ENDED) {
+                    finish(engine, current.turn)
+                } else engine.play()
+            } else engine.pause()
+        }
+        interrupted = focus.waiting
         wantsPlay = current.wantsPlay
-        val engine = player ?: return
-        if (foreground.value && wantsPlay && error == null) {
-            if (engine.playbackState == Player.STATE_ENDED) finish(engine, current.turn)
-            else engine.play()
-        } else engine.pause()
+        updateMedia()
     }
 
     private fun startTurn() {
+        interrupted = false
         val current = queue ?: return
         turn = current.turn
         film = null
@@ -213,6 +302,7 @@ internal class PlaybackSession(
         stopAttempt()
         buffering = true
         error = null
+        updateMedia()
         load = owner.launch {
             if (wait > 0) delay(wait)
             foreground.first { it }
@@ -249,9 +339,9 @@ internal class PlaybackSession(
             .setLoadErrorHandlingPolicy(NoAutomaticRetry)
             .createMediaSource(MediaItem.fromUri("watch:///current.mp4"))
         val engine = ExoPlayer.Builder(context)
-            .setAudioAttributes(AudioAttributes.DEFAULT, true)
-            .setHandleAudioBecomingNoisy(true)
+            .setAudioAttributes(AudioAttributes.DEFAULT, false)
             .build()
+        input = Any()
         player = engine
         observe(engine, source)
         engine.setMediaSource(media, position)
@@ -268,11 +358,10 @@ internal class PlaybackSession(
                 if (current()) playing = isPlaying && foreground.value
             }
 
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (current() && !playWhenReady && (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
-                        reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)) {
-                    queue?.pause()
-                    wantsPlay = false
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (current()) {
+                    seekable = engine.isCurrentMediaItemSeekable && engine.duration > 0
+                    media?.refresh()
                 }
             }
 
@@ -307,19 +396,22 @@ internal class PlaybackSession(
     fun snapshot() {
         val engine = player ?: return
         if (engine.duration > 0) duration = engine.duration
-        if (engine.currentPosition > 0) position = engine.currentPosition
+        if (engine.playerError == null) position = engine.currentPosition.coerceAtLeast(0)
     }
 
     private fun finish(engine: ExoPlayer, source: Turn) {
         val current = queue ?: return
         if (engine !== player || engine.playbackState != Player.STATE_ENDED ||
-            !foreground.value || error != null || source !== turn || current.ended) return
+            !foreground.value || focus.waiting || error != null || source !== turn || current.ended) return
         if (!frame) return failPlayback(PlaybackError.DECODE)
         if (!current.complete(source, settings().playCount)) return
+        input = Any()
         if (current.ended) {
+            focus.reset()
             ended = true
             wantsPlay = false
             engine.pause()
+            updateMedia()
         } else if (current.turn.index == source.index) {
             // 复用解码器和有效地址。换监听器后，上一遍排队中的结束回调无法再次推进。
             turn = current.turn
@@ -338,6 +430,11 @@ internal class PlaybackSession(
         }
         val wait = budget.backoff(problem) ?: return failPlayback(problem.playbackError())
         if (problem == Problem.SIGN_EXPIRED) link = null
+        if (focus.waiting) {
+            focus.reset()
+            queue?.pause()
+            wantsPlay = false
+        }
         prepare(wait)
     }
 
@@ -345,6 +442,9 @@ internal class PlaybackSession(
         stopAttempt()
         buffering = false
         error = reason
+        if (focus.waiting) queue?.pause()
+        focus.reset()
+        updateMedia()
     }
 
     private fun invalidate() {
@@ -356,6 +456,9 @@ internal class PlaybackSession(
     }
 
     private fun stopAttempt() {
+        input = Any()
+        normalVolume = null
+        seekable = false
         load?.cancel()
         load = null
         val previous = player
@@ -370,6 +473,8 @@ internal class PlaybackSession(
 
     fun close() {
         foreground.value = false
+        focus.reset()
+        updateMedia()
         monitor?.cancel()
         monitor = null
         selection = null
