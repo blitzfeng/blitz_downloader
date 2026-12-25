@@ -2,6 +2,18 @@
 
 2026-12-26，独立分支 `bw/p6-2-offline-management`，基线 `8d5511fe882700ca9c3acc8afb419b9a86e0ce90`。只构建东看看 Debug。数据来自合成目录、样片和本机回环 HTTP，专用 WatchP61 为 Android 14 / API 34、720 × 1600 px、320 dpi，飞行模式下在测试中注入网络状态。没有访问真实网盘或个人媒体。
 
+## 退修复核（基于 94a6bb5）
+
+空间管理按上一条导航记录区分“返回设置”和“返回离线页”。自动离线返回下载任务，返回动作与无障碍描述共用父页。管理页按当前发布的副本身份核对勾选和快捷选择，换版后剔除旧项并重算条数、体积和全选状态。移除弹窗保存打开时的选择快照，所选项变化时撤下确认操作并提示重新核对。点击确认后仓库仍在事务内复核原快照和快捷选择依据。
+
+本次仅执行下方 Debug 构建、JVM、lintDebug、OpenSpec 严格校验和 Git 差异检查。两个 APK 构建成功，JVM 92/92，无跳过，含 `OfflineTest.replacementDropsOnlyStaleSelectionAndPreservesConfirmationSnapshot`。lintDebug 0 错误，1 条既有 OldTargetApi。主包 SHA-256 为 `cea6b27ea347559f0092eb4efc10f2d2bc56cc6a4d464aeca01a11d6962a4927`，测试包为 `f499b8fa993074ff8a9b1e53fcbd4c70c5ff439f5e353c9f14db900ff8c55c51`。
+
+退修期间设备由主会话独占，本会话未接触设备。下列 Compose 用例已编译，待主会话按下方设备段复测，均包含在 `CachePlaybackTest` 中。下文设备结果和截图均来自退修前的 94a6bb5。
+
+- `managementScreens` 验证从离线网格进入空间再返回，以及自动离线返回任务后保留暂停状态且不保存草稿。
+- `storageBothLayouts` 验证从设置进入空间，仍返回设置并可定位“离线与缓存”。
+- `automaticReplacementInvalidatesSelectionAndOpenConfirmation` 使用合成样片交换原件并逐条开启列表自动更新，分别检查全选后、确认中换版。核对剩余勾选、体积、复核提示、无删除、无排除和零视频请求。
+
 ## 复测
 
 从仓库根运行，只能在主会话分配同一专用测试机且独占期间执行设备段。以下第一组包含专项用例，第二组单独复核并导出截图，不重复计数。

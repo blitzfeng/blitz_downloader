@@ -185,9 +185,13 @@ internal fun WatchNavigation(
                     configure()
                 }
             }
-            composable("storage") {
+            composable("storage") { entry ->
+                val backLabel = remember(entry) {
+                    if (controller.previousBackStackEntry?.destination?.route == "home") "返回离线页" else "返回设置"
+                }
                 key(local.session, local.revision, local.loginRequired) {
-                    CacheScreen(playback.cache, covers, playback.cache.carDevice, !state.readFailed, persistLimit, persistQuota) {
+                    CacheScreen(playback.cache, covers, playback.cache.carDevice, !state.readFailed,
+                        persistLimit, persistQuota, backLabel) {
                         controller.popBackStack()
                     }
                 }
