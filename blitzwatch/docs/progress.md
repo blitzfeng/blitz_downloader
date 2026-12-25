@@ -4,7 +4,7 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 至 P6.1 已通过工程验收并归档。P6.2 正在独立工作树实施。分期只构建 Debug，最终收尾时再构建 Release。
+- **阶段**　P0.1 至 P6.1 已通过工程验收并归档。P6.2 已通过工程验收并集成，见[复测与截图](verification/p6.2/README.md)。分期只构建 Debug，最终收尾时再构建 Release。
 - **P6.2 基线**　`8d5511f`。实施会话 `01a2ae09-9fc4-7dd3-ac78-dccf57bc08ca` 使用独立工作树 `739c/blitz_downloader` 和分支 `bw/p6-2-offline-management`。
 - **P6.2**　[提案](../../openspec/changes/blitzwatch-offline-management/proposal.md) · [离线管理规范](../../openspec/changes/blitzwatch-offline-management/specs/blitzwatch-offline-management/spec.md) · [设计](../../openspec/changes/blitzwatch-offline-management/design.md) · [任务](../../openspec/changes/blitzwatch-offline-management/tasks.md)。覆盖 A08、A12、A13、A25、A33、A40 的本机部分。
 - **P6.1 基线**　`858b96c`。实施会话 `01a2ade0-8cbc-7661-92e6-6e1bf631040a` 使用独立工作树 `68c0/blitz_downloader` 和分支 `bw/p6-1-offline-downloads`。
@@ -54,7 +54,7 @@
 | P4 | 缓存、预取与弱网 | 已归档 | `blitzwatch-playback-cache` | `01a2ac4f` / `bw/p4-playback-cache` | `b240423` · [工程验收](verification/p4/README.md) |
 | P5 | 本机自建列表 | 已归档 | `blitzwatch-local-playlists` | `01a2ac7c` / `bw/p5-local-playlists` | `59eacaf` · [工程验收](verification/p5/README.md) |
 | P6.1 | 离线任务 | 已归档 | `blitzwatch-offline-downloads` | `01a2ade0` / `bw/p6-1-offline-downloads` | `f2f5b0b` · [工程验收](verification/p6.1/README.md) |
-| P6.2 | 离线管理与空间 | 实施中 | `blitzwatch-offline-management` | `01a2ae09` / `bw/p6-2-offline-management` | — |
+| P6.2 | 离线管理与空间 | 已集成 | `blitzwatch-offline-management` | `01a2ae09` / `bw/p6-2-offline-management` | `cb8df09` · [工程验收](verification/p6.2/README.md) |
 | P7.1 | 独立列表服务 | 待规划 | — | — | — |
 | P7.2 | Android 列表同步 | 待规划 | — | — | — |
 | P8.1 | 手机扫码配置 | 待规划 | — | — | — |
@@ -117,3 +117,4 @@
 | P6.1 验收 | 首交 `088ac86`，退修至 `f2f5b0b`，集成 `4e8447e`。19/19 任务、105 项 JVM 和 114 项模拟器测试通过。见[报告和截图](verification/p6.1/README.md) | P6.2 接续离线页、批量任务和空间管理 |
 | P6.1 归档 | 验收提交 `66be2ac`，同步[离线下载正式规范](../../openspec/specs/blitzwatch-offline-downloads/spec.md)，6 条需求、13 个场景 | 保留设备验证边界及真实环境待测项 |
 | P6.2 派发 | P6.1 归档 `91435dc`，从 `8d5511f` 派发 19 项任务。仅东看看模块、必要迁移、测试和本变更交接材料。定向设备限本机专用 WatchP61 | 主会话复核离线来源、批量操作、30 天勾选、移除保护和配额。P6.1 验收 APK 留在本机 `build/blitzwatch-p6.1/` |
+| P6.2 验收 | 从 `94a6bb5` 退修至 `cb8df09`，修复副本换版导致的过期勾选、确认与返回提示。集成 `3ae2d85`，19/19 项，[Debug 复测和 18 张截图](verification/p6.2/README.md) | JVM 109/109、专用 Android 14 模拟器 123/123、迁移与解码通过。实机、真实网络、满盘及长期压力待测 |
