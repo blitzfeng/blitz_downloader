@@ -1,6 +1,7 @@
 package com.blitzfeng.blitzwatch.data.library
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.Embedded
 import androidx.room.Entity
@@ -92,9 +93,17 @@ internal data class Asset(
     val size: Long,
 )
 
+// 仅由本机观看记录提供。与公开索引隔离，作品暂时失效或更新时不清除。
+@Entity(
+    tableName = "watched_videos", primaryKeys = ["localId", "videoId"],
+    foreignKeys = [ForeignKey(Video::class, ["localId", "videoId"], ["localId", "videoId"])],
+)
+internal data class WatchedVideo(val localId: String, val videoId: String)
+
 @Database(
-    entities = [Library::class, Author::class, Tag::class, Video::class, VideoTag::class, Asset::class],
-    version = 1, exportSchema = true,
+    entities = [Library::class, Author::class, Tag::class, Video::class, VideoTag::class, Asset::class, WatchedVideo::class],
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    version = 2, exportSchema = true,
 )
 internal abstract class WatchDatabase : RoomDatabase() {
     abstract fun library(): LibraryDao

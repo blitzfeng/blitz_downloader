@@ -1,5 +1,6 @@
 package com.blitzfeng.blitzwatch.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -30,12 +30,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -52,21 +52,19 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.blitzfeng.blitzwatch.R
-import com.blitzfeng.blitzwatch.data.library.LibraryState
-import com.blitzfeng.blitzwatch.data.library.MediaLibraryRepository
-import com.blitzfeng.blitzwatch.data.library.CoverLoader
+import com.blitzfeng.blitzwatch.data.library.*
 import com.blitzfeng.core.designsystem.BlitzSpacing
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class Destination(val title: String, val icon: Int) {
+private enum class Destination(val title: String, val icon: Int, val panel: Panel? = null) {
     All("全部", R.drawable.ic_all),
     Playlists("播放列表", R.drawable.ic_playlist),
     Offline("已离线", R.drawable.ic_offline),
-    Authors("作者", R.drawable.ic_author),
-    Tags("标签", R.drawable.ic_tag),
-    Search("搜索", R.drawable.ic_search),
+    Authors("作者", R.drawable.ic_author, Panel.AUTHORS),
+    Tags("标签", R.drawable.ic_tag, Panel.TAGS),
+    Search("搜索", R.drawable.ic_search, Panel.SEARCH),
     Settings("设置", R.drawable.ic_settings),
 }
 
@@ -79,10 +77,37 @@ internal fun HomeScreen(
     refresh: () -> Unit = {},
     repository: MediaLibraryRepository? = null,
     covers: CoverLoader? = null,
+    order: VideoOrder = VideoOrder.DOWNLOADED,
+    onOrder: (VideoOrder) -> Unit = {},
     onSettings: () -> Unit,
-) {
-    val position = rememberSaveable(saver = HomePosition.saver) { HomePosition() }
-    val populated = (library.count ?: 0) > 0 && library.revision != null
+) = key(library.session, library.revision?.localId) {
+    val libraryId = library.revision?.localId
+    val filters = rememberSaveable(saver = HomeFilters.saver(libraryId, library.session)) { HomeFilters() }
+    LaunchedEffect(car) {
+        if (car && filters.draft != filters.applied) filters.apply(filters.applied, close = false)
+    }
+    val query = filters.applied.copy(order = order)
+    val position = rememberSaveable(query, saver = HomePosition.saver(libraryId, library.session, query)) { HomePosition() }
+    val revision = library.revision
+    val populated = (library.count ?: 0) > 0 && revision != null
+    val enabled = populated && repository != null
+    val panel = filters.panel.takeIf { enabled }
+    val authors = if (repository != null && revision != null && (panel == Panel.AUTHORS || query.author != null)) {
+        choices(repository, revision, query, Facet.AUTHOR)
+    } else null
+    val tags = if (repository != null && revision != null && (panel == Panel.TAGS || query.tags.isNotEmpty())) {
+        choices(repository, revision, if (!car && panel == Panel.TAGS) filters.draft else query, Facet.TAG)
+    } else null
+    val results: @Composable () -> Unit = {
+        LibraryContent(car, cloud, onConfigure, library, refresh, repository, covers, position,
+            filters, query, authors?.getOrNull().orEmpty(), tags?.getOrNull().orEmpty(), onOrder)
+    }
+    val panelContent: @Composable () -> Unit = {
+        if (panel != null && repository != null && revision != null) {
+            FilterPanel(car, filters, panel, repository, revision, authors, tags)
+        }
+    }
+    BackHandler(car && panel != null) { filters.open(null) }
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(
@@ -111,19 +136,30 @@ internal fun HomeScreen(
         }
         if (car) {
             Row(Modifier.fillMaxSize()) {
-                CarRail(onSettings)
-                LibraryContent(car, cloud, onConfigure, library, refresh, repository, covers, position)
+                CarRail(filters, enabled, onSettings)
+                BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+                    val sideBySide = maxWidth >= 536.dp && maxWidth >= 440.dp * LocalDensity.current.fontScale
+                    val panelWidth = (maxWidth * 0.38f).coerceIn(212.dp, 288.dp)
+                    Row(Modifier.fillMaxSize()) {
+                        if (sideBySide && panel != null) {
+                            Box(Modifier.width(panelWidth)) { panelContent() }
+                        }
+                        Box(Modifier.weight(1f)) { results() }
+                    }
+                    if (!sideBySide && panel != null) {
+                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { panelContent() }
+                    }
+                }
             }
         } else {
-            Box(Modifier.weight(1f)) {
-                LibraryContent(car, cloud, onConfigure, library, refresh, repository, covers, position)
-            }
+            Box(Modifier.weight(1f)) { results() }
+            panelContent()
             Row(Modifier.fillMaxWidth().padding(vertical = BlitzSpacing.inline)) {
                 listOf(
                     Destination.All, Destination.Authors, Destination.Tags,
                     Destination.Playlists, Destination.Offline,
                 ).forEach { item ->
-                    NavigationItem(item, false, 64.dp, Modifier.weight(1f))
+                    NavigationItem(item, false, 64.dp, filters, enabled, Modifier.weight(1f))
                 }
             }
         }
@@ -131,7 +167,7 @@ internal fun HomeScreen(
 }
 
 @Composable
-private fun CarRail(onSettings: () -> Unit) {
+private fun CarRail(filters: HomeFilters, enabled: Boolean, onSettings: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxHeight()) {
         val width = if (maxWidth >= 600.dp) 104.dp else 80.dp
         val height = ((maxHeight - 24.dp) / 7).coerceIn(64.dp, 104.dp)
@@ -143,19 +179,19 @@ private fun CarRail(onSettings: () -> Unit) {
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column {
-                        NavigationItem(Destination.All, true, height)
-                        NavigationItem(Destination.Playlists, true, height)
-                        NavigationItem(Destination.Offline, true, height)
+                        NavigationItem(Destination.All, true, height, filters, enabled)
+                        NavigationItem(Destination.Playlists, true, height, filters, enabled)
+                        NavigationItem(Destination.Offline, true, height, filters, enabled)
                     }
                     HorizontalDivider(Modifier.width(44.dp).padding(vertical = BlitzSpacing.inline))
                     Column {
-                        NavigationItem(Destination.Authors, true, height)
-                        NavigationItem(Destination.Tags, true, height)
-                        NavigationItem(Destination.Search, true, height)
+                        NavigationItem(Destination.Authors, true, height, filters, enabled)
+                        NavigationItem(Destination.Tags, true, height, filters, enabled)
+                        NavigationItem(Destination.Search, true, height, filters, enabled)
                     }
                 }
             }
-            NavigationItem(Destination.Settings, true, height, onClick = onSettings)
+            NavigationItem(Destination.Settings, true, height, filters, enabled, onSettings = onSettings)
         }
     }
 }
@@ -165,13 +201,23 @@ private fun NavigationItem(
     item: Destination,
     car: Boolean,
     minHeight: Dp,
+    filters: HomeFilters,
+    enabled: Boolean,
     modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
+    onSettings: (() -> Unit)? = null,
 ) {
-    val active = item == Destination.All
+    val active = (item == Destination.All || item.panel != null) && item.panel == filters.panel
+    val onClick: (() -> Unit)? = when {
+        item == Destination.Settings -> onSettings
+        !enabled -> null
+        item == Destination.All -> ({ filters.apply(VideoQuery()) })
+        item.panel != null -> ({ filters.open(item.panel) })
+        else -> null
+    }
     val colors = MaterialTheme.colorScheme
     val action = if (onClick != null) {
         Modifier.clickable(role = Role.Button, onClick = onClick)
+            .semantics { if (item != Destination.Settings) selected = active }
     } else {
         Modifier.semantics(mergeDescendants = true) {
             role = Role.Tab
@@ -238,7 +284,14 @@ private fun UpdateAction(car: Boolean, library: LibraryState, refresh: () -> Uni
 private fun LibraryContent(
     car: Boolean, cloud: ConnectionState, onConfigure: () -> Unit, library: LibraryState, refresh: () -> Unit,
     repository: MediaLibraryRepository?, covers: CoverLoader?, position: HomePosition,
+    filters: HomeFilters, query: VideoQuery, authors: List<Candidate>, tags: List<Candidate>,
+    onOrder: (VideoOrder) -> Unit,
 ) {
+    val revision = library.revision
+    val enabled = revision != null && revision.total > 0 && repository != null
+    var count by remember(query, revision) {
+        mutableStateOf(library.count.takeIf { query == VideoQuery(order = query.order) })
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val showSortLabel = maxWidth >= 300.dp * LocalDensity.current.fontScale
         val large = car && maxWidth >= 400.dp
@@ -256,9 +309,9 @@ private fun LibraryContent(
                         style = if (large) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                     )
-                    library.count?.let {
+                    count?.let {
                         Text(
-                            it.toString(), Modifier
+                            it.toString(), Modifier.testTag("result-count")
                                 .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f), MaterialTheme.shapes.medium)
                                 .padding(horizontal = BlitzSpacing.inline, vertical = 2.dp),
                             style = if (large) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
@@ -266,37 +319,14 @@ private fun LibraryContent(
                         )
                     }
                 }
-                Row(
-                    Modifier.semantics(mergeDescendants = true) {
-                        role = Role.Button
-                        disabled()
-                    }
-                        .widthIn(min = BlitzSpacing.touchTarget).heightIn(min = BlitzSpacing.touchTarget).alpha(0.82f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.inline),
-                ) {
-                    Icon(painterResource(R.drawable.ic_sort), "排序", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (showSortLabel) {
-                        Text("最近下载", style = if (large) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+                OrderMenu(query.order, enabled, showSortLabel, onOrder)
                 if (!car) {
-                    Box(
-                        Modifier.size(BlitzSpacing.touchTarget).semantics(mergeDescendants = true) {
-                            role = Role.Button
-                            disabled()
-                        },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painterResource(R.drawable.ic_search), "搜索",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        )
+                    IconButton(onClick = { filters.open(Panel.SEARCH) }, enabled = enabled) {
+                        Icon(painterResource(R.drawable.ic_search), "搜索")
                     }
                 }
             }
-            val revision = library.revision
+            if (enabled) Conditions(filters, authors, tags)
             if (revision != null && revision.total > 0 && library.problem != null) {
                 Text("检查失败，已保留本机资料 · " + library.problem.hint,
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
@@ -308,7 +338,8 @@ private fun LibraryContent(
                 modifier = Modifier.weight(1f),
             ) {
                 if (revision != null && revision.total > 0 && repository != null && covers != null) {
-                    VideoGrid(car, revision, repository, covers, position)
+                    VideoGrid(car, revision, repository, covers, position, query) { count = it }
+                    if (count == 0) NoMatches { filters.apply(VideoQuery(), close = false) }
                 } else {
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                         LibraryStatus(car, cloud, onConfigure, library, refresh,

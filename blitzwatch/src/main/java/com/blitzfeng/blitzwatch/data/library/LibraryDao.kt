@@ -7,7 +7,6 @@ import androidx.room.Query
 import androidx.room.RawQuery
 import androidx.room.Update
 import androidx.room.Upsert
-import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteQuery
 import com.blitzfeng.blitzwatch.data.connection.LibraryScope
 import kotlinx.coroutines.flow.Flow
@@ -32,25 +31,10 @@ internal abstract class LibraryDao {
     @Query("SELECT COUNT(*) $AVAILABLE")
     abstract suspend fun availableCount(id: String): Int
 
-    @Query("""
-        SELECT v.videoId, a.name AS author, v.title AS description, v.publishedAtSec,
-               c.path AS cover_path, c.sha256 AS cover_sha256, c.size AS cover_size
-        FROM videos v JOIN authors a USING(localId, authorKey)
-        LEFT JOIN media_assets c ON c.localId = v.localId AND c.videoId = v.videoId AND c.role = 'cover'
-        WHERE v.localId = :id AND v.available = 1
-        ORDER BY v.downloadedAtMs DESC, v.videoId DESC LIMIT :limit OFFSET :offset
-    """)
-    abstract suspend fun homePage(id: String, offset: Int, limit: Int): List<HomeVideo>
-
-    // SQLite 的 IS 可比较两个空值。锚点失效时外层查询无记录，交由调用方回退。
-    @Query("""
-        SELECT (SELECT COUNT(*) FROM videos v WHERE v.localId = :id AND v.available = 1 AND (
-            v.downloadedAtMs > anchor.downloadedAtMs OR
-            (v.downloadedAtMs IS NOT NULL AND anchor.downloadedAtMs IS NULL) OR
-            (v.downloadedAtMs IS anchor.downloadedAtMs AND v.videoId > anchor.videoId)
-        )) FROM videos anchor WHERE anchor.localId = :id AND anchor.videoId = :videoId AND anchor.available = 1
-    """)
-    abstract suspend fun rank(id: String, videoId: String): Int?
+    @RawQuery abstract suspend fun homePage(query: SupportSQLiteQuery): List<HomeVideo>
+    @RawQuery abstract suspend fun rank(query: SupportSQLiteQuery): Int?
+    @RawQuery abstract suspend fun count(query: SupportSQLiteQuery): Int
+    @RawQuery abstract suspend fun candidates(query: SupportSQLiteQuery): List<Candidate>
 
     @Query("SELECT * $AVAILABLE AND videoId = :videoId")
     abstract suspend fun video(id: String, videoId: String): Video?
@@ -73,20 +57,16 @@ internal abstract class LibraryDao {
     @Query("SELECT tagKey $LINKS AND videoId = :videoId ORDER BY tagKey")
     abstract suspend fun tagKeys(id: String, videoId: String): List<String>
 
-    // 列名只取枚举。逆向扫描复合索引，未知值排在末尾，同值用字符串 ID 决定顺序。
-    private fun ordered(order: VideoOrder) =
-        "FROM videos WHERE localId = ? AND available = 1 ORDER BY ${order.column} DESC, videoId DESC"
-
     suspend fun page(id: String, order: VideoOrder, offset: Int, limit: Int = 50): List<Video> {
         require(offset >= 0 && limit > 0)
-        return queryPage(SimpleSQLiteQuery("SELECT * ${ordered(order)} LIMIT ? OFFSET ?", arrayOf(id, limit, offset)))
+        return queryPage(VideoSql(id, VideoQuery(order = order)).page(offset, limit))
     }
 
     suspend fun orderedIds(id: String, order: VideoOrder) =
-        queryIds(SimpleSQLiteQuery("SELECT videoId ${ordered(order)}", arrayOf(id)))
+        queryStrings(VideoSql(id, VideoQuery(order = order)).ids())
 
     @RawQuery protected abstract suspend fun queryPage(query: SupportSQLiteQuery): List<Video>
-    @RawQuery protected abstract suspend fun queryIds(query: SupportSQLiteQuery): List<String>
+    @RawQuery abstract suspend fun queryStrings(query: SupportSQLiteQuery): List<String>
 
     @Query(
         "SELECT (SELECT COUNT(*) $AVAILABLE) AS videos, " +

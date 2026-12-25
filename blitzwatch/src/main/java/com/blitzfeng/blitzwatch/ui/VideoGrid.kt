@@ -39,9 +39,12 @@ internal class HomePosition(
     var rowHeight: Int = 0,
 ) {
     companion object {
-        val saver = listSaver<HomePosition, Any>(
-            save = { listOf(it.library, it.video, it.index, it.offset, it.rowHeight) },
-            restore = { HomePosition(it[0] as String, it[1] as String, it[2] as Int, it[3] as Int, it[4] as Int) },
+        fun saver(libraryId: String?, session: Long, query: VideoQuery) = listSaver<HomePosition, Any>(
+            save = { listOf(it.library, it.video, it.index, it.offset, it.rowHeight, session, query.order.name) },
+            restore = {
+                if (it[0] != libraryId || it[5] != session || it[6] != query.order.name) null
+                else HomePosition(it[0] as String, it[1] as String, it[2] as Int, it[3] as Int, it[4] as Int)
+            },
         )
     }
 }
@@ -49,7 +52,7 @@ internal class HomePosition(
 @Composable
 internal fun VideoGrid(
     car: Boolean, revision: HomeRevision, repository: MediaLibraryRepository,
-    covers: CoverLoader, position: HomePosition,
+    covers: CoverLoader, position: HomePosition, query: VideoQuery, onCount: (Int) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val columns = (maxWidth / (144.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)))
@@ -58,7 +61,7 @@ internal fun VideoGrid(
         val rowHeight = with(LocalDensity.current) {
             ((maxWidth - BlitzSpacing.cardGap * (columns - 1)) / columns / ratio).roundToPx()
         }
-        key(revision, columns, rowHeight) {
+        key(revision, query, columns, rowHeight) {
             var window by remember { mutableStateOf<HomeWindow?>(null) }
             var failed by remember { mutableStateOf(false) }
             var attempt by remember { mutableIntStateOf(0) }
@@ -66,7 +69,8 @@ internal fun VideoGrid(
             LaunchedEffect(attempt) {
                 failed = false
                 try {
-                    window = repository.window(revision, saved?.index ?: 0, saved?.video)
+                    window = repository.window(revision, saved?.index ?: 0, saved?.video, query)
+                    window?.let { onCount(it.total) }
                     failed = window == null
                 } catch (e: CancellationException) {
                     throw e
@@ -78,6 +82,7 @@ internal fun VideoGrid(
             when {
                 failed -> androidx.compose.material3.TextButton(onClick = { attempt++ }) { Text("重新读取本机视频") }
                 current == null -> CircularProgressIndicator()
+                current.total == 0 -> Unit
                 else -> {
                     val grid = remember {
                         LazyGridState(current.position, saved?.takeIf { it.rowHeight == rowHeight }?.offset ?: 0)
@@ -87,7 +92,7 @@ internal fun VideoGrid(
                             .distinctUntilChanged().collectLatest { page ->
                                 if (window?.position?.div(HOME_PAGE_SIZE) == page) return@collectLatest
                                 try {
-                                    val next = repository.window(revision, page * HOME_PAGE_SIZE)
+                                    val next = repository.window(revision, page * HOME_PAGE_SIZE, null, query)
                                     if (next != null) window = next else failed = true
                                 } catch (e: CancellationException) {
                                     throw e
@@ -117,7 +122,7 @@ internal fun VideoGrid(
                         verticalArrangement = Arrangement.spacedBy(BlitzSpacing.cardGap),
                         contentPadding = PaddingValues(bottom = BlitzSpacing.content),
                     ) {
-                        items(revision.total) { index ->
+                        items(current.total) { index ->
                             VideoCard(car, ratio, current[index], revision, covers)
                         }
                     }

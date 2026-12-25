@@ -27,21 +27,44 @@ internal data class HomeVideo(
 
 internal const val HOME_PAGE_SIZE = 48
 
-internal class HomeWindow(val position: Int, val start: Int, val videos: List<HomeVideo>) {
+internal class HomeWindow(val total: Int, val position: Int, val start: Int, val videos: List<HomeVideo>) {
     operator fun get(index: Int) = videos.getOrNull(index - start)
 }
 
-// 每次只读取锚点所在页和相邻两页。数量、排名与卡片共用同一事务快照。
-internal suspend fun WatchDatabase.window(revision: HomeRevision, index: Int, anchor: String? = null) =
-    withTransaction {
-        val dao = library()
-        val id = revision.localId
-        if (dao.find(revision.scope)?.revision != revision || dao.availableCount(id) != revision.total) {
-            return@withTransaction null
-        }
-        val position = (anchor?.let { dao.rank(id, it) } ?: index).coerceIn(0, maxOf(0, revision.total - 1))
-        val page = position / HOME_PAGE_SIZE
-        val start = maxOf(0, page - 1) * HOME_PAGE_SIZE
-        val end = minOf(revision.total, (page + 2) * HOME_PAGE_SIZE)
-        HomeWindow(position, start, dao.homePage(id, start, end - start))
+private suspend fun <T> WatchDatabase.readRevision(
+    revision: HomeRevision, query: VideoQuery, read: suspend LibraryDao.(VideoSql) -> T,
+): T? = withTransaction {
+    val dao = library()
+    val row = dao.find(revision.scope)
+    if (row?.revision != revision || row.successMs <= 0 || dao.availableCount(row.localId) != revision.total) {
+        return@withTransaction null
     }
+    dao.read(VideoSql(row.localId, query))
+}
+
+internal suspend fun WatchDatabase.orderedIds(revision: HomeRevision, query: VideoQuery) =
+    readRevision(revision, query) { queryStrings(it.ids()) }
+
+internal suspend fun WatchDatabase.suggestions(revision: HomeRevision, query: VideoQuery) =
+    readRevision(revision, query.copy(keyword = "")) { sql ->
+        queryStrings(sql.suggestions()).asSequence().map { it.trim() }.filter { it.isNotEmpty() }
+            .distinct().take(6).toList()
+    }
+
+internal suspend fun WatchDatabase.preview(revision: HomeRevision, query: VideoQuery) =
+    readRevision(revision, query) { count(it.count()) }
+
+internal suspend fun WatchDatabase.candidates(revision: HomeRevision, query: VideoQuery, facet: Facet) =
+    readRevision(revision, query.without(facet)) { candidates(it.candidates(facet)) }
+
+// 每次只读取锚点所在页和相邻两页。数量、排名与卡片共用同一事务快照。
+internal suspend fun WatchDatabase.window(
+    revision: HomeRevision, index: Int, anchor: String? = null, query: VideoQuery = VideoQuery(),
+) = readRevision(revision, query) { sql ->
+    val total = count(sql.count())
+    val position = (anchor?.let { rank(sql.rank(it)) } ?: index).coerceIn(0, maxOf(0, total - 1))
+    val page = position / HOME_PAGE_SIZE
+    val start = maxOf(0, page - 1) * HOME_PAGE_SIZE
+    val end = minOf(total, (page + 2) * HOME_PAGE_SIZE)
+    HomeWindow(total, position, start, homePage(sql.cards(start, end - start)))
+}

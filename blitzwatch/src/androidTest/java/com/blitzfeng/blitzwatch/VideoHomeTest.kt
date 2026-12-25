@@ -5,6 +5,7 @@ package com.blitzfeng.blitzwatch
 import android.graphics.Bitmap
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -42,19 +43,23 @@ internal class VideoHomeTest {
     @Volatile private var failure: Problem? = null
     @Volatile private var update = sample(145, 2)
 
-    private fun sample(count: Int, sequence: Int) =
-        Sample(count, sequence, title = "山海来信 · ", pictures = pictures.keys.toList())
+    private lateinit var repo: MediaLibraryRepository
+    private var order by mutableStateOf(VideoOrder.DOWNLOADED)
+    private fun sample(count: Int, sequence: Int, filters: Boolean = false) =
+        Sample(count, sequence, title = "山海来信 · ", filterDemo = filters, pictures = pictures.keys.toList())
 
     @After fun close() = f.close()
 
-    private fun render(n: Int) {
-        runBlocking { f.apply(sample(n, 1)) }
+    private fun render(n: Int, filters: Boolean = false, realOrder: Boolean = false) {
+        runBlocking { f.apply(sample(n, 1, filters)) }
         compose.runOnUiThread {
             val owner = compose.activity.lifecycleScope
             val repository = MediaLibraryRepository(owner, { f.db }, {
                 failure?.let { fail(it) }
                 LibraryRequest(demo, update.decode(), { error("合成库") }) { it() }
             }) { false }
+            val model = androidx.lifecycle.ViewModelProvider(compose.activity)[WatchViewModel::class.java]
+            repo = repository
             val editor = ConnectionEditor(owner, object : Connections {
                 override suspend fun restore() = demo
                 override suspend fun login(site: String, username: String, password: String) = error("合成库")
@@ -68,11 +73,14 @@ internal class VideoHomeTest {
                 DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size) then
                     DeviceConfigurationOverride.FontScale(if (size.width == 320.dp) 1.6f else 1f)) {
                     WatchTheme(dark) {
-                        Surface(Modifier.fillMaxSize().testTag("viewport"), color = MaterialTheme.colorScheme.background) {
+                        val frame = if (filters && size.width == 360.dp) Modifier.systemBarsPadding() else Modifier
+                        Surface(frame.fillMaxSize().testTag("viewport"), color = MaterialTheme.colorScheme.background) {
+                            val saved by model.state.collectAsState()
+                            if (realOrder && saved.settings == null) return@Surface
                             WatchNavigation(
-                                WatchState(WatchSettings()), DisplayMode(size.width != 360.dp, dark),
+                                if (realOrder) saved else WatchState(WatchSettings(order = order)), DisplayMode(size.width != 360.dp, dark),
                                 {}, {}, false, {}, {}, {}, connection = editor,
-                                library = repository, covers = covers, onCheckOnStart = {},
+                                library = repository, covers = covers, onOrder = { if (realOrder) model.selectOrder(it) else order = it }, onCheckOnStart = {},
                             )
                         }
                     }
@@ -97,6 +105,251 @@ internal class VideoHomeTest {
         }
     }
 
+    private val panel get() = hasAnyAncestor(hasTestTag("filter-panel"))
+    private val input get() = compose.onNodeWithTag("filter-input")
+
+    private fun click(label: String) = compose.onNode(hasText(label) and hasClickAction()).performClick()
+    private fun option(label: String) = compose.onNode(panel and hasText(label) and hasClickAction())
+    private fun waitOption(label: String) = compose.waitUntilExactlyOneExists(panel and hasText(label), 15000)
+    private fun count(n: Int) = compose.waitUntilExactlyOneExists(hasTestTag("result-count") and hasText("$n"), 15000)
+    private fun back() = androidx.test.espresso.Espresso.pressBack()
+
+    private fun screenshot(name: String, sheet: Boolean = false) {
+        if (InstrumentationRegistry.getArguments().getString("p22Screens") != "true") return
+        compose.waitForIdle()
+        val bitmap = if (sheet) InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+            else compose.onNodeWithTag("viewport").captureToImage().asAndroidBitmap()
+        File(compose.activity.cacheDir, "p22-$name.png").outputStream().use {
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    @Test fun carFiltersAndWindows() {
+        size = DpSize(720.dp, 1100.dp)
+        dark = true
+        render(12, filters = true)
+        click("作者")
+        waitOption("远山")
+        input.performTextReplacement("夏")
+        option("远山").assertDoesNotExist()
+        count(12)
+        input.performTextClearance()
+        option("远山").performClick()
+        count(3)
+        video(11)
+        video(7)
+        val first = compose.onNodeWithText("山海来信 · 11").getUnclippedBoundsInRoot()
+        check(first.top == compose.onNodeWithText("山海来信 · 7").getUnclippedBoundsInRoot().top)
+        compose.waitUntil(10000) {
+            compose.onAllNodesWithTag("cover", useUnmergedTree = true).fetchSemanticsNodes().size == 3
+        }
+        screenshot("car-dark")
+        compose.runOnIdle { dark = false }
+        option("远山").assertIsSelected()
+        screenshot("car-light")
+        click("标签")
+        waitOption("自然")
+        input.performTextReplacement("旅")
+        option("自然").assertDoesNotExist()
+        count(3)
+        input.performTextClearance()
+        option("自然").performClick()
+        option("旅行").performClick()
+        count(1)
+        video(7)
+        option("满足任一").performScrollTo().performClick()
+        count(3)
+        compose.runOnIdle { size = DpSize(1024.dp, 600.dp) }
+        waitGrid()
+        screenshot("landscape")
+        click("搜索")
+        input.performTextReplacement("山海来信 · 1")
+        input.performTextReplacement("不匹配")
+        input.performTextReplacement(" · 7")
+        input.performImeAction()
+        count(1)
+        video(7)
+        screenshot("car-search")
+        back()
+        compose.onNodeWithTag("filter-panel").assertDoesNotExist()
+        count(1)
+        compose.onNodeWithContentDescription("移除· 7").performClick()
+        count(3)
+        click("标签")
+        click("清空标签")
+        count(3)
+        click("标签")
+        compose.onNodeWithTag("filter-panel").assertDoesNotExist()
+        compose.runOnIdle { size = DpSize(320.dp, 640.dp); dark = true }
+        waitGrid()
+        compose.onNodeWithText("标签").performScrollTo().performClick()
+        waitOption("自然")
+        compose.onNodeWithContentDescription("收起").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        screenshot("narrow")
+        compose.onNodeWithTag("filter-options").performScrollToNode(hasText("已看"))
+        option("已看").performClick()
+        count(0)
+        compose.onNodeWithContentDescription("收起").performClick()
+        click("清空条件")
+        count(12)
+    }
+
+    @Test fun phoneDraftSearchCancelAndNoMatches() {
+        render(12, filters = true)
+        click("标签")
+        waitOption("自然")
+        option("自然").performClick()
+        waitOption("查看 6 条")
+        count(12)
+        screenshot("phone-light", true)
+        compose.runOnIdle { dark = true }
+        waitOption("查看 6 条")
+        screenshot("phone-dark", true)
+        compose.onNodeWithContentDescription("关闭").performClick()
+        count(12)
+        click("作者")
+        waitOption("远山")
+        option("远山").performClick()
+        count(3)
+        click("标签")
+        waitOption("自然")
+        option("自然").assertIsNotSelected().performClick()
+        option("旅行").performClick()
+        waitOption("查看 1 条")
+        option("满足任一").performScrollTo().performClick()
+        waitOption("查看 3 条")
+        option("查看 3 条").performClick()
+        compose.onNodeWithContentDescription("移除旅行").assertExists()
+        compose.onNodeWithContentDescription("搜索").performClick()
+        input.performClick()
+        input.performTextReplacement("山海来信")
+        input.performTextReplacement("无匹配")
+        input.performTextReplacement("11")
+        waitOption("查看 1 条")
+        option("查看 1 条").assertIsDisplayed()
+        screenshot("phone-ime", true)
+        input.performImeAction()
+        screenshot("phone-search", true)
+        back()
+        compose.waitUntilDoesNotExist(hasTestTag("filter-panel"), 5000)
+        count(3)
+        compose.onNodeWithContentDescription("排序").performClick()
+        click("点赞最多")
+        compose.onNodeWithContentDescription("搜索").performClick()
+        input.performTextReplacement("不存在")
+        waitOption("查看 0 条")
+        click("查看 0 条")
+        count(0)
+        compose.onNodeWithText("没有匹配的短视频").assertIsDisplayed()
+        screenshot("phone-empty")
+        click("清空条件")
+        count(12)
+        compose.onNodeWithText("点赞最多").assertIsDisplayed()
+        compose.onNodeWithContentDescription("搜索").performClick()
+        waitOption("远山")
+        option("远山").performClick()
+        waitOption("查看 3 条")
+        option("清空搜索").performClick()
+        waitOption("查看 12 条")
+        option("按作者查找").assertIsDisplayed().performClick()
+        compose.onNodeWithText("全部作者").assertExists()
+        waitOption("远山")
+        option("自然").assertDoesNotExist()
+        option("夏川").performClick()
+        count(3)
+        click("全部")
+        count(12)
+    }
+
+    @Test fun filteredNonZeroAnchorAndStaleDraftOnRefresh() {
+        render(120, filters = true)
+        click("作者")
+        waitOption("远山")
+        option("远山").performClick()
+        count(30)
+        waitGrid()
+        grid.performScrollToIndex(14)
+        video(63)
+        grid.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, 70f) }
+        compose.waitForIdle()
+        fun top() = compose.onNodeWithText("山海来信 · 63").getUnclippedBoundsInRoot().top
+        val before = top()
+        check(before < grid.getUnclippedBoundsInRoot().top)
+        click("标签")
+        waitOption("旅行")
+        option("旅行").performClick()
+        waitOption("查看 10 条")
+        back()
+        compose.waitUntilDoesNotExist(hasTestTag("filter-panel"), 5000)
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithContentDescription("返回首页").performClick()
+        waitGrid()
+        count(30)
+        video(63)
+        check(top() == before)
+        update = sample(144, 2, true)
+        click("检查更新")
+        count(36)
+        video(63)
+        check(top() == before)
+        click("标签")
+        compose.onNodeWithTag("filter-panel").assertExists()
+        waitOption("旅行")
+        option("旅行").performClick()
+        waitOption("查看 12 条")
+        update = sample(2, 3, true)
+        compose.runOnIdle { repo.refresh() }
+        waitOption("查看 0 条")
+        option("查看 0 条").performClick()
+        count(0)
+        compose.onNodeWithContentDescription("移除作者 · 0").performClick()
+        count(1)
+        compose.onNodeWithContentDescription("移除旅行").performClick()
+        count(2)
+    }
+
+    @Test fun changingLayoutOrScopeCannotSubmitOldDraft() {
+        val other = demo.copy(accountId = 8)
+        runBlocking { f.apply(sample(24, 1, true), other) }
+        render(12, filters = true)
+        click("标签")
+        waitOption("自然")
+        option("自然").performClick()
+        waitOption("查看 6 条")
+        compose.runOnIdle { size = DpSize(720.dp, 1100.dp) }
+        count(12)
+        option("自然").assertIsNotSelected().performClick()
+        count(6)
+        compose.runOnIdle {
+            repo.activate(other, false)
+            repo.activate(demo, false)
+        }
+        count(12)
+        compose.onNodeWithTag("filter-panel").assertDoesNotExist()
+        compose.onNodeWithTag("conditions").assertDoesNotExist()
+    }
+
+    @Test fun coldStartOrder() {
+        val phase = InstrumentationRegistry.getArguments().getString("p22Restart")
+        render(120, filters = true, realOrder = true)
+        fun sort(label: String) {
+            compose.onNodeWithContentDescription("排序").performClick()
+            compose.onNode(hasText(label) and hasAnyAncestor(isPopup())).performClick()
+            compose.waitUntilExactlyOneExists(hasText(label) and hasContentDescription("排序"), 10000)
+            waitGrid()
+        }
+        if (phase != "read") {
+            grid.performScrollToIndex(54)
+            video(65)
+            sort("最近发布")
+            video(119)
+            sort("点赞最多")
+        }
+        compose.onNodeWithText("点赞最多").assertIsDisplayed()
+        video(99)
+        if (phase != "write") sort("最近下载")
+    }
+
     @Test fun dayNightSizesAndLastRow() {
         render(120)
         for ((w,h) in listOf(360 to 800, 720 to 1100, 1024 to 600, 320 to 640)) {
@@ -112,7 +365,7 @@ internal class VideoHomeTest {
                 compose.onNode(hasText("设置") or hasContentDescription("设置")).assertIsDisplayed()
                     .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
                 compose.onNodeWithContentDescription("上次成功检查", substring = true).assertIsDisplayed()
-                compose.onNodeWithContentDescription("排序").assertIsNotEnabled()
+                compose.onNodeWithContentDescription("排序").assertIsEnabled()
                 compose.waitUntil(10000) {
                     compose.onAllNodesWithTag("cover", useUnmergedTree = true).fetchSemanticsNodes().size >= columns
                 }
@@ -232,6 +485,12 @@ internal class VideoHomeTest {
             }
         }
         waitGrid()
+        compose.onNodeWithContentDescription("搜索").performClick()
+        input.performTextReplacement("山海")
+        waitOption("查看 120 条")
+        option("查看 120 条").performClick()
+        count(120)
+        waitGrid()
         grid.performScrollToIndex(62)
         video(57)
         fun top() = compose.onNodeWithText("山海来信 · 57").getUnclippedBoundsInRoot().top
@@ -240,7 +499,14 @@ internal class VideoHomeTest {
         compose.waitForIdle()
         val offset = top()
         check(offset < initial)
+        click("标签")
+        waitOption("我的点赞")
+        option("我的点赞").performScrollTo().performClick()
+        waitOption("查看 0 条")
         tester.emulateSavedInstanceStateRestore()
+        waitOption("查看 0 条")
+        compose.onNodeWithContentDescription("关闭").performClick()
+        compose.onNodeWithContentDescription("移除山海").assertExists()
         waitGrid()
         video(57)
         check(top() == offset)

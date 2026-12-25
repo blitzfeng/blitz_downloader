@@ -16,6 +16,7 @@ evaluationDependsOn(":app")
 val downloaderSigning = project(":app").extensions.getByType<ApplicationExtension>().signingConfigs
 
 android {
+    sourceSets.getByName("androidTest").assets.srcDir("schemas")
     namespace = "com.blitzfeng.blitzwatch"
     compileSdk {
         version = release(36)

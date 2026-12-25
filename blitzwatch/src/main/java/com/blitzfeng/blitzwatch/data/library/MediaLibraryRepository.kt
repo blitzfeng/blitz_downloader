@@ -23,6 +23,7 @@ internal data class LibraryState(
     val problem: Problem? = null,
     val added: Int = 0,
     val revision: HomeRevision? = null,
+    val session: Long = 0,
 ) {
     val busy get() = loading || checking
     val loginRequired get() = problem == Problem.UNLOCK || problem == Problem.EXPIRED || problem == Problem.ACCOUNT
@@ -38,20 +39,38 @@ internal class MediaLibraryRepository(
     private val current = MutableStateFlow(LibraryState())
     val state = current.asStateFlow()
     private var pending: Job? = null
-    private var generation = 0L
+    @Volatile private var generation = 0L
 
-    suspend fun window(revision: HomeRevision, index: Int, anchor: String? = null): HomeWindow? {
+    private suspend fun <T> read(revision: HomeRevision, load: suspend WatchDatabase.() -> T?): T? {
         val request = generation
         if (state.value.revision != revision) return null
-        val page = withContext(Dispatchers.IO) { database().window(revision, index, anchor) }
-        return page.takeIf { generation == request && state.value.revision == revision }
+        val result = withContext(Dispatchers.IO) { database().load() }
+        return result.takeIf { generation == request && state.value.revision == revision }
     }
+
+    suspend fun window(revision: HomeRevision, index: Int, anchor: String?, query: VideoQuery) =
+        read(revision) { this.window(revision, index, anchor, query) }
+
+    suspend fun orderedIds(revision: HomeRevision, query: VideoQuery) =
+        read(revision) { this.orderedIds(revision, query) }
+
+    suspend fun suggestions(revision: HomeRevision, query: VideoQuery) =
+        read(revision) { this.suggestions(revision, query) }
+
+    suspend fun preview(revision: HomeRevision, query: VideoQuery) =
+        read(revision) { this.preview(revision, query) }
+
+    suspend fun candidates(revision: HomeRevision, query: VideoQuery, facet: Facet) =
+        read(revision) { this.candidates(revision, query, facet) }
 
     @MainThread
     fun activate(scope: LibraryScope?, saved: Boolean) {
         generation++
         pending?.cancel()
-        current.value = LibraryState(scope, loading = scope != null)
+        val previous = current.value
+        val session = if (previous.scope == scope) previous.session else previous.session + 1
+        current.value = if (previous.scope == scope && scope != null) previous.copy(loading = true)
+            else LibraryState(scope, loading = scope != null, session = session)
         if (scope != null) runCheck(scope, startup = !saved)
     }
 
@@ -84,7 +103,7 @@ internal class MediaLibraryRepository(
                     scope, local?.counts?.videos, local?.successMs, checking = check,
                     problem = if (!check && local == null && base.library != null) Problem.DATABASE else null,
                     added = current.value.added,
-                    revision = local?.revision,
+                    revision = local?.revision, session = current.value.session,
                 )
                 if (!check) return@launch
                 val (applied, added) = withContext(Dispatchers.IO) {
@@ -98,7 +117,7 @@ internal class MediaLibraryRepository(
                 }
                 if (request == generation) {
                     current.value = LibraryState(scope, applied.counts.videos, applied.successMs, added = added,
-                        revision = applied.revision)
+                        revision = applied.revision, session = current.value.session)
                 }
             } catch (e: CancellationException) {
                 throw e

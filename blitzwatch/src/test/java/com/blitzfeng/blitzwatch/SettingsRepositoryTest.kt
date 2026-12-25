@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.PreferencesSerializer
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.blitzfeng.blitzwatch.data.Appearance
+import com.blitzfeng.blitzwatch.data.library.VideoOrder
 import com.blitzfeng.blitzwatch.data.LayoutMode
 import com.blitzfeng.blitzwatch.data.SettingsRepository
 import com.blitzfeng.blitzwatch.data.WatchSettings
@@ -100,6 +101,23 @@ class SettingsRepositoryTest {
         repository.setAppearance(Appearance.LIGHT)
         store.edit { it[stringPreferencesKey("layout")] = "unknown" }
         assertEquals(WatchSettings(appearance = Appearance.LIGHT), repository.settings.first())
+    }
+
+    @Test fun homeOrderSurvivesColdStartAndUnknownValuesKeepDisplaySettings() {
+        withStore {
+            SettingsRepository(it).setLayout(LayoutMode.CAR)
+            assertEquals(VideoOrder.DOWNLOADED, SettingsRepository(it).settings.first().order)
+            SettingsRepository(it).setOrder(VideoOrder.PUBLISHED)
+        }
+        withStore {
+            assertEquals(VideoOrder.PUBLISHED, SettingsRepository(it).settings.first().order)
+            SettingsRepository(it).setOrder(VideoOrder.LIKES)
+        }
+        withStore { store ->
+            assertEquals(VideoOrder.LIKES, SettingsRepository(store).settings.first().order)
+            store.edit { it[stringPreferencesKey("home_order")] = "unknown" }
+        }
+        withStore { assertEquals(WatchSettings(LayoutMode.CAR), SettingsRepository(it).settings.first()) }
     }
 
     @Test

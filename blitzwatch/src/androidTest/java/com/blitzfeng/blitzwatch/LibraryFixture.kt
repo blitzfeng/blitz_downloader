@@ -48,6 +48,7 @@ internal class Sample(
     swap: Boolean = false,
     title: String = "合成短片",
     cover: Boolean = true,
+    filterDemo: Boolean = false,
     pictures: List<com.blitzfeng.blitzwatch.data.library.Cover> = emptyList(),
 ) {
     private val version = "v$sequence"
@@ -55,11 +56,22 @@ internal class Sample(
     val bytes = buildString {
         val labels = if (pictures.isEmpty()) """[{"key":"0","name":"同名"},{"key":"1","name":"同名"}]"""
             else """[{"key":"0","name":"远山"},{"key":"1","name":"夏川"}]"""
-        append("""{"schemaVersion":1,"libraryId":"$library","versionId":"$version","authors":$labels,"tags":${labels.replaceFirst("同名", tagName)},"items":[""")
+        fun named(vararg names: String) = names.mapIndexed { index, name ->
+            """{"key":"$index","name":"$name"}"""
+        }.joinToString(",", "[", "]")
+        val authors = if (filterDemo) named("远山", "夏川", "一颗橙", "岛上日记", "阿树") else labels
+        val tags = if (filterDemo) named("自然", "旅行", "城市", "海边", "日落", "夜景")
+            else labels.replaceFirst("同名", tagName)
+        append("""{"schemaVersion":1,"libraryId":"$library","versionId":"$version","authors":$authors,"tags":$tags,"items":[""")
         for (i in 0 until count) {
             if (i > 0) append(',')
-            val key = i % 2
+            val key = if (!filterDemo) i % 2 else if (i < 2) 4 else 3 - i % 4
             val tag = if (swap && i == 0) 1 else key
+            val keys = if (!filterDemo) "\"$tag\"" else buildList {
+                if (i % 2 == 1) add(0)
+                if (i % 3 == 1) add(1)
+                if (i % 2 == 0) add(2 + (i / 2) % 4)
+            }.joinToString(",") { "\"$it\"" }
             val hash = i.toString(16).padStart(64, 'a')
             fun member(role: String, ext: String) =
                 """{"ordinal":1,"role":"$role","path":"media/aa/$hash.$ext","size":1024,"sha256":"$hash"}"""
@@ -77,7 +89,7 @@ internal class Sample(
                 else -> i % 17
             }
             val downloaded = if (pictures.isNotEmpty()) i else if (i == 0) null else i % 7
-            append("""{"id":"0$i","authorKey":"$key","tagKeys":["$tag"],"type":"video","title":"$title$i","downloadedAtMs":$downloaded,"publishedAtSec":$published,"diggCount":${i % 5},"liked":false,"collected":true,"cloudOnly":true,"cover":$image,"members":[${member("video", "mp4")}]}""")
+            append("""{"id":"0$i","authorKey":"$key","tagKeys":[$keys],"type":"video","title":"$title$i","downloadedAtMs":$downloaded,"publishedAtSec":$published,"diggCount":${i % 5},"liked":false,"collected":true,"cloudOnly":true,"cover":$image,"members":[${member("video", "mp4")}]}""")
         }
         append("]}")
     }.toByteArray()

@@ -4,6 +4,8 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
@@ -21,6 +23,7 @@ import androidx.navigation.compose.rememberNavController
 import com.blitzfeng.blitzwatch.data.Appearance
 import com.blitzfeng.blitzwatch.data.LayoutMode
 import com.blitzfeng.blitzwatch.data.library.LibraryState
+import com.blitzfeng.blitzwatch.data.library.VideoOrder
 import com.blitzfeng.blitzwatch.data.library.CoverLoader
 import com.blitzfeng.blitzwatch.data.library.MediaLibraryRepository
 
@@ -38,6 +41,7 @@ internal fun WatchNavigation(
     connection: ConnectionEditor = viewModel<WatchViewModel>().connection,
     library: MediaLibraryRepository = viewModel<WatchViewModel>().library,
     covers: CoverLoader = viewModel<WatchViewModel>().covers,
+    onOrder: (VideoOrder) -> Unit = viewModel<WatchViewModel>()::selectOrder,
     onCheckOnStart: (Boolean) -> Unit = viewModel<WatchViewModel>()::setCheckOnStart,
 ) {
     val controller = rememberNavController()
@@ -67,10 +71,12 @@ internal fun WatchNavigation(
                 }
             }
             Box {
-                HomeScreen(display.car, cloud, configure, local, refresh, library, covers) {
+                HomeScreen(display.car, cloud, configure, local, refresh, library, covers,
+                    state.settings?.order ?: VideoOrder.DOWNLOADED, onOrder) {
                     controller.navigate("settings") { launchSingleTop = true }
                 }
-                SnackbarHost(messages, Modifier.align(Alignment.BottomCenter))
+                SnackbarHost(messages, Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = if (display.car) 0.dp else 80.dp))
             }
         }
         composable("connection") {

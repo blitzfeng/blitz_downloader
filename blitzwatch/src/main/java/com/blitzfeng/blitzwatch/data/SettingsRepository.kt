@@ -1,6 +1,7 @@
 package com.blitzfeng.blitzwatch.data
 
 import android.content.Context
+import com.blitzfeng.blitzwatch.data.library.VideoOrder
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -23,6 +24,7 @@ internal data class WatchSettings(
     val startupPortrait: Boolean? = null,
     val steeringEnabled: Boolean = true,
     val checkOnStart: Boolean = true,
+    val order: VideoOrder = VideoOrder.DOWNLOADED,
 )
 
 /** 只观察已落盘的偏好。写入使用单键事务，失败交给界面提示，保留上次确认的选择。 */
@@ -33,6 +35,8 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
     private val steeringKey = booleanPreferencesKey("steering_enabled")
     private val checkKey = booleanPreferencesKey("check_library_on_start")
 
+    private val orderKey = stringPreferencesKey("home_order")
+
     val settings: Flow<WatchSettings> = store.data.map { values ->
         WatchSettings(
             layout = LayoutMode.entries.find { it.name == values[layoutKey] } ?: LayoutMode.AUTO,
@@ -40,8 +44,13 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
             startupPortrait = values[portraitKey],
             steeringEnabled = values[steeringKey] ?: true,
             checkOnStart = values[checkKey] ?: true,
+            order = VideoOrder.entries.find { it.name == values[orderKey] } ?: VideoOrder.DOWNLOADED,
         )
     }.distinctUntilChanged()
+
+    suspend fun setOrder(order: VideoOrder) {
+        store.edit { it[orderKey] = order.name }
+    }
 
     suspend fun setLayout(mode: LayoutMode) {
         store.edit { it[layoutKey] = mode.name }

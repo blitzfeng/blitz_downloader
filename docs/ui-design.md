@@ -41,6 +41,15 @@
 
 页面标题用 `titleLarge`，正文用 `bodyLarge`，辅助说明用 `bodySmall` 和 `onSurfaceVariant`。交互控件触控区域至少 48 × 48dp。沉浸式媒体预览可沿用专用黑底与高对比前景，普通页面和弹窗不继承预览配色。
 
+## 东看看首页筛选
+
+两端共用 [FilterPanel](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/FilterPanel.kt) 和 [FilterControls](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/FilterControls.kt)。筛选状态只通过本机数据改变，日夜模式使用 `WatchTheme` 统一色表。
+
+- 车机二级侧栏使用 `surface`、`extraLarge` 圆角、1 dp 的 `outlineVariant` 描边。左右各留 12 dp。左栏之外通常取剩余宽度的 38%，限制为 212–288 dp。空间不足或大字体时覆盖结果区，主导航和收起按钮保留。
+- 手机使用 M3 模态底部弹层。标题用加粗 `titleLarge`，左右各留 16 dp，正文独立滚动。底部清空与确认按钮至少高 52 dp，使用主题胶囊按钮，确认项显示当前预览数量。输入沿用描边输入框，用 `background` 衬底和 `outlineVariant` 区分静止边界。
+- 作者行使用 `large` 圆角，至少高 60 dp，首字头像为 32 dp 圆形。选项与可移除条件统一用 `medium` 圆角和 `bodyMedium` 字级，触控至少 48 dp，间隔 8 dp。选中时使用 `secondaryContainer`、`onSecondaryContainer` 和加粗文字，配合勾选或移除图标。条件条横向滚动。
+- 普通筛选项、清空按钮和排序菜单使用 `surfaceContainer`，浅色为 `#E9EDF7`，深色为 `#293247`。排序菜单跟随标题行按钮，用勾选和单选语义标示生效值。已看只在筛选和条件条显示。
+
 ## 夯归因与综合审美
 
 综合门槛卡片内使用 OutlinedButton 展示当前范围和「切换或新增」。沿用 MD3 圆角选择弹窗、可滚动单选列表与固定关闭按钮，通用组和已设样例的组优先显示。明确评价方式全局生效。专属组标注锁定主导属性，辅助属性和比例选填。学习计划、审核和复核中保留组名。确认学习计划的每组视频使用 `StudyGroupCheck`，标题行作为单一复选框响应点击，配合 `TriStateCheckbox` 显示全选、部分选中、未选和可用原片计数。没有可选原片时仅展示组名和原因。

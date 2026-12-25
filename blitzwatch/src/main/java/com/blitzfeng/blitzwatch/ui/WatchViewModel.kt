@@ -15,6 +15,7 @@ import com.blitzfeng.blitzwatch.data.library.MediaLibraryRepository
 import com.blitzfeng.blitzwatch.data.library.CoverLoader
 import com.blitzfeng.blitzwatch.data.library.CoverStorage
 import com.blitzfeng.blitzwatch.data.library.WatchDatabase
+import com.blitzfeng.blitzwatch.data.library.VideoOrder
 import kotlinx.coroutines.flow.first
 import java.io.IOException
 import kotlinx.coroutines.Job
@@ -54,6 +55,7 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
         if (current.value.readFailed && !observation.isActive) observation = observeSettings()
     }
 
+    fun selectOrder(order: VideoOrder) = save { repository.setOrder(order) }
     fun selectLayout(mode: LayoutMode) = save { repository.setLayout(mode) }
     fun selectAppearance(mode: Appearance) = save { repository.setAppearance(mode) }
     fun setPortrait(enabled: Boolean) = save { repository.setStartupPortrait(enabled) }
