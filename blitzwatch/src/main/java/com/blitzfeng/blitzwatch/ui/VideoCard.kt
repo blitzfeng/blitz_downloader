@@ -51,7 +51,7 @@ internal fun cardRatio(car: Boolean, wide: Boolean) = when {
 @Composable
 internal fun VideoCard(
     car: Boolean, ratio: Float, video: HomeVideo?, revision: HomeRevision, covers: CoverLoader,
-    highlighted: Boolean = false, onPlay: ((String) -> Unit)? = null,
+    highlighted: Boolean = false, badge: String? = null, onPlay: ((String) -> Unit)? = null,
 ) {
     val download = LocalDownload.current
     val offline = LocalOffline.current
@@ -81,7 +81,7 @@ internal fun VideoCard(
         }
         if (video != null) {
             if (video.videoId in offline.files) {
-                Text(if (video.videoId in offline.updates) "有新版" else "已离线",
+                Text(if (video.videoId in offline.updates) listOfNotNull(badge, "有新版").joinToString(" · ") else badge ?: "已离线",
                     Modifier.align(Alignment.TopStart).padding(BlitzSpacing.inline)
                         .background(CoverBadgeScrim, MaterialTheme.shapes.small)
                         .padding(horizontal = BlitzSpacing.cardGap), color = Color.White,

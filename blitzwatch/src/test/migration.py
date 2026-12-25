@@ -35,7 +35,7 @@ def populate(db, version):
     return [(t["tableName"], ",".join(f["columnName"] for f in t["fields"])) for t in schema["entities"]]
 
 
-for start in range(1, 5):
+for start in range(1, 6):
     with TemporaryDirectory() as directory:
         path = Path(directory) / "test.db"
         db = sqlite3.connect(path)
@@ -43,7 +43,7 @@ for start in range(1, 5):
         tables = populate(db, start)
         snapshot = {f"SELECT {cols} FROM {name}": db.execute(f"SELECT {cols} FROM {name}").fetchall()
                     for name, cols in tables}
-        for i in range(start, 5):
+        for i in range(start, 6):
             source = next(generated.rglob(f"WatchDatabase_AutoMigration_{i}_{i+1}_Impl.java")).read_text()
             sql = re.findall(r'db.execSQL\("(.*?)"\);', source)
             assert sql
@@ -59,7 +59,7 @@ for start in range(1, 5):
         for table in ("offline_files", "download_tasks", "offline_exclusions"):
             assert not db.execute(f"SELECT * FROM {table}").fetchall()
         db.close()
-        print(f"v{start} → v5 逐版重开通过")
+        print(f"v{start} → v6 逐版重开通过")
 
 # 使用 Room 实际生成的成员查询检查跨重开行为。SQL 参数和字段随 DAO 变更同步检查。
 dao = next(generated.rglob("OfflineDao_Impl.java")).read_text()

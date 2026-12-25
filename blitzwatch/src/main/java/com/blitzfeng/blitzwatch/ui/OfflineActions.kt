@@ -12,6 +12,7 @@ import com.blitzfeng.blitzwatch.data.library.OfflineCommand.*
 import com.blitzfeng.core.designsystem.BlitzSpacing
 import com.blitzfeng.core.designsystem.SettingsSwitchRow
 
+internal val LocalRepository = compositionLocalOf<OfflineRepository?> { null }
 internal val LocalOffline = compositionLocalOf { OfflineState() }
 internal val LocalDownload = compositionLocalOf<((HomeVideo) -> Unit)?> { null }
 
@@ -27,7 +28,7 @@ internal fun OfflineHost(
     val state = repo?.state?.collectAsStateWithLifecycle()?.value?.takeIf { it.access?.valid(local) == true }
     var selected by remember(local.revision, local.session, local.loginRequired) { mutableStateOf<HomeVideo?>(null) }
     val open: ((HomeVideo) -> Unit)? = if (repo == null) null else { video -> selected = video }
-    CompositionLocalProvider(LocalOffline provides (state ?: OfflineState()), LocalDownload provides open, content = content)
+    CompositionLocalProvider(LocalRepository provides repo, LocalOffline provides (state ?: OfflineState()), LocalDownload provides open, content = content)
     val video = selected ?: return
     val access = state?.access
     val close = { selected = null }

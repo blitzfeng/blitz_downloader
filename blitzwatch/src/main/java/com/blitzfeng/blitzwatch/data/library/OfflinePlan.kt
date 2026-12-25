@@ -58,3 +58,33 @@ internal fun runnable(tasks: List<DownloadTask>, blocked: Boolean, prefetch: Boo
 internal fun DownloadTask.accepts(callback: DownloadTask, access: Access, state: LibraryState, automatic: Boolean) =
     access.valid(state) && asset.localId == access.id && token == callback.token && asset.sameVersion(callback.asset) &&
         (status == QUEUED || status == RUNNING) && (manual || automatic)
+
+internal data class CopyAge(val videoId: String, val savedMs: Long?, val watched: Boolean, val lastMs: Long?) {
+    fun eligible(now: Long): Boolean {
+        val cutoff = now - 30L * 24 * 60 * 60 * 1000
+        if (now <= 0 || savedMs == null || savedMs !in 1..cutoff) return false
+        // 已看标记保留而历史已清除时，无法证明上次播放时间。
+        return if (lastMs == null) !watched else lastMs in 1..cutoff
+    }
+}
+
+internal data class DownloadChoice(
+    @androidx.room.Embedded val asset: Asset, val title: String, val author: String,
+    @androidx.room.Embedded(prefix = "cover_") val cover: Cover?,
+)
+
+internal data class DownloadPreview(val access: Access, val source: Playlist?, val rows: List<DownloadChoice>) {
+    fun select(ids: Set<String>) = copy(rows = rows.filter { it.asset.videoId in ids })
+    val bytes get() = rows.sumOf { it.asset.size }
+}
+
+internal enum class TaskAction(val title: String) {
+    PAUSE("暂停"), RESUME("继续"), RETRY("重试"), CANCEL("取消下载");
+
+    fun accepts(status: DownloadStatus) = when (this) {
+        PAUSE -> status == QUEUED || status == RUNNING || status == WAITING
+        RESUME -> status == PAUSED || status == SPACE
+        RETRY -> status == FAILED
+        CANCEL -> status != CANCELLED
+    }
+}

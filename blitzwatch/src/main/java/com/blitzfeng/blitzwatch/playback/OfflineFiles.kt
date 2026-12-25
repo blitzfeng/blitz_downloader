@@ -40,5 +40,16 @@ internal class OfflineFiles(private val root: File) {
     }
 
     @Synchronized fun pending() = retired.sumOf { it.length() }
-    fun used() = root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    @Synchronized fun usage(): OfflineUsage {
+        var complete = 0L
+        var partial = 0L
+        root.walkTopDown().onFail { _, error -> throw error }.filter { it.isFile }.forEach {
+            if (it.extension == "part") partial += it.length() else complete += it.length()
+        }
+        return OfflineUsage(complete, partial, pending())
+    }
+
+    fun used() = usage().let { it.complete + it.partial }
 }
+
+internal data class OfflineUsage(val complete: Long, val partial: Long, val pending: Long)

@@ -108,8 +108,8 @@ internal data class WatchedVideo(val localId: String, val videoId: String)
         DownloadTask::class, OfflineFile::class, Exclusion::class,
     ],
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
-        AutoMigration(from = 4, to = 5)],
-    version = 5, exportSchema = true,
+        AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6)],
+    version = 6, exportSchema = true,
 )
 internal abstract class WatchDatabase : RoomDatabase() {
     abstract fun library(): LibraryDao

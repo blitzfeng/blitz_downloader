@@ -84,6 +84,7 @@ internal fun HomeScreen(
     onPlay: ((Selection) -> Unit)? = null,
     resumeBar: @Composable () -> Unit = {},
     recentId: String? = null,
+    storage: () -> Unit = {},
     onSettings: () -> Unit,
 ) = key(library.session, library.revision?.localId) {
     val libraryId = library.revision?.localId
@@ -130,7 +131,9 @@ internal fun HomeScreen(
         key(watchedKey) { choices(repository, revision, if (!car && panel == Panel.TAGS) filters.draft else query, Facet.TAG) }
     } else null
     val results: @Composable () -> Unit = {
-        if (!locating) key(watched.takeIf { query.watched != Watched.ANY }, selected?.revision) {
+        if (filters.offline && enabled && covers != null && onPlay != null) {
+            OfflineScreen(car, covers, highlighted, storage, onPlay) { filters.open(null) }
+        } else if (!locating) key(watched.takeIf { query.watched != Watched.ANY }, selected?.revision) {
             LibraryContent(car, cloud, onConfigure, library, refresh, repository, covers, position,
                 filters, query, authors?.getOrNull().orEmpty(), tags?.getOrNull().orEmpty(), onOrder, highlighted, onPlay,
                 lists, selected)
@@ -248,6 +251,7 @@ private fun NavigationItem(
     onSettings: (() -> Unit)? = null,
 ) {
     val active = when {
+        filters.offline -> item == Destination.Offline
         filters.lists -> item == Destination.Playlists
         filters.panel != null -> filters.panel == item.panel
         filters.applied.playlist != null -> item == Destination.Playlists
@@ -256,6 +260,7 @@ private fun NavigationItem(
     val onClick: (() -> Unit)? = when {
         item == Destination.Settings -> onSettings
         !enabled -> null
+        item == Destination.Offline -> ({ filters.open(null); filters.offline = true })
         item == Destination.All -> ({ filters.apply(VideoQuery()) })
         item == Destination.Playlists -> ({
             val open = !filters.lists
@@ -282,7 +287,7 @@ private fun NavigationItem(
         else -> colors.onSurfaceVariant.copy(alpha = 0.82f)
     }
     Column(
-        modifier.fillMaxWidth().heightIn(min = minHeight).then(action),
+        modifier.fillMaxWidth().heightIn(min = minHeight).then(action).testTag("navigation-${item.name}"),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {

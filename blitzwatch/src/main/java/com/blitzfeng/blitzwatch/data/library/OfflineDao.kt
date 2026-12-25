@@ -19,7 +19,7 @@ internal data class DownloadTask(
 @Entity(tableName = "offline_files", primaryKeys = ["localId", "videoId"])
 internal data class OfflineFile(
     @Embedded val asset: Asset, val token: String, val title: String, val author: String,
-    val publishedAtSec: Long?,
+    val publishedAtSec: Long?, val savedMs: Long? = null,
 )
 
 @Entity(tableName = "offline_exclusions", primaryKeys = ["localId", "videoId"])
@@ -35,6 +35,41 @@ private const val AUTO = """SELECT DISTINCT i.videoId FROM playlist_items i JOIN
 
 @Dao
 internal interface OfflineDao {
+    @Query("""SELECT v.videoId, a.name AS author, v.title AS description, v.publishedAtSec,
+        c.path AS cover_path, c.sha256 AS cover_sha256, c.size AS cover_size
+        FROM videos v JOIN authors a USING(localId,authorKey)
+        LEFT JOIN media_assets c ON c.localId=v.localId AND c.videoId=v.videoId AND c.role='cover'
+        WHERE v.localId=:id AND v.videoId IN (:videos)""")
+    suspend fun taskCards(id: String, videos: List<String>): List<HomeVideo>
+
+    @Query("""SELECT f.videoId, f.title AS description, f.author, f.publishedAtSec,
+        c.path AS cover_path, c.sha256 AS cover_sha256, c.size AS cover_size
+        FROM offline_files f LEFT JOIN media_assets c ON c.localId=f.localId AND c.videoId=f.videoId AND c.role='cover'
+        WHERE f.localId=:id ORDER BY f.savedMs DESC, f.videoId""")
+    fun cards(id: String): kotlinx.coroutines.flow.Flow<List<HomeVideo>>
+
+    @Query("""SELECT f.videoId, f.savedMs, w.videoId IS NOT NULL AS watched, max(h.watchedMs) AS lastMs
+        FROM offline_files f LEFT JOIN watched_videos w USING(localId,videoId)
+        LEFT JOIN play_history h USING(localId,videoId)
+        WHERE f.localId=:id GROUP BY f.videoId""")
+    suspend fun ages(id: String): List<CopyAge>
+
+    @Query("""SELECT m.*, v.title, a.name AS author, c.path AS cover_path, c.sha256 AS cover_sha256, c.size AS cover_size
+        FROM media_assets m JOIN videos v USING(localId,videoId) JOIN authors a USING(localId,authorKey)
+        LEFT JOIN media_assets c ON c.localId=m.localId AND c.videoId=m.videoId AND c.role='cover'
+        LEFT JOIN offline_files f ON f.localId=m.localId AND f.videoId=m.videoId
+        LEFT JOIN download_tasks d ON d.localId=m.localId AND d.videoId=m.videoId AND d.status!='CANCELLED'
+        WHERE m.localId=:id AND m.role='video' AND v.available=1 AND m.size>0 AND f.token IS NULL AND d.token IS NULL
+        AND (:list IS NULL OR EXISTS(SELECT 1 FROM playlist_items i WHERE i.localId=m.localId AND i.videoId=m.videoId
+            AND i.playlistId=:list AND i.ordinal IS NOT NULL))
+        ORDER BY v.downloadedAtMs DESC, m.videoId""")
+    suspend fun choices(id: String, list: String?): List<DownloadChoice>
+
+    @Upsert suspend fun enqueue(rows: List<DownloadTask>)
+    @Query("DELETE FROM offline_exclusions WHERE localId=:id AND videoId IN (:videos)")
+    suspend fun allowBatch(id: String, videos: List<String>)
+
+
     @Query(AUTO) fun sources(id: String): kotlinx.coroutines.flow.Flow<List<String>>
     @Query(AUTO) suspend fun automatic(id: String): List<String>
     @Query("SELECT EXISTS($AUTO AND i.videoId=:video)") suspend fun requested(id: String, video: String): Boolean

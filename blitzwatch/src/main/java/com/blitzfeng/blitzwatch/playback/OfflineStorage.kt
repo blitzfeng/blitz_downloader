@@ -9,15 +9,34 @@ import java.security.MessageDigest
 import okio.ByteString.Companion.toByteString
 
 internal fun carStorage(carMode: Boolean, smallestWidthDp: Int) = carMode || smallestWidthDp >= 600
+internal fun parseQuota(text: String): Long? = text.takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }
+    ?.toLongOrNull()?.takeIf { it in 1..Long.MAX_VALUE / GB }?.times(GB)
+
 internal fun quota(car: Boolean) = if (car) 30 * GB else 10 * GB
 
 /** 与预取共用 PlaybackCache 的监视器。磁盘已写量包含旧版、延迟删除和暂停的部分。 */
 internal class OfflineBudget(private val car: Boolean) {
     private val reservations = mutableMapOf<String, Long>()
+    var limit = quota(car)
+        private set
+
+    fun adjust(bytes: Long, used: Long) {
+        require(bytes > 0)
+        limit = bytes
+        // 优先保留先到的承诺。被撤销的写入下次提交时进入空间不足，保留断点。
+        var left = bytes - used
+        reservations.entries.removeAll { entry ->
+            if (entry.value > left) true else {
+                left -= entry.value
+                false
+            }
+        }
+    }
+
     val pending get() = reservations.values.sum()
 
     fun acquire(token: String, missing: Long, used: Long, freeAfterPrefetch: Long): Boolean {
-        if (token in reservations || missing < 0 || missing > quota(car) - used - pending ||
+        if (token in reservations || missing < 0 || missing > limit - used - pending ||
             missing > freeAfterPrefetch - reserve(car) - pending) return false
         reservations[token] = missing
         return true

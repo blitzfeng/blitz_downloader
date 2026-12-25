@@ -45,6 +45,7 @@ internal data class WatchSettings(
     val shuffle: Boolean = false,
     val loop: Boolean = false,
     val autoResume: Boolean = false,
+    val offlineQuota: Long? = null,
     val cacheLimit: CacheLimit = CacheLimit.THREE,
 )
 
@@ -63,6 +64,7 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
     private val shuffleKey = booleanPreferencesKey("shuffle")
     private val loopKey = booleanPreferencesKey("loop")
     private val autoResumeKey = booleanPreferencesKey("auto_resume")
+    private val quotaKey = androidx.datastore.preferences.core.longPreferencesKey("offline_quota_bytes")
     private val cacheKey = stringPreferencesKey("video_cache_limit")
 
     val settings: Flow<WatchSettings> = store.data.map { values ->
@@ -82,9 +84,15 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
             shuffle = values.asMap()[shuffleKey] as? Boolean ?: false,
             loop = values.asMap()[loopKey] as? Boolean ?: false,
             autoResume = values.asMap()[autoResumeKey] as? Boolean ?: false,
+            offlineQuota = (values.asMap()[quotaKey] as? Long)?.takeIf { it > 0 },
             cacheLimit = CacheLimit.entries.find { it.name == values.asMap()[cacheKey] } ?: CacheLimit.THREE,
         )
     }.distinctUntilChanged()
+
+    suspend fun setQuota(bytes: Long) {
+        require(bytes > 0)
+        store.edit { it[quotaKey] = bytes }
+    }
 
     suspend fun setCacheLimit(limit: CacheLimit) { store.edit { it[cacheKey] = limit.name } }
 

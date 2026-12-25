@@ -19,6 +19,8 @@ internal class VideoQueryTest {
 
     @Test fun migratePopulatedV4AndKeepPending() = migrate(4)
 
+    @Test fun migratePopulatedV5AndKeepOffline() = migrate(5)
+
     private fun migrate(version: Int) = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -53,11 +55,16 @@ internal class VideoQueryTest {
                     db.execSQL("INSERT INTO playback_progress(localId,purpose,roundId,source,shuffled,videoId,sha256,size,ordinal,total,pass,positionMs,intent,updatedMs) VALUES('old','recent','r','作者',0,'001','video',456,0,1,2,8000,'PAUSED',100)")
                     db.execSQL("INSERT INTO playback_queue_items VALUES('old','recent',0,'001','001')")
                 }
-                if (version == 4) {
+                if (version >= 4) {
                     db.execSQL("INSERT INTO playlists VALUES('old','p','列表',1,1,'列表',1,NULL,0,NULL,0,0)")
                     db.execSQL("INSERT INTO playlist_items VALUES('old','p','001','op',0)")
                     db.execSQL("INSERT INTO sync_operations VALUES(1,'op','old','p',NULL,'create','列表',1,1)")
                     db.execSQL("INSERT INTO sync_arguments VALUES('op','001','op',0)")
+                }
+                if (version == 5) {
+                    db.execSQL("INSERT INTO offline_files(localId,videoId,role,path,sha256,size,token,title,author) VALUES('old','001','video','clip.mp4','video',456,'original','海边','远山')")
+                    db.execSQL("INSERT INTO download_tasks(localId,videoId,role,path,sha256,size,token,manual,status,written) VALUES('old','002','video','2.mp4','video',456,'partial',1,'PAUSED',123)")
+                    db.execSQL("INSERT INTO offline_exclusions VALUES('old','003')")
                 }
                 db.version = version
             }
@@ -68,10 +75,18 @@ internal class VideoQueryTest {
                     assertTrue(base.complete)
                     val revision = HomeRevision(demo, "old", 17, "v17", "digest", 1)
                     assertEquals(revision, base.library!!.revision)
-                    assertEquals(5, db.openHelper.readableDatabase.version)
-                    assertTrue(db.offline().files("old").isEmpty())
-                    assertTrue(db.offline().tasks("old").isEmpty())
-                    if (version == 4) {
+                    assertEquals(6, db.openHelper.readableDatabase.version)
+                    if (version == 5) {
+                        val copy = db.offline().files("old").single()
+                        assertEquals("original", copy.token)
+                        assertNull(copy.savedMs)
+                        assertEquals(123L, db.offline().tasks("old").single().written)
+                        assertEquals(listOf("003"), db.offline().excluded("old"))
+                    } else {
+                        assertTrue(db.offline().files("old").isEmpty())
+                        assertTrue(db.offline().tasks("old").isEmpty())
+                    }
+                    if (version >= 4) {
                         assertEquals("001", db.playlists().items("old", "p").single().videoId)
                         assertEquals("op", db.playlists().pending("old").single().operationId)
                         assertEquals("001", db.playlists().arguments("old", "op").single().videoId)

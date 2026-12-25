@@ -64,6 +64,7 @@ internal fun WatchNavigation(
     onShuffle: (Boolean) -> Unit = viewModel<WatchViewModel>()::setShuffle,
     onLoop: (Boolean) -> Unit = viewModel<WatchViewModel>()::setLoop,
     onAutoResume: (Boolean) -> Unit = viewModel<WatchViewModel>()::setAutoResume,
+    persistQuota: suspend (Long) -> Unit = viewModel<WatchViewModel>()::persistQuota,
     persistLimit: suspend (com.blitzfeng.blitzwatch.playback.CacheLimit) -> Unit = viewModel<WatchViewModel>()::persistLimit,
 ) {
     val controller = rememberNavController()
@@ -152,7 +153,7 @@ internal fun WatchNavigation(
                                         saved, jump = id != null))
                                 }
                             }
-                        }, recentId = saved?.videoId) {
+                        }, recentId = saved?.videoId, storage = { controller.navigate("storage") { launchSingleTop = true } }) {
                         controller.navigate("settings") { launchSingleTop = true }
                     }
                     SnackbarHost(messages, Modifier.align(Alignment.BottomCenter)
@@ -185,7 +186,11 @@ internal fun WatchNavigation(
                 }
             }
             composable("storage") {
-                CacheScreen(playback.cache, covers, playback.cache.carDevice, !state.readFailed, persistLimit) { controller.popBackStack() }
+                key(local.session, local.revision, local.loginRequired) {
+                    CacheScreen(playback.cache, covers, playback.cache.carDevice, !state.readFailed, persistLimit, persistQuota) {
+                        controller.popBackStack()
+                    }
+                }
             }
             composable("history") {
                 HistoryScreen(local, library.viewing, covers) { controller.popBackStack() }
