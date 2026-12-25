@@ -54,6 +54,9 @@ internal class MediaLibraryRepository(
     suspend fun orderedIds(revision: HomeRevision, query: VideoQuery) =
         read(revision) { this.orderedIds(revision, query) }
 
+    suspend fun film(revision: HomeRevision, videoId: String) =
+        read(revision) { this.film(revision, videoId) }
+
     suspend fun suggestions(revision: HomeRevision, query: VideoQuery) =
         read(revision) { this.suggestions(revision, query) }
 

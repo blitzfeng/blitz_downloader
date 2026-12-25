@@ -45,6 +45,17 @@ private suspend fun <T> WatchDatabase.readRevision(
 internal suspend fun WatchDatabase.orderedIds(revision: HomeRevision, query: VideoQuery) =
     readRevision(revision, query) { queryStrings(it.ids()) }
 
+internal data class Film(val asset: Asset, val title: String, val author: String, val tags: List<String>)
+
+internal suspend fun WatchDatabase.film(revision: HomeRevision, videoId: String): Film? = withTransaction {
+    val dao = library()
+    val id = revision.localId
+    if (dao.find(revision.scope)?.revision != revision) return@withTransaction null
+    val video = dao.video(id, videoId) ?: return@withTransaction null
+    val asset = dao.resources(id, videoId).singleOrNull { it.role == "video" } ?: return@withTransaction null
+    Film(asset, video.title, dao.authorName(id, video.authorKey).orEmpty(), dao.tagNames(id, videoId))
+}
+
 internal suspend fun WatchDatabase.suggestions(revision: HomeRevision, query: VideoQuery) =
     readRevision(revision, query.copy(keyword = "")) { sql ->
         queryStrings(sql.suggestions()).asSequence().map { it.trim() }.filter { it.isNotEmpty() }

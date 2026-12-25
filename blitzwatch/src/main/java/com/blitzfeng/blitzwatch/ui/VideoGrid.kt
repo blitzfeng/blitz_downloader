@@ -52,7 +52,8 @@ internal class HomePosition(
 @Composable
 internal fun VideoGrid(
     car: Boolean, revision: HomeRevision, repository: MediaLibraryRepository,
-    covers: CoverLoader, position: HomePosition, query: VideoQuery, onCount: (Int) -> Unit,
+    covers: CoverLoader, position: HomePosition, query: VideoQuery, highlighted: String?,
+    onPlay: ((String) -> Unit)?, onCount: (Int) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val columns = (maxWidth / (144.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)))
@@ -123,7 +124,8 @@ internal fun VideoGrid(
                         contentPadding = PaddingValues(bottom = BlitzSpacing.content),
                     ) {
                         items(current.total) { index ->
-                            VideoCard(car, ratio, current[index], revision, covers)
+                            VideoCard(car, ratio, current[index], revision, covers,
+                                highlighted == current[index]?.videoId, onPlay)
                         }
                     }
                 }

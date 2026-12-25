@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.PreferencesSerializer
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.blitzfeng.blitzwatch.data.Appearance
+import com.blitzfeng.blitzwatch.data.PlayCount
 import com.blitzfeng.blitzwatch.data.library.VideoOrder
 import com.blitzfeng.blitzwatch.data.LayoutMode
 import com.blitzfeng.blitzwatch.data.SettingsRepository
@@ -43,6 +44,28 @@ class SettingsRepositoryTest {
             test(store)
         } finally {
             job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun playbackPreferencesSurviveRestartAndInvalidValues() {
+        withStore { store ->
+            val repo = SettingsRepository(store)
+            assertEquals(3, repo.settings.first().playCount.times)
+            assertEquals(true, repo.settings.first().resumePlayback)
+            repo.setResumePlayback(false)
+            repo.setPlayCount(PlayCount(2))
+        }
+        withStore { store ->
+            val repo = SettingsRepository(store)
+            assertEquals(WatchSettings(playCount = PlayCount(2), resumePlayback = false), repo.settings.first())
+            repo.setPlayCount(PlayCount.unlimited)
+        }
+        withStore { store ->
+            val repo = SettingsRepository(store)
+            assertEquals(PlayCount.unlimited, repo.settings.first().playCount)
+            store.edit { it[stringPreferencesKey("play_count")] = "100" }
+            assertEquals(WatchSettings(resumePlayback = false), repo.settings.first())
         }
     }
 

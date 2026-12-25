@@ -41,6 +41,12 @@
 
 页面标题用 `titleLarge`，正文用 `bodyLarge`，辅助说明用 `bodySmall` 和 `onSurfaceVariant`。交互控件触控区域至少 48 × 48dp。沉浸式媒体预览可沿用专用黑底与高对比前景，普通页面和弹窗不继承预览配色。
 
+## 东看看基础播放
+
+双端复用 `PlaybackScreen`。媒体画布固定黑底等比完整显示，上下黑色渐变托起白色控件，顶部左侧为返回和应用名。底部从上到下是次数与作品资料、进度和播放操作。作品名使用加粗的车机 `headlineSmall` 或手机 `titleLarge`，作者与标签用 `bodyMedium`，时间用 `labelMedium`。长文单行省略。次数入口使用 48 dp 描边圆形，播放键为车机 64 dp、手机 58 dp 白色圆形，切换键最小 48 dp，车机整组靠左、手机居中。尚未接入的离线标识、顺序和列表入口隐藏。
+
+次数编辑共用 `PlayCountSheet`，复用模态底部弹层和 `FilterChoice`，快捷项可换行。自定义输入支持数字键盘、错误提示和滚动避让，确认操作固定在滚动区下方。设置页沿用 `SettingsRow` 和 `SettingsSwitchRow`。首页返回标记用 28 dp 半透明黑底白色播放图标。
+
 ## 东看看首页筛选
 
 两端共用 [FilterPanel](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/FilterPanel.kt) 和 [FilterControls](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/FilterControls.kt)。筛选状态只通过本机数据改变，日夜模式使用 `WatchTheme` 统一色表。

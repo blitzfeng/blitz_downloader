@@ -17,6 +17,19 @@ internal val Context.watchStore by preferencesDataStore(name = "display")
 internal enum class LayoutMode { AUTO, CAR, PHONE }
 internal enum class Appearance { SYSTEM, DARK, LIGHT }
 
+internal data class PlayCount(val times: Int? = 3) {
+    init { require(times == null || times in 1..99) }
+
+    val label get() = times?.let { "$it 遍" } ?: "无限"
+
+    companion object {
+        val unlimited = PlayCount(null)
+        fun custom(value: String): PlayCount? =
+            value.takeIf { it.length in 1..2 && it.all { c -> c in '0'..'9' } }
+                ?.toIntOrNull()?.takeIf { it in 1..99 }?.let(::PlayCount)
+    }
+}
+
 internal data class WatchSettings(
     val layout: LayoutMode = LayoutMode.AUTO,
     val appearance: Appearance = Appearance.SYSTEM,
@@ -25,6 +38,8 @@ internal data class WatchSettings(
     val steeringEnabled: Boolean = true,
     val checkOnStart: Boolean = true,
     val order: VideoOrder = VideoOrder.DOWNLOADED,
+    val playCount: PlayCount = PlayCount(),
+    val resumePlayback: Boolean = true,
 )
 
 /** 只观察已落盘的偏好。写入使用单键事务，失败交给界面提示，保留上次确认的选择。 */
@@ -36,6 +51,8 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
     private val checkKey = booleanPreferencesKey("check_library_on_start")
 
     private val orderKey = stringPreferencesKey("home_order")
+    private val countKey = stringPreferencesKey("play_count")
+    private val resumeKey = booleanPreferencesKey("resume_playback")
 
     val settings: Flow<WatchSettings> = store.data.map { values ->
         WatchSettings(
@@ -45,8 +62,21 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
             steeringEnabled = values[steeringKey] ?: true,
             checkOnStart = values[checkKey] ?: true,
             order = VideoOrder.entries.find { it.name == values[orderKey] } ?: VideoOrder.DOWNLOADED,
+            playCount = when (val raw = values.asMap()[countKey] as? String) {
+                "unlimited" -> PlayCount.unlimited
+                else -> PlayCount.custom(raw.orEmpty()) ?: PlayCount()
+            },
+            resumePlayback = values.asMap()[resumeKey] as? Boolean ?: true,
         )
     }.distinctUntilChanged()
+
+    suspend fun setPlayCount(count: PlayCount) {
+        store.edit { it[countKey] = count.times?.toString() ?: "unlimited" }
+    }
+
+    suspend fun setResumePlayback(enabled: Boolean) {
+        store.edit { it[resumeKey] = enabled }
+    }
 
     suspend fun setOrder(order: VideoOrder) {
         store.edit { it[orderKey] = order.name }

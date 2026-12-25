@@ -3,6 +3,8 @@ package com.blitzfeng.blitzwatch.data.connection
 import com.blitz.core.cloud.Member
 import com.blitz.core.cloud.safeId
 import com.blitzfeng.blitzwatch.data.library.Cover
+import com.blitzfeng.blitzwatch.data.library.HomeRevision
+import com.blitzfeng.blitzwatch.data.library.Asset
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonNull
@@ -76,6 +78,25 @@ internal class OpenListApi(private val http: OkHttpClient) {
         return bytes
     }
 
+    suspend fun video(session: Session, revision: HomeRevision, asset: Asset): VideoLink {
+        val scope = revision.scope
+        if (scope.site != session.site.toString() || scope.accountId != session.accountId ||
+            session.accountId <= 0 || !validToken(session.token)) fail(Problem.UNLOCK)
+        if (!safeId.matches(scope.libraryId) || asset.localId != revision.localId ||
+            asset.videoId.isBlank() || asset.role != "video") fail(Problem.SIGNATURE)
+        try {
+            Member(1, asset.role, asset.path, asset.size, asset.sha256).check()
+        } catch (_: IllegalArgumentException) {
+            fail(Problem.SIGNATURE)
+        }
+        val path = "/v1/${scope.libraryId}/${asset.path}"
+        val data = api(session.site, "fs/get", session.token, JsonObject().apply { addProperty("path", path) })
+        if (data.boolean("is_dir") != false || data.integer("size") != asset.size ||
+            data.has("name") && data.string("name") != path.substringAfterLast('/')) fail(Problem.DAMAGED)
+        val url = session.site.signedFile(data.string("raw_url"), path)
+        return VideoLink(http, url, asset.size)
+    }
+
     private suspend fun download(session: Session, path: String, limit: Long): ByteArray {
         repeat(2) { attempt ->
             val data = api(session.site, "fs/get", session.token, JsonObject().apply { addProperty("path", path) })
@@ -105,6 +126,7 @@ internal class OpenListApi(private val http: OkHttpClient) {
             code == 401L || "token" in message || "unauthorized" in message -> Problem.EXPIRED
             code == 403L || "permission denied" in message || "access denied" in message -> Problem.DENIED
             code == 404L || "object not found" in message || "file not found" in message -> Problem.MISSING
+            endpoint == "fs/get" && (code == 408L || code in 500L..599L) -> Problem.NETWORK
             else -> Problem.RESPONSE
         })
     }

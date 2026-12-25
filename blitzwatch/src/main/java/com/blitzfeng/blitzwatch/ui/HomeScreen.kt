@@ -52,6 +52,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.blitzfeng.blitzwatch.R
+import com.blitzfeng.blitzwatch.playback.Selection
 import com.blitzfeng.blitzwatch.data.library.*
 import com.blitzfeng.core.designsystem.BlitzSpacing
 import java.text.SimpleDateFormat
@@ -79,6 +80,8 @@ internal fun HomeScreen(
     covers: CoverLoader? = null,
     order: VideoOrder = VideoOrder.DOWNLOADED,
     onOrder: (VideoOrder) -> Unit = {},
+    returned: String? = null,
+    onPlay: ((Selection) -> Unit)? = null,
     onSettings: () -> Unit,
 ) = key(library.session, library.revision?.localId) {
     val libraryId = library.revision?.localId
@@ -88,6 +91,17 @@ internal fun HomeScreen(
     }
     val query = filters.applied.copy(order = order)
     val position = rememberSaveable(query, saver = HomePosition.saver(libraryId, library.session, query)) { HomePosition() }
+    var highlighted by rememberSaveable { mutableStateOf<String?>(null) }
+    var locating by remember { mutableStateOf(returned != null) }
+    LaunchedEffect(returned) {
+        if (returned != null) highlighted = returned
+        if (locating && returned != null && libraryId != null) {
+            position.library = libraryId
+            position.video = returned
+            position.offset = 0
+        }
+        locating = false
+    }
     val revision = library.revision
     val populated = (library.count ?: 0) > 0 && revision != null
     val enabled = populated && repository != null
@@ -99,8 +113,8 @@ internal fun HomeScreen(
         choices(repository, revision, if (!car && panel == Panel.TAGS) filters.draft else query, Facet.TAG)
     } else null
     val results: @Composable () -> Unit = {
-        LibraryContent(car, cloud, onConfigure, library, refresh, repository, covers, position,
-            filters, query, authors?.getOrNull().orEmpty(), tags?.getOrNull().orEmpty(), onOrder)
+        if (!locating) LibraryContent(car, cloud, onConfigure, library, refresh, repository, covers, position,
+            filters, query, authors?.getOrNull().orEmpty(), tags?.getOrNull().orEmpty(), onOrder, highlighted, onPlay)
     }
     val panelContent: @Composable () -> Unit = {
         if (panel != null && repository != null && revision != null) {
@@ -286,6 +300,7 @@ private fun LibraryContent(
     repository: MediaLibraryRepository?, covers: CoverLoader?, position: HomePosition,
     filters: HomeFilters, query: VideoQuery, authors: List<Candidate>, tags: List<Candidate>,
     onOrder: (VideoOrder) -> Unit,
+    highlighted: String?, onPlay: ((Selection) -> Unit)?,
 ) {
     val revision = library.revision
     val enabled = revision != null && revision.total > 0 && repository != null
@@ -338,7 +353,9 @@ private fun LibraryContent(
                 modifier = Modifier.weight(1f),
             ) {
                 if (revision != null && revision.total > 0 && repository != null && covers != null) {
-                    VideoGrid(car, revision, repository, covers, position, query) { count = it }
+                    VideoGrid(car, revision, repository, covers, position, query, highlighted,
+                        onPlay?.let { play -> { id -> play(Selection(revision, library.session, query, id)) } }
+                    ) { count = it }
                     if (count == 0) NoMatches { filters.apply(VideoQuery(), close = false) }
                 } else {
                     BoxWithConstraints(Modifier.fillMaxSize()) {

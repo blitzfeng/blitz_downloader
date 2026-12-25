@@ -44,12 +44,13 @@ internal class Sample(
     count: Int,
     val sequence: Int = 1,
     val library: String = "demo",
-    tagName: String = "同名",
+    tagName: String? = null,
     swap: Boolean = false,
     title: String = "合成短片",
     cover: Boolean = true,
     filterDemo: Boolean = false,
     pictures: List<com.blitzfeng.blitzwatch.data.library.Cover> = emptyList(),
+    movie: com.blitz.core.cloud.Digest? = null,
 ) {
     private val version = "v$sequence"
     private val parent = if (sequence == 1) "null" else "\"v${sequence - 1}\""
@@ -60,8 +61,8 @@ internal class Sample(
             """{"key":"$index","name":"$name"}"""
         }.joinToString(",", "[", "]")
         val authors = if (filterDemo) named("远山", "夏川", "一颗橙", "岛上日记", "阿树") else labels
-        val tags = if (filterDemo) named("自然", "旅行", "城市", "海边", "日落", "夜景")
-            else labels.replaceFirst("同名", tagName)
+        val tags = if (filterDemo) named(tagName ?: "自然", "旅行", "城市", "海边", "日落", "夜景")
+            else labels.replaceFirst("同名", tagName ?: "同名")
         append("""{"schemaVersion":1,"libraryId":"$library","versionId":"$version","authors":$authors,"tags":$tags,"items":[""")
         for (i in 0 until count) {
             if (i > 0) append(',')
@@ -73,8 +74,12 @@ internal class Sample(
                 if (i % 2 == 0) add(2 + (i / 2) % 4)
             }.joinToString(",") { "\"$it\"" }
             val hash = i.toString(16).padStart(64, 'a')
-            fun member(role: String, ext: String) =
-                """{"ordinal":1,"role":"$role","path":"media/aa/$hash.$ext","size":1024,"sha256":"$hash"}"""
+            fun member(role: String, ext: String): String {
+                val source = movie?.takeIf { role == "video" }
+                val sha = source?.sha256 ?: hash
+                val file = if (source == null) sha else "$sha-${i.toString(16)}"
+                return """{"ordinal":1,"role":"$role","path":"media/${sha.take(2)}/$file.$ext","size":${source?.size ?: 1024},"sha256":"$sha"}"""
+            }
             val image = when {
                 pictures.isNotEmpty() -> pictures[i % pictures.size].let {
                     """{"ordinal":1,"role":"cover","path":"${it.path}","size":${it.size},"sha256":"${it.sha256}"}"""

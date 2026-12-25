@@ -42,6 +42,12 @@ internal abstract class LibraryDao {
     @Query("SELECT media_assets.* FROM media_assets JOIN videos USING(localId, videoId) WHERE localId = :id AND videoId = :videoId AND available = 1")
     abstract suspend fun resources(id: String, videoId: String): List<Asset>
 
+    @Query("SELECT name FROM authors WHERE localId = :id AND authorKey = :key")
+    abstract suspend fun authorName(id: String, key: String): String?
+
+    @Query("SELECT name FROM tags JOIN video_tags USING(localId, tagKey) WHERE localId = :id AND videoId = :videoId ORDER BY tagKey")
+    abstract suspend fun tagNames(id: String, videoId: String): List<String>
+
     @Query("SELECT * FROM authors WHERE localId = :id AND authorKey IN (SELECT authorKey $AVAILABLE)")
     abstract suspend fun authors(id: String): List<Author>
 

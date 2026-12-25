@@ -21,7 +21,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.blitzfeng.blitzwatch.data.PlayCount
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -55,6 +57,8 @@ internal fun SettingsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     titleModifier: Modifier = Modifier,
+    onCount: (PlayCount) -> Unit,
+    onResumePlayback: (Boolean) -> Unit,
 ) {
     val settings = state.settings ?: return
     val gap = BlitzSpacing.content
@@ -139,6 +143,13 @@ internal fun SettingsScreen(
                         appearances(Modifier)
                     }
                 }
+            }
+            SettingsGroup("播放", Modifier, singleChoice = false) {
+                var edit by rememberSaveable { mutableStateOf(false) }
+                SettingsRow("每条播放次数", settings.playCount.label, enabled = !state.readFailed) { edit = true }
+                SettingsSwitchRow("返回前台恢复播放", "仅恢复离开前正在播放的视频",
+                    settings.resumePlayback, enabled = !state.readFailed, onCheckedChange = onResumePlayback)
+                if (edit) PlayCountSheet(settings.playCount, onCount) { edit = false }
             }
             SettingsGroup("车机控制", Modifier, singleChoice = false) {
                 SettingsSwitchRow(

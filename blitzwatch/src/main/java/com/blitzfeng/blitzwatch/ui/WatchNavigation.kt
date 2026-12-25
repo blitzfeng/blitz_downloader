@@ -22,6 +22,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.blitzfeng.blitzwatch.data.Appearance
 import com.blitzfeng.blitzwatch.data.LayoutMode
+import com.blitzfeng.blitzwatch.data.PlayCount
+import com.blitzfeng.blitzwatch.playback.PlaybackSession
 import com.blitzfeng.blitzwatch.data.library.LibraryState
 import com.blitzfeng.blitzwatch.data.library.VideoOrder
 import com.blitzfeng.blitzwatch.data.library.CoverLoader
@@ -43,6 +45,9 @@ internal fun WatchNavigation(
     covers: CoverLoader = viewModel<WatchViewModel>().covers,
     onOrder: (VideoOrder) -> Unit = viewModel<WatchViewModel>()::selectOrder,
     onCheckOnStart: (Boolean) -> Unit = viewModel<WatchViewModel>()::setCheckOnStart,
+    playback: PlaybackSession = viewModel<WatchViewModel>().playback,
+    onCount: (PlayCount) -> Unit = viewModel<WatchViewModel>()::setPlayCount,
+    onResumePlayback: (Boolean) -> Unit = viewModel<WatchViewModel>()::setResumePlayback,
 ) {
     val controller = rememberNavController()
     val cloud by connection.state.collectAsStateWithLifecycle()
@@ -71,12 +76,37 @@ internal fun WatchNavigation(
                 }
             }
             Box {
+                val returned = remember(entry) { entry.savedStateHandle.remove<String>("played") }
                 HomeScreen(display.car, cloud, configure, local, refresh, library, covers,
-                    state.settings?.order ?: VideoOrder.DOWNLOADED, onOrder) {
+                    state.settings?.order ?: VideoOrder.DOWNLOADED, onOrder, returned, { selection ->
+                        playback.open(selection)
+                        controller.navigate("playback") { launchSingleTop = true }
+                    }) {
                     controller.navigate("settings") { launchSingleTop = true }
                 }
                 SnackbarHost(messages, Modifier.align(Alignment.BottomCenter)
                     .padding(bottom = if (display.car) 0.dp else 80.dp))
+            }
+        }
+        composable("playback") {
+            val restoredWithoutSession = remember { !playback.active }
+            if (restoredWithoutSession) {
+                LaunchedEffect(Unit) {
+                    if (controller.currentDestination?.route == "playback") controller.popBackStack()
+                }
+                return@composable
+            }
+            val exit: () -> Unit = {
+                if (playback.active) {
+                    if (playback.frame) controller.previousBackStackEntry?.savedStateHandle?.set("played", playback.turn?.id)
+                    playback.close()
+                    controller.popBackStack()
+                }
+            }
+            androidx.activity.compose.BackHandler(onBack = exit)
+            PlaybackScreen(playback, display.car, state, onCount, exit) {
+                exit()
+                configure()
             }
         }
         composable("connection") {
@@ -90,6 +120,7 @@ internal fun WatchNavigation(
                 library = local, refresh = refresh, onCheckOnStart = onCheckOnStart,
                 onBack = { controller.popBackStack() },
                 titleModifier = titleModifier,
+                onCount = onCount, onResumePlayback = onResumePlayback,
             )
         }
     }

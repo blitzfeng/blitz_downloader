@@ -3,6 +3,7 @@ package com.blitzfeng.blitzwatch.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,7 +49,10 @@ internal fun cardRatio(car: Boolean, wide: Boolean) = when {
 }
 
 @Composable
-internal fun VideoCard(car: Boolean, ratio: Float, video: HomeVideo?, revision: HomeRevision, covers: CoverLoader) {
+internal fun VideoCard(
+    car: Boolean, ratio: Float, video: HomeVideo?, revision: HomeRevision, covers: CoverLoader,
+    highlighted: Boolean = false, onPlay: ((String) -> Unit)? = null,
+) {
     val shape = if (car) MaterialTheme.shapes.large else MaterialTheme.shapes.medium
     val cover = video?.cover
     var image by remember(cover, revision) { mutableStateOf<ImageBitmap?>(null) }
@@ -59,6 +63,9 @@ internal fun VideoCard(car: Boolean, ratio: Float, video: HomeVideo?, revision: 
         Modifier.fillMaxWidth().aspectRatio(ratio)
             .clip(shape).background(MaterialTheme.colorScheme.secondaryContainer)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), shape)
+            .then(if (video != null && onPlay != null) {
+                Modifier.clickable(onClickLabel = "播放视频") { onPlay(video.videoId) }
+            } else Modifier)
             .semantics(mergeDescendants = true) {},
     ) {
         val bitmap = image
@@ -69,6 +76,12 @@ internal fun VideoCard(car: Boolean, ratio: Float, video: HomeVideo?, revision: 
                 Modifier.align(Alignment.Center).size(32.dp), tint = MaterialTheme.colorScheme.secondary)
         }
         if (video != null) {
+            if (highlighted) Icon(
+                painterResource(R.drawable.ic_play), "刚刚播放",
+                Modifier.padding(BlitzSpacing.inline).size(28.dp)
+                    .background(Color.Black.copy(alpha = .65f), androidx.compose.foundation.shape.CircleShape),
+                tint = Color.White,
+            )
             val date = remember(video.publishedAtSec) {
                 video.publishedAtSec?.takeIf { it in 1..253402300799L }?.let {
                     SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date(it * 1000))

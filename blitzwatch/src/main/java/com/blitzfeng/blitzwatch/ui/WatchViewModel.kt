@@ -1,6 +1,9 @@
 package com.blitzfeng.blitzwatch.ui
 
 import android.app.Application
+import android.net.ConnectivityManager
+import com.blitzfeng.blitzwatch.playback.PlaybackSession
+import com.blitzfeng.blitzwatch.data.PlayCount
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.blitzfeng.blitzwatch.car.OrientationPolicy
@@ -41,6 +44,11 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
         state.first { it.settings != null }.let { !it.readFailed && it.settings?.checkOnStart == true }
     }
     val connection = ConnectionEditor(viewModelScope, cloud, library::activate)
+    private val connectivity = application.getSystemService(ConnectivityManager::class.java)
+    val playback = PlaybackSession(application, viewModelScope, library, cloud::video,
+        { connectivity.activeNetwork != null }, { state.value.settings ?: WatchSettings() })
+
+    override fun onCleared() = playback.close()
 
     private var observation: Job = observeSettings()
 
@@ -56,6 +64,8 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun selectOrder(order: VideoOrder) = save { repository.setOrder(order) }
+    fun setPlayCount(count: PlayCount) = save { repository.setPlayCount(count) }
+    fun setResumePlayback(enabled: Boolean) = save { repository.setResumePlayback(enabled) }
     fun selectLayout(mode: LayoutMode) = save { repository.setLayout(mode) }
     fun selectAppearance(mode: Appearance) = save { repository.setAppearance(mode) }
     fun setPortrait(enabled: Boolean) = save { repository.setStartupPortrait(enabled) }

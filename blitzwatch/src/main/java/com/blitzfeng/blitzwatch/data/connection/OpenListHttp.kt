@@ -16,6 +16,11 @@ internal fun openListClient() = OkHttpClient.Builder()
     .followRedirects(false)
     .followSslRedirects(false)
     .retryOnConnectionFailure(false)
+    // 503 携带 Retry-After: 0 时 OkHttp 仍可能自行重发，统一交由上层决定。
+    .addNetworkInterceptor { chain ->
+        val result = chain.proceed(chain.request())
+        if (result.code == 503) result.newBuilder().removeHeader("Retry-After").build() else result
+    }
     .connectTimeout(10, TimeUnit.SECONDS)
     .readTimeout(15, TimeUnit.SECONDS)
     .callTimeout(45, TimeUnit.SECONDS)
