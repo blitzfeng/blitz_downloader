@@ -21,6 +21,7 @@ import androidx.navigation.compose.rememberNavController
 import com.blitzfeng.blitzwatch.data.Appearance
 import com.blitzfeng.blitzwatch.data.LayoutMode
 import com.blitzfeng.blitzwatch.data.library.LibraryState
+import com.blitzfeng.blitzwatch.data.library.CoverLoader
 import com.blitzfeng.blitzwatch.data.library.MediaLibraryRepository
 
 @Composable
@@ -36,6 +37,7 @@ internal fun WatchNavigation(
     modifier: Modifier = Modifier,
     connection: ConnectionEditor = viewModel<WatchViewModel>().connection,
     library: MediaLibraryRepository = viewModel<WatchViewModel>().library,
+    covers: CoverLoader = viewModel<WatchViewModel>().covers,
     onCheckOnStart: (Boolean) -> Unit = viewModel<WatchViewModel>()::setCheckOnStart,
 ) {
     val controller = rememberNavController()
@@ -65,7 +67,7 @@ internal fun WatchNavigation(
                 }
             }
             Box {
-                HomeScreen(display.car, cloud, configure, local, refresh) {
+                HomeScreen(display.car, cloud, configure, local, refresh, library, covers) {
                     controller.navigate("settings") { launchSingleTop = true }
                 }
                 SnackbarHost(messages, Modifier.align(Alignment.BottomCenter))

@@ -1,6 +1,7 @@
 package com.blitzfeng.blitzwatch.data.connection
 
 import com.blitzfeng.blitzwatch.data.VideoCatalog
+import com.blitzfeng.blitzwatch.data.library.Cover
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -69,6 +70,16 @@ internal class CloudConnectionRepository(
     }
 
     override suspend fun restore() = read()?.scope
+
+    suspend fun cover(scope: LibraryScope, cover: Cover): ByteArray {
+        val (session, request) = writes.withLock {
+            val saved = read()?.takeIf { it.scope == scope } ?: fail(Problem.UNLOCK)
+            saved.session to generation
+        }
+        val bytes = api.cover(session, scope.libraryId, cover)
+        writes.withLock { if (request != generation) fail(Problem.UNLOCK) }
+        return bytes
+    }
 
     override suspend fun login(site: String, username: String, password: String) = withContext(Dispatchers.IO) {
         checkSession(api.login(parseSite(site), username, password))

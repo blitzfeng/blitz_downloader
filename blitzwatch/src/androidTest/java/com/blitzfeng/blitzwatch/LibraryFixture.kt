@@ -48,11 +48,13 @@ internal class Sample(
     swap: Boolean = false,
     title: String = "合成短片",
     cover: Boolean = true,
+    pictures: List<com.blitzfeng.blitzwatch.data.library.Cover> = emptyList(),
 ) {
     private val version = "v$sequence"
     private val parent = if (sequence == 1) "null" else "\"v${sequence - 1}\""
     val bytes = buildString {
-        val labels = """[{"key":"0","name":"同名"},{"key":"1","name":"同名"}]"""
+        val labels = if (pictures.isEmpty()) """[{"key":"0","name":"同名"},{"key":"1","name":"同名"}]"""
+            else """[{"key":"0","name":"远山"},{"key":"1","name":"夏川"}]"""
         append("""{"schemaVersion":1,"libraryId":"$library","versionId":"$version","authors":$labels,"tags":${labels.replaceFirst("同名", tagName)},"items":[""")
         for (i in 0 until count) {
             if (i > 0) append(',')
@@ -61,9 +63,20 @@ internal class Sample(
             val hash = i.toString(16).padStart(64, 'a')
             fun member(role: String, ext: String) =
                 """{"ordinal":1,"role":"$role","path":"media/aa/$hash.$ext","size":1024,"sha256":"$hash"}"""
-            val image = if (cover) member("cover", "jpg") else "null"
-            val published = if (i % 3 == 0) null else i % 17
-            val downloaded = if (i == 0) null else i % 7
+            val image = when {
+                pictures.isNotEmpty() -> pictures[i % pictures.size].let {
+                    """{"ordinal":1,"role":"cover","path":"${it.path}","size":${it.size},"sha256":"${it.sha256}"}"""
+                }
+                cover -> member("cover", "jpg")
+                else -> "null"
+            }
+            val published = when {
+                pictures.isNotEmpty() && i == 0 -> 0
+                pictures.isNotEmpty() && i > 0 -> 1795000000 + i * 86400
+                i % 3 == 0 -> null
+                else -> i % 17
+            }
+            val downloaded = if (pictures.isNotEmpty()) i else if (i == 0) null else i % 7
             append("""{"id":"0$i","authorKey":"$key","tagKeys":["$tag"],"type":"video","title":"$title$i","downloadedAtMs":$downloaded,"publishedAtSec":$published,"diggCount":${i % 5},"liked":false,"collected":true,"cloudOnly":true,"cover":$image,"members":[${member("video", "mp4")}]}""")
         }
         append("]}")

@@ -1,5 +1,8 @@
 package com.blitzfeng.blitzwatch.data.connection
 
+import com.blitz.core.cloud.Member
+import com.blitz.core.cloud.safeId
+import com.blitzfeng.blitzwatch.data.library.Cover
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonNull
@@ -13,6 +16,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.ByteString.Companion.toByteString
 import java.io.InputStreamReader
 
 // OpenList internal/model/user.go 中的查看隐藏、免密访问、WebDAV/FTP 读取和压缩包读取。
@@ -60,6 +64,19 @@ internal class OpenListApi(private val http: OkHttpClient) {
 
     suspend fun file(session: Session, path: String, limit: Long): ByteArray {
         checkPublicResource(path)
+        return download(session, path, limit)
+    }
+
+    // 封面入口不扩展标记与索引的白名单，沿用 v1 摘要分目录与图片后缀检查。
+    suspend fun cover(session: Session, libraryId: String, cover: Cover): ByteArray {
+        cover.validate()
+        if (!safeId.matches(libraryId)) fail(Problem.SIGNATURE)
+        val bytes = download(session, "/v1/$libraryId/${cover.path}", cover.size)
+        if (!cover.matches(bytes)) fail(Problem.DAMAGED)
+        return bytes
+    }
+
+    private suspend fun download(session: Session, path: String, limit: Long): ByteArray {
         repeat(2) { attempt ->
             val data = api(session.site, "fs/get", session.token, JsonObject().apply { addProperty("path", path) })
             if (data.boolean("is_dir") != false) fail(Problem.SIGNATURE)
@@ -94,6 +111,18 @@ internal class OpenListApi(private val http: OkHttpClient) {
 }
 
 internal fun validToken(value: String) = value.length in 1..8192 && value.all { it in '!'..'~' }
+
+internal fun Cover.validate() {
+    if (size !in 1..4L * 1024 * 1024) fail(Problem.DAMAGED)
+    try {
+        Member(1, "cover", path, size, sha256).check()
+    } catch (_: IllegalArgumentException) {
+        fail(Problem.SIGNATURE)
+    }
+}
+
+internal fun Cover.matches(bytes: ByteArray) =
+    bytes.size.toLong() == size && bytes.toByteString().sha256().hex() == sha256
 
 internal fun JsonObject.string(key: String): String =
     (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.asString ?: fail(Problem.RESPONSE)

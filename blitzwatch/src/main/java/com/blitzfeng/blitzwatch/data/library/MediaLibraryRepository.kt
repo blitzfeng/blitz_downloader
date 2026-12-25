@@ -22,6 +22,7 @@ internal data class LibraryState(
     val checking: Boolean = false,
     val problem: Problem? = null,
     val added: Int = 0,
+    val revision: HomeRevision? = null,
 ) {
     val busy get() = loading || checking
     val loginRequired get() = problem == Problem.UNLOCK || problem == Problem.EXPIRED || problem == Problem.ACCOUNT
@@ -38,6 +39,13 @@ internal class MediaLibraryRepository(
     val state = current.asStateFlow()
     private var pending: Job? = null
     private var generation = 0L
+
+    suspend fun window(revision: HomeRevision, index: Int, anchor: String? = null): HomeWindow? {
+        val request = generation
+        if (state.value.revision != revision) return null
+        val page = withContext(Dispatchers.IO) { database().window(revision, index, anchor) }
+        return page.takeIf { generation == request && state.value.revision == revision }
+    }
 
     @MainThread
     fun activate(scope: LibraryScope?, saved: Boolean) {
@@ -76,6 +84,7 @@ internal class MediaLibraryRepository(
                     scope, local?.counts?.videos, local?.successMs, checking = check,
                     problem = if (!check && local == null && base.library != null) Problem.DATABASE else null,
                     added = current.value.added,
+                    revision = local?.revision,
                 )
                 if (!check) return@launch
                 val (applied, added) = withContext(Dispatchers.IO) {
@@ -88,7 +97,8 @@ internal class MediaLibraryRepository(
                     requireNotNull(result) to delta.added
                 }
                 if (request == generation) {
-                    current.value = LibraryState(scope, applied.counts.videos, applied.successMs, added = added)
+                    current.value = LibraryState(scope, applied.counts.videos, applied.successMs, added = added,
+                        revision = applied.revision)
                 }
             } catch (e: CancellationException) {
                 throw e

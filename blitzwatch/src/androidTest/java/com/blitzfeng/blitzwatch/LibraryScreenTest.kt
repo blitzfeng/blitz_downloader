@@ -44,12 +44,12 @@ internal class LibraryScreenTest {
     @After fun close() = fixture.close()
 
     private fun render() {
-        runBlocking { fixture.apply(Sample(3)) }
+        runBlocking { fixture.apply(Sample(3, cover = false)) }
         compose.runOnUiThread {
             val owner = compose.activity.lifecycleScope
             repository = MediaLibraryRepository(owner, { fixture.db }, {
                 failure?.let { fail(it) }
-                LibraryRequest(demo, Sample(28, 2).decode(), { error("无外部连接") }) { it() }
+                LibraryRequest(demo, Sample(28, 2, cover = false).decode(), { error("无外部连接") }) { it() }
             }) { false }
             val editor = ConnectionEditor(owner, connections, repository::activate)
             compose.activity.setContent {
@@ -66,12 +66,13 @@ internal class LibraryScreenTest {
                 }
             }
         }
-        waitFor("本机已有 3 条视频资料")
+        compose.waitUntilExactlyOneExists(hasTestTag("home-grid"), 15000)
     }
 
     private fun waitFor(text: String) = compose.waitUntilExactlyOneExists(hasText(text, substring = true), 15000)
-    private fun action(label: String) = compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
-        .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+    private fun action(label: String) = compose.onNodeWithText(label).apply {
+        if (compose.onAllNodesWithTag("home-grid").fetchSemanticsNodes().isEmpty()) performScrollTo()
+    }.assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
 
     private fun capture(name: String) {
         if (InstrumentationRegistry.getArguments().getString("p12Screens") != "true") return
@@ -87,11 +88,12 @@ internal class LibraryScreenTest {
             for (night in listOf(false, true)) {
                 compose.runOnIdle { size = DpSize(w.dp, h.dp); dark = night }
                 val label = "$w-" + if (night) "dark" else "light"
-                compose.onNodeWithText("上次成功检查", substring = true).assertExists()
-                action("检查更新")
+                compose.waitUntilExactlyOneExists(hasTestTag("home-grid"), 15000)
+                compose.onNodeWithContentDescription("上次成功检查", substring = true)
+                    .assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                 capture("home-$label")
-                action("网盘配置")
                 compose.onNode(settings).assertIsDisplayed().performClick()
+                action("网盘配置")
                 action("检查更新")
                 capture("settings-$label")
                 action("启动时检查视频库").assertIsOn().performClick()
@@ -107,7 +109,7 @@ internal class LibraryScreenTest {
         failure = Problem.NETWORK
         action("检查更新").performClick()
         waitFor("已保留本机资料")
-        waitFor("本机已有 3 条视频资料")
+        compose.onNodeWithText("3").assertExists()
         failure = Problem.EXPIRED
         action("重试").performClick()
         waitFor("会话失效")
@@ -116,7 +118,7 @@ internal class LibraryScreenTest {
         failure = null
         compose.runOnIdle { repository.refresh() }
         waitFor("已更新，新增 25 条视频")
-        waitFor("本机已有 28 条视频资料")
+        compose.onNodeWithText("28").assertExists()
         compose.onNode(settings).performClick()
         compose.onNodeWithText("权限未检测", substring = true).assertExists()
         compose.onNodeWithText("已更新，新增", substring = true).assertDoesNotExist()

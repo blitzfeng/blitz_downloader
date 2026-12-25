@@ -12,6 +12,8 @@ import com.blitzfeng.blitzwatch.data.watchStore
 import com.blitzfeng.blitzwatch.data.connection.CloudConnectionRepository
 import com.blitzfeng.blitzwatch.data.connection.KeystoreConnectionStore
 import com.blitzfeng.blitzwatch.data.library.MediaLibraryRepository
+import com.blitzfeng.blitzwatch.data.library.CoverLoader
+import com.blitzfeng.blitzwatch.data.library.CoverStorage
 import com.blitzfeng.blitzwatch.data.library.WatchDatabase
 import kotlinx.coroutines.flow.first
 import java.io.IOException
@@ -33,6 +35,7 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
     val state = current.asStateFlow()
     val orientation = OrientationPolicy()
     private val cloud = CloudConnectionRepository(KeystoreConnectionStore(application))
+    val covers = CoverLoader(viewModelScope, { CoverStorage.get(application) }, cloud::cover)
     val library = MediaLibraryRepository(viewModelScope, { WatchDatabase.get(application) }, cloud::begin) {
         state.first { it.settings != null }.let { !it.readFailed && it.settings?.checkOnStart == true }
     }

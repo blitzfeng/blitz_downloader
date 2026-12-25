@@ -29,6 +29,29 @@ internal abstract class LibraryDao {
     @Query("SELECT COUNT(*) $AVAILABLE")
     abstract fun observeCount(id: String): Flow<Int>
 
+    @Query("SELECT COUNT(*) $AVAILABLE")
+    abstract suspend fun availableCount(id: String): Int
+
+    @Query("""
+        SELECT v.videoId, a.name AS author, v.title AS description, v.publishedAtSec,
+               c.path AS cover_path, c.sha256 AS cover_sha256, c.size AS cover_size
+        FROM videos v JOIN authors a USING(localId, authorKey)
+        LEFT JOIN media_assets c ON c.localId = v.localId AND c.videoId = v.videoId AND c.role = 'cover'
+        WHERE v.localId = :id AND v.available = 1
+        ORDER BY v.downloadedAtMs DESC, v.videoId DESC LIMIT :limit OFFSET :offset
+    """)
+    abstract suspend fun homePage(id: String, offset: Int, limit: Int): List<HomeVideo>
+
+    // SQLite 的 IS 可比较两个空值。锚点失效时外层查询无记录，交由调用方回退。
+    @Query("""
+        SELECT (SELECT COUNT(*) FROM videos v WHERE v.localId = :id AND v.available = 1 AND (
+            v.downloadedAtMs > anchor.downloadedAtMs OR
+            (v.downloadedAtMs IS NOT NULL AND anchor.downloadedAtMs IS NULL) OR
+            (v.downloadedAtMs IS anchor.downloadedAtMs AND v.videoId > anchor.videoId)
+        )) FROM videos anchor WHERE anchor.localId = :id AND anchor.videoId = :videoId AND anchor.available = 1
+    """)
+    abstract suspend fun rank(id: String, videoId: String): Int?
+
     @Query("SELECT * $AVAILABLE AND videoId = :videoId")
     abstract suspend fun video(id: String, videoId: String): Video?
 

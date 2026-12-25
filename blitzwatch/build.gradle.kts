@@ -104,6 +104,7 @@ dependencies {
     testImplementation(libs.junit)
     implementation(libs.gson)
     implementation(libs.okhttp)
+    implementation(libs.coil.base)
     testImplementation(libs.mockwebserver)
     testImplementation(libs.okhttp.tls)
     testImplementation(libs.coroutines.test)
