@@ -55,7 +55,7 @@ internal class PlaybackSession(
     val cache: PlaybackCache = PlaybackCache.get(context),
     private val route: () -> Route = { if (online()) Route.OTHER else Route.NONE },
     private val traffic: Traffic? = null,
-    private val copies: LocalCopies = NoCopies,
+    val copies: LocalCopies = NoCopies,
     requestFocus: RequestFocus = context::requestPlaybackFocus,
 ) {
     private var selection by mutableStateOf<Selection?>(null)
@@ -108,7 +108,7 @@ internal class PlaybackSession(
             source.id, asset.sha256, asset.size, source.index, activeRound.ids.size, source.pass,
             safePosition, intent, System.currentTimeMillis(), activeRound.origin)
         val result = library.viewing.record(token, request.session, point, activeRound,
-            localCopy = local?.film?.asset == asset)
+            localCopy = held?.film?.asset == asset, verified = held?.film?.asset)
         owner.launch {
             val saved = runCatching { result.await() }.getOrDefault(false)
             if (writer === token) saveFailed = !saved
@@ -151,6 +151,8 @@ internal class PlaybackSession(
     private var direction = true
     private val rejected = mutableSetOf<String>()
     private var offlineOnly = false
+    private var held: LocalCopy? = null
+    val usingCopy get() = held != null
     private var local: LocalCopy? = null
     private var limited = false
 
@@ -180,7 +182,7 @@ internal class PlaybackSession(
     private fun newTransfer(request: Selection, asset: Asset, prefetch: Boolean, signed: Signature): Transfer {
         lateinit var task: Transfer
         var lastRead = -1000L
-        task = Transfer(cache, request.revision.scope, asset, reserve(car), prefetch, turn?.pass ?: 1,
+        task = Transfer(cache, request.revision.scope, asset, reserve(cache.carDevice), prefetch, turn?.pass ?: 1,
             traffic, online, { authorized(request) }, onNetwork = {
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - lastRead >= 200) {
@@ -218,9 +220,14 @@ internal class PlaybackSession(
                 val engine = player
                 val network = route()
                 mobile.update(network, false, car)
+                val remainingReady = held != null || transfer?.complete == true ||
+                    engine != null && engine.duration > 0 && engine.bufferedPosition >= engine.duration
+                val buffered = engine?.let { it.bufferedPosition - it.currentPosition } ?: 0
+                cache.blocked = foreground.value && wantsPlay && !ended && error == null &&
+                    !remainingReady && !allowNext(!cache.blocked, playing && frame && !buffering, buffered, false)
                 val stable = foreground.value && playing && frame && !buffering && !ended && error == null &&
                     engine != null && engine.isPlaying && network != Route.NONE && !offlineOnly &&
-                    cache.limit > 0 && transfer?.generation == cache.epoch && !limited
+                    cache.limit > 0 && (held != null || transfer?.generation == cache.epoch) && !limited
                 val id = if (stable) queue?.preview(settings().playCount) else null
                 if (id == null || engine == null) {
                     if (buffering && transfer?.complete != true || !foreground.value || network == Route.NONE || !wantsPlay ||
@@ -228,8 +235,7 @@ internal class PlaybackSession(
                         transfer?.generation != cache.epoch || limited || focus.waiting) stopNext()
                     continue
                 }
-                val ready = transfer?.complete == true || engine.duration > 0 && engine.bufferedPosition >= engine.duration
-                if (!allowNext(target == id, stable, engine.bufferedPosition - engine.currentPosition, ready)) {
+                if (!allowNext(target == id, stable, buffered, remainingReady)) {
                     stopNext()
                     continue
                 }
@@ -240,7 +246,7 @@ internal class PlaybackSession(
                     try {
                         val (revision, item) = currentFilm(request, id) ?: return@launch
                         if (videoKey(revision.scope, item.asset) == transfer?.key ||
-                            copyFor(revision, id, item) != null) return@launch
+                            copyFor(revision, id, null) != null) return@launch
                         val task = newTransfer(request, item.asset, true, Signature())
                         nextTransfer = task
                         withContext(Dispatchers.IO) { task.fill() }
@@ -348,7 +354,10 @@ internal class PlaybackSession(
                     val latest = runCatching { currentFilm(request, previous.asset.videoId)?.second }.getOrNull()
                     ensureActive()
                     if (previous === film) {
-                        if (latest == null && local != null) return@collect
+                        if (held != null) {
+                            if (latest != null) film = latest.copy(asset = previous.asset)
+                            return@collect
+                        }
                         if (latest?.asset != previous.asset) invalidate() else film = latest
                     }
                 }
@@ -459,6 +468,7 @@ internal class PlaybackSession(
         val range = seekRange(token) ?: return false
         val engine = player ?: return false
         stopNext()
+        cache.blocked = true
         engine.seekTo(target.coerceIn(0, range.duration - 1))
         snapshot()
         checkpoint()
@@ -497,6 +507,7 @@ internal class PlaybackSession(
     }
 
     private fun startTurn(start: Long = 0) {
+        cache.blocked = true
         interrupted = false
         val current = queue ?: return
         watched = null
@@ -537,14 +548,11 @@ internal class PlaybackSession(
         }
     }
 
-    private suspend fun copyFor(revision: HomeRevision, id: String, film: Film?): LocalCopy? =
-        withContext(Dispatchers.IO) {
-            copies.find(revision, id)?.takeIf { copy ->
-                val asset = copy.film.asset
-                asset.localId == revision.localId && asset.videoId == id &&
-                    (film == null || asset == film.asset) && copy.readable()
-            }
-        }
+    private suspend fun copyFor(
+        revision: HomeRevision, id: String, required: Film?, point: PlaybackPoint? = null,
+    ): LocalCopy? = withContext(Dispatchers.IO) {
+        copies.find(revision, id)?.takeIf { it.matches(revision, id, required, point) }
+    }
 
     fun playOffline() {
         if (offlineIds.isEmpty() || error != PlaybackError.OFFLINE) return
@@ -559,7 +567,7 @@ internal class PlaybackSession(
         val current = currentFilm(request, id)
         val revision = library.state.value.revision ?: return null
         if (!authorized(request)) return null
-        local = copyFor(revision, id, current?.second)
+        local = copyFor(revision, id, film, expected)
         local?.let { return it.film }
         if (offlineOnly || current == null) return null
         val item = current.second
@@ -620,7 +628,7 @@ internal class PlaybackSession(
                     return@launch failPlayback(PlaybackError.OFFLINE)
                 }
                 if (expected?.matches(item.asset) == false) return@launch failPlayback(PlaybackError.RESOURCE)
-                if (film?.let { it.asset != item.asset } == true) return@launch invalidate()
+                if (film?.let { !it.asset.sameVersion(item.asset) } == true) return@launch invalidate()
                 film = item
                 foreground.first { it }
                 if (!authorized(request)) return@launch invalidate()
@@ -640,6 +648,8 @@ internal class PlaybackSession(
     private fun buildPlayer(source: Turn, request: Selection, item: Film) {
         val copy = local
         val media = if (copy != null) {
+            check(copy.retain())
+            held = copy
             ProgressiveMediaSource.Factory(androidx.media3.datasource.FileDataSource.Factory())
                 .setLoadErrorHandlingPolicy(NoAutomaticRetry)
                 .createMediaSource(MediaItem.fromUri(android.net.Uri.fromFile(copy.file)))
@@ -720,7 +730,7 @@ internal class PlaybackSession(
     fun snapshot() {
         val engine = player ?: return
         if (engine.duration > 0) duration = engine.duration
-        if (engine.playerError == null) position = engine.currentPosition.coerceAtLeast(0)
+        if (engine.playerError == null || engine.currentPosition > 0) position = engine.currentPosition.coerceAtLeast(0)
     }
 
     private fun finish(engine: ExoPlayer, source: Turn) {
@@ -838,6 +848,8 @@ internal class PlaybackSession(
         listener = null
         transfer?.cancel()
         previous?.release()
+        held?.let { copy -> owner.launch(NonCancellable + Dispatchers.IO) { copy.release() } }
+        held = null
         releaseTransfer()
         playing = false
         frame = false
@@ -857,6 +869,7 @@ internal class PlaybackSession(
         monitor = null
         selection = null
         stopAttempt()
+        cache.blocked = false
         scheduler?.cancel()
         noticeJob?.cancel()
         notice = null

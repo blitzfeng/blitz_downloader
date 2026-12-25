@@ -116,6 +116,7 @@ internal fun PlaylistEditor(home: PlaylistHome, query: VideoQuery) {
 private fun ColumnScope.NameEditor(home: PlaylistHome, page: ListPage, row: PlaylistSummary?,
     query: VideoQuery, close: () -> Unit) {
     var name by remember { mutableStateOf(row?.name.orEmpty()) }
+    var auto by remember { mutableStateOf(false) }
     var include by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<List<String>?>(null) }
     if (page == ListPage.CREATE && query.filtered) LaunchedEffect(Unit) {
@@ -124,6 +125,7 @@ private fun ColumnScope.NameEditor(home: PlaylistHome, page: ListPage, row: Play
     }
     Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState())) {
         ListName(name) { name = it }
+        if (page == ListPage.CREATE) AutoOffline(auto) { auto = it }
         if (page == ListPage.RESTORE) Text("恢复后本机自动离线保持关闭")
         result?.let { ids ->
             Row(Modifier.fillMaxWidth().heightIn(min = BlitzSpacing.touchTarget).clickable { include = !include },
@@ -141,7 +143,7 @@ private fun ColumnScope.NameEditor(home: PlaylistHome, page: ListPage, row: Play
     }, !home.busy) {
         home.submit {
             when (page) {
-                ListPage.CREATE -> home.select(home.store.create(name, if (include) result.orEmpty() else emptyList()))
+                ListPage.CREATE -> home.select(home.store.create(name, if (include) result.orEmpty() else emptyList(), auto))
                 ListPage.RESTORE -> {
                     requireNotNull(row)
                     home.store.restore(row.playlistId, row.revision, name)
@@ -197,7 +199,8 @@ private fun ColumnScope.ManageMembers(home: PlaylistHome, page: ListPage, row: P
     val editing = page == ListPage.EDIT
     val list = row.playlistId
     val version = if (managing) home.active.find { it.playlistId == list }?.revision ?: row.revision else row.revision
-    val current = row.copy(revision = version)
+    val current = home.active.find { it.playlistId == list } ?: row
+    var auto by remember(list, version) { mutableStateOf(current.autoOffline) }
     val members = remember(version) { mutableStateListOf<PlaylistVideo>() }
     var loaded by remember(version) { mutableStateOf(false) }
     val remove = remember { mutableStateMapOf<String, Boolean>() }
@@ -230,6 +233,12 @@ private fun ColumnScope.ManageMembers(home: PlaylistHome, page: ListPage, row: P
                         ItemLabel(row.name, "${members.size} 条 · 待同步", Modifier.weight(1f).padding(start = BlitzSpacing.inline))
                         TextButton({ home.open(ListPage.RENAME, current) }) { Text("重命名") }
                     }
+                    AutoOffline(auto) { auto = it }
+                    if (auto != current.autoOffline) {
+                        Button({ home.submit { home.store.automatic(list, version, auto) } }, enabled = !home.busy) {
+                            Text("保存自动离线设置")
+                        }
+                    }
                     TextButton({ home.open(ListPage.EDIT, current) }) { Text("排序 / 移除") }
                 }
                 editing -> Text("箭头调整顺序，勾选要从列表移除的视频。")
@@ -249,7 +258,7 @@ private fun ColumnScope.ManageMembers(home: PlaylistHome, page: ListPage, row: P
                     true -> video.author.orEmpty()
                     false -> "已失效 · 完整索引已移除"
                     null -> "资料未获取，请更新视频库"
-                }, Modifier.weight(1f))
+                } + if (key in LocalOffline.current.files) " · 已离线" else "", Modifier.weight(1f))
                 if (editing) Arrows(members, i)
             }
         }

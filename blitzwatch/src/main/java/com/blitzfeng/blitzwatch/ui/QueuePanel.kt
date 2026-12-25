@@ -94,7 +94,8 @@ internal fun Details(
             val size = film.asset.size.takeIf { it > 0 }?.let { String.format(Locale.ROOT, "%,d 字节", it) }
             for ((label, value) in listOf(
                 "作者" to film.author, "发布时间" to published, "标签" to film.tags.joinToString(" · "),
-                "分辨率" to resolution, "文件大小" to size, "本机缓存" to status, "离线副本" to "尚未接入",
+                "分辨率" to resolution, "文件大小" to size, "本机缓存" to status,
+                "离线副本" to if (film.asset.videoId in LocalOffline.current.files) "已离线" else "未离线",
             )) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.inline)) {
                     Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
@@ -167,7 +168,7 @@ internal fun QueuePanel(
                 Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
                     .then(if (current) Modifier.background(colors.secondaryContainer) else Modifier)
                     .semantics { selected = current }.testTag("queue-$id")
-                    .clickable(enabled = card != null) { close(); jump(id) }
+                    .clickable(enabled = card != null || id in LocalOffline.current.files) { close(); jump(id) }
                     .heightIn(min = 68.dp).padding(BlitzSpacing.inline),
                     horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.inline),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -177,7 +178,7 @@ internal fun QueuePanel(
                     }
                     Thumbnail(card, revision, covers)
                     ItemLabel(card?.description?.ifBlank { "暂无描述" } ?: if (item == null) "读取中" else "作品资料不可用",
-                        card?.author.orEmpty(), Modifier.weight(1f))
+                        card?.author.orEmpty() + if (id in LocalOffline.current.files) " · 已离线" else "", Modifier.weight(1f))
                 }
             }
         }

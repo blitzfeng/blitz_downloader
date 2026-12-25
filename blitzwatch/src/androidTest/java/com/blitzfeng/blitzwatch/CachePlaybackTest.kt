@@ -76,7 +76,11 @@ internal class CachePlaybackTest {
         compose.onNode(matcher).performClick()
     }
 
-    private fun render(sizes: List<Int>, copies: LocalCopies = NoCopies) {
+    private val offlineRoot = File(app.noBackupFilesDir, "p61-${UUID.randomUUID()}")
+    private val downloads = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var repository: OfflineRepository
+
+    private fun render(sizes: List<Int>, copies: LocalCopies? = NoCopies) {
         site = PlaybackSite(sizes = sizes)
         val sample = Sample(sizes.size, cover = false, title = "短片", movies = site.movies)
         runBlocking {
@@ -89,8 +93,10 @@ internal class CachePlaybackTest {
             library = MediaLibraryRepository(owner, { fixture.db }, { error("合成库") }) { false }
             val connection = ConnectionEditor(owner, site.cloud, library::activate)
             covers = CoverLoader(owner, { images }) { _, _ -> landscape(1) }
+            if (copies == null) repository = OfflineRepository(downloads, { fixture.db }, library.state, cache,
+                offlineRoot, { network != Route.NONE }, site.cloud::video)
             session = PlaybackSession(app, owner, library, site.cloud::video,
-                { network != Route.NONE }, { settings }, cache, { network }, bytes, copies) { {} }
+                { network != Route.NONE }, { settings }, cache, { network }, bytes, copies ?: repository) { {} }
             compose.activity.setContent {
                 DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size) then
                     DeviceConfigurationOverride.FontScale(if (size.width == 320.dp) 1.4f else 1f)) {
@@ -112,6 +118,8 @@ internal class CachePlaybackTest {
             ui { close() }
             runBlocking { session.flush() }
         }
+        runBlocking { downloads.coroutineContext.job.cancelAndJoin() }
+        offlineRoot.deleteRecursively()
         fixture.close()
         if (::site.isInitialized) site.close()
         cache.release()
@@ -189,6 +197,75 @@ internal class CachePlaybackTest {
 
     private fun seed(i: Int, length: Int = site.clips[i].size) {
         assertTrue(cache.write(keys[i], site.movies[i].size, cache.epoch, 0, 0, site.clips[i], length))
+    }
+
+    @Test fun realCopyAfterClearAndOfflinePlayback() {
+        render(listOf(0), null)
+        seed(0)
+        network = Route.NONE
+        compose.onNodeWithText("短片0").performTouchInput { longClick() }
+        click("取消")
+        assertTrue(repository.state.value.tasks.isEmpty())
+        compose.onNodeWithText("短片0").performTouchInput { longClick() }
+        click("确认下载")
+        compose.waitUntil(10000) { "00" in repository.state.value.files }
+        click("关闭")
+        assertTrue(site.paths.isEmpty())
+        cache.adjust(clear = true)
+        assertEquals(0L, cache.space().used)
+        click("短片0")
+        frame(0)
+        ui { assertTrue(usingCopy); toggle() }
+        assertTrue(site.paths.isEmpty())
+        runBlocking {
+            session.flush()
+            assertEquals("00", fixture.db.viewing().last(revision.localId)!!.videoId)
+        }
+        compose.onNodeWithContentDescription("返回首页").performClick()
+        compose.onNodeWithText("短片0").performTouchInput { longClick() }
+        click("移除离线副本")
+        click("返回")
+        assertTrue("00" in repository.state.value.files)
+        click("移除离线副本")
+        click("确认移除")
+        compose.waitUntil(5000) { "00" in repository.state.value.excluded }
+    }
+
+    @Test fun realMixedQueueAndExplicitFallback() {
+        render(listOf(16000, 17000, 18000, 19000, 20000, 0), null)
+        val lists = library.playlists(revision, library.state.value.session)
+        val key = runBlocking {
+            lists.create("无可播内容", listOf("00", "03"))
+            lists.create("出发", listOf("04", "01"), true)
+        }
+        compose.waitUntil(15000) { repository.state.value.files.size == 2 }
+        assertEquals(2, site.paths.size)
+        assertTrue(runBlocking { fixture.db.viewing().last(revision.localId) } == null)
+        network = Route.NONE
+        cache.adjust(clear = true)
+        seed(5)
+        seed(2)
+        seed(1)
+        seed(0, 100)
+        click("短片5")
+        frame(5)
+        for (i in listOf(4, 2, 1)) {
+            ui { move(true) }
+            frame(i)
+        }
+        network = Route.OTHER
+        Thread.sleep(350)
+        ui { assertEquals("01", turn?.id) }
+        network = Route.NONE
+        compose.onNodeWithContentDescription("返回首页").performClick()
+        click("播放列表")
+        click("无可播内容")
+        click("播放全部")
+        waitFor { error == PlaybackError.OFFLINE && offlineIds.size == 2 }
+        click("播放已离线视频")
+        waitFor { playing && frame && usingCopy && turn?.id in setOf("04", "01") }
+        assertEquals(2, site.paths.size)
+        runBlocking { assertTrue(fixture.db.playlists().find(revision.localId, key)!!.autoOffline) }
     }
 
     @Test fun p5RemovedWithCacheCopyAndOnlineExhaustion() {
@@ -373,7 +450,7 @@ internal class CachePlaybackTest {
             car = true
             size = DpSize(720.dp, 1100.dp)
         }
-        compose.waitUntilExactlyOneExists(hasText("系统预留 10 GB", substring = true), 5000)
+        compose.waitUntilExactlyOneExists(hasText("系统预留 ${reserve(cache.carDevice) / GB} GB", substring = true), 5000)
         screenshot("car-light")
         ui { dark = true }
         screenshot("car-dark")
@@ -398,7 +475,7 @@ internal class CachePlaybackTest {
             size = DpSize(360.dp, 800.dp)
             car = false
         }
-        compose.waitUntilExactlyOneExists(hasText("系统预留 5 GB", substring = true), 5000)
+        compose.waitUntilExactlyOneExists(hasText("系统预留 ${reserve(cache.carDevice) / GB} GB", substring = true), 5000)
         compose.onNodeWithText("播放缓存上限").performScrollTo().performClick()
         screenshot("limits", true)
         click("256 MB")

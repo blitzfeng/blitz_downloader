@@ -158,6 +158,9 @@ internal fun PlaybackScreen(
                     }
                     Text(stringResource(R.string.app_name), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (session.film?.asset?.videoId in LocalOffline.current.files) {
+                        Text("已离线", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                    }
                     TextButton({
                         fill = !fill
                         input.interact()

@@ -38,7 +38,7 @@ internal data class EditArgument(
 
 internal data class PlaylistSummary(
     val playlistId: String, val name: String, val created: Long, val manual: Long, val revision: Long,
-    val played: Long?, val recent: Boolean, val deleted: Boolean, val count: Int,
+    val played: Long?, val recent: Boolean, val deleted: Boolean, val count: Int, val autoOffline: Boolean,
     @Embedded(prefix = "cover_") val cover: Cover?,
 )
 
@@ -50,7 +50,7 @@ internal data class PlaylistVideo(
 @Dao
 internal interface PlaylistDao {
     @Query("""
-        SELECT p.playlistId, p.name, p.created, p.manual, p.revision, p.played, p.recent,
+        SELECT p.playlistId, p.name, p.created, p.manual, p.revision, p.played, p.recent, p.autoOffline,
             p.activeName IS NULL AS deleted, (SELECT count(*) FROM playlist_items i
             WHERE i.localId=p.localId AND i.playlistId=p.playlistId AND i.ordinal IS NOT NULL) AS count,
             c.path AS cover_path, c.sha256 AS cover_sha256, c.size AS cover_size

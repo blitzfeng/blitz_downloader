@@ -68,18 +68,24 @@ internal class PlaylistRepository(
         arguments(changes.map { EditArgument(operation, it.videoId, it.relation, it.ordinal) })
     }
 
-    private suspend fun PlaylistDao.newList(input: String, videos: List<String>): String {
+    private suspend fun PlaylistDao.newList(input: String, videos: List<String>, auto: Boolean): String {
         val name = checkedName(input)
         val list = uuid()
         val op = uuid()
         val created = nextCreation(id)
-        val row = Playlist(id, list, name, created, created)
+        val row = Playlist(id, list, name, created, created, autoOffline = auto)
         commit(row, "create", op, videos.distinct().mapIndexed { i, v -> Membership(id, list, v, op, i) },
             name, created)
         return list
     }
 
-    suspend fun create(name: String, videos: List<String> = emptyList()) = transaction { newList(name, videos) }
+    suspend fun create(name: String, videos: List<String> = emptyList(), auto: Boolean = false) =
+        transaction { newList(name, videos, auto) }
+
+    suspend fun automatic(list: String, version: Long, enabled: Boolean) = transaction {
+        val row = current(list, version)
+        write(row.copy(autoOffline = enabled, revision = row.revision + 1))
+    }
 
     suspend fun start(query: VideoQuery, selected: String? = null, point: PlaybackPoint? = null) = transaction {
         val row = current(requireNotNull(query.playlist))
@@ -216,7 +222,7 @@ internal class PlaylistRepository(
 
     suspend fun assignment(video: String) = transaction { assignments(video) }
 
-    suspend fun assign(before: Assignment, selected: Set<String>, create: String? = null) = transaction {
+    suspend fun assign(before: Assignment, selected: Set<String>, create: String? = null, auto: Boolean = false) = transaction {
         if (before.localId != id || before != assignments(before.video)) throw PlaylistConflict()
         for (list in before.relations.keys - selected) {
             val row = current(list)
@@ -224,7 +230,7 @@ internal class PlaylistRepository(
                 .map { it.videoId }, "edit")
         }
         for (list in selected - before.relations.keys) append(current(list), listOf(before.video))
-        if (create != null) newList(create, listOf(before.video))
+        if (create != null) newList(create, listOf(before.video), auto)
     }
 
     suspend fun quick(video: String): QuickAddition? = transaction {
@@ -233,12 +239,12 @@ internal class PlaylistRepository(
     }
 
     // 目标为空表示撤销。更改和新建与撤回同事务，重复添加没有撤销资格。
-    suspend fun change(receipt: QuickAddition, target: String? = null, create: String? = null) = transaction {
+    suspend fun change(receipt: QuickAddition, target: String? = null, create: String? = null, auto: Boolean = false) = transaction {
         if (receipt.localId != id || receipt.operation == null || target == receipt.list) return@transaction
         val row = current(receipt.list)
         val members = items(id, receipt.list).filter { it.ordinal != null }
         if (members.none { it.videoId == receipt.video && it.relation == receipt.operation }) throw PlaylistConflict()
-        if (create != null) newList(create, listOf(receipt.video))
+        if (create != null) newList(create, listOf(receipt.video), auto)
         else if (target != null) append(current(target), listOf(receipt.video))
         arrange(row, members.filterNot { it.videoId == receipt.video }.map { it.videoId }, "edit")
     }

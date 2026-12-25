@@ -17,6 +17,8 @@ internal class VideoQueryTest {
     @Test fun migratePopulatedV2AndKeepWatched() = migrate(2)
     @Test fun migratePopulatedV3AndKeepRound() = migrate(3)
 
+    @Test fun migratePopulatedV4AndKeepPending() = migrate(4)
+
     private fun migrate(version: Int) = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -46,10 +48,16 @@ internal class VideoQueryTest {
                 db.execSQL("INSERT INTO media_assets VALUES('old','001','cover','cover.jpg','image',123)")
                 db.execSQL("INSERT INTO media_assets VALUES('old','001','video','clip.mp4','video',456)")
                 if (version >= 2) db.execSQL("INSERT INTO watched_videos VALUES('old','001')")
-                if (version == 3) {
+                if (version >= 3) {
                     db.execSQL("INSERT INTO play_history VALUES(1,'old','001',100,8000)")
-                    db.execSQL("INSERT INTO playback_progress VALUES('old','recent','r','作者',0,'001','video',456,0,1,2,8000,'PAUSED',100)")
+                    db.execSQL("INSERT INTO playback_progress(localId,purpose,roundId,source,shuffled,videoId,sha256,size,ordinal,total,pass,positionMs,intent,updatedMs) VALUES('old','recent','r','作者',0,'001','video',456,0,1,2,8000,'PAUSED',100)")
                     db.execSQL("INSERT INTO playback_queue_items VALUES('old','recent',0,'001','001')")
+                }
+                if (version == 4) {
+                    db.execSQL("INSERT INTO playlists VALUES('old','p','列表',1,1,'列表',1,NULL,0,NULL,0,0)")
+                    db.execSQL("INSERT INTO playlist_items VALUES('old','p','001','op',0)")
+                    db.execSQL("INSERT INTO sync_operations VALUES(1,'op','old','p',NULL,'create','列表',1,1)")
+                    db.execSQL("INSERT INTO sync_arguments VALUES('op','001','op',0)")
                 }
                 db.version = version
             }
@@ -60,8 +68,14 @@ internal class VideoQueryTest {
                     assertTrue(base.complete)
                     val revision = HomeRevision(demo, "old", 17, "v17", "digest", 1)
                     assertEquals(revision, base.library!!.revision)
-                    assertEquals(4, db.openHelper.readableDatabase.version)
-                    assertTrue(db.playlists().pending("old").isEmpty())
+                    assertEquals(5, db.openHelper.readableDatabase.version)
+                    assertTrue(db.offline().files("old").isEmpty())
+                    assertTrue(db.offline().tasks("old").isEmpty())
+                    if (version == 4) {
+                        assertEquals("001", db.playlists().items("old", "p").single().videoId)
+                        assertEquals("op", db.playlists().pending("old").single().operationId)
+                        assertEquals("001", db.playlists().arguments("old", "op").single().videoId)
+                    } else assertTrue(db.playlists().pending("old").isEmpty())
                     val query = VideoQuery(author = "a", liked = true, collected = true,
                         watched = if (version == 1) Watched.UNSEEN else Watched.SEEN).toggle("t")
                     assertEquals(listOf("001"), db.orderedIds(revision, query))

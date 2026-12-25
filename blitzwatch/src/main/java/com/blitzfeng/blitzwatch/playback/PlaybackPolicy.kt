@@ -5,6 +5,8 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.blitzfeng.blitzwatch.data.library.Film
 import com.blitzfeng.blitzwatch.data.library.HomeRevision
+import com.blitzfeng.blitzwatch.data.library.PlaybackPoint
+import com.blitzfeng.blitzwatch.data.library.sameVersion
 import java.io.File
 
 internal enum class Route(val label: String? = null) {
@@ -32,8 +34,11 @@ internal class MobileNotice {
 internal fun allowNext(running: Boolean, stable: Boolean, bufferedMs: Long, ready: Boolean) =
     stable && (ready || bufferedMs >= 8000 || running && bufferedMs > 3000)
 
-// P6 提供已校验副本，必须按授权库、作品和原件版本查询。移除后仍可由副本提供原资料。
-internal data class LocalCopy(val film: Film, val file: File) {
+internal data class DownloadPressure(val blocked: Boolean = false, val prefetch: Boolean = false)
+
+// 播放器持有文件直到解码器释放，预取探测不持有读者。
+internal data class LocalCopy(val film: Film, val file: File,
+    val retain: () -> Boolean = { true }, val release: () -> Unit = {}) {
     fun readable() = file.isFile && file.canRead() && file.length() == film.asset.size
 }
 
@@ -43,3 +48,13 @@ internal interface LocalCopies {
 }
 
 internal object NoCopies : LocalCopies
+
+// 整片允许选择旧版。片中重取或续播时必须匹配实际版本，跳过其他作品时不继承前一条的断点。
+internal fun LocalCopy.matches(
+    revision: HomeRevision, id: String, required: Film?, point: PlaybackPoint?,
+): Boolean {
+    val asset = film.asset
+    return asset.localId == revision.localId && asset.videoId == id && asset.role == "video" &&
+        (required == null || asset.sameVersion(required.asset)) &&
+        (point == null || point.videoId != id || point.matches(asset)) && readable()
+}

@@ -340,6 +340,32 @@ internal class PlaybackTest {
         compose.onNodeWithTag("playlist-name").performTextReplacement(value)
     }
 
+    @Test fun automaticDraftCancelSaveAndPending() {
+        val lists = p5Render()
+        p5Click("播放列表")
+        p5Click("新建播放列表")
+        p5Name("离线练习")
+        p5Click("本机自动离线")
+        p5Click("取消")
+        assertTrue(runBlocking { lists.observe().first().isEmpty() })
+        p5Click("播放列表")
+        p5Click("新建播放列表")
+        p5Name("离线练习")
+        p5Click("本机自动离线")
+        p5Click("创建")
+        waitFor(hasText("播放全部"))
+        fun enabled() = runBlocking { lists.observe().first().single().autoOffline }
+        assertTrue(enabled())
+        p5Click("管理")
+        p5Click("本机自动离线")
+        control("关闭管理播放列表").performClick()
+        assertTrue(enabled())
+        p5Click("管理")
+        p5Click("本机自动离线")
+        p5Click("保存自动离线设置")
+        compose.waitUntil(5000) { !enabled() }
+    }
+
     @Test fun p5LayoutsAndFilteredCreation() {
         val lists = p5Render()
         p5Click("作者")

@@ -67,9 +67,9 @@ internal class QuickSave(val store: PlaylistRepository, val viewing: ViewingStor
         }
     }
 
-    fun save(value: SaveChoice, selected: Set<String>, create: String?) = run(value.film) {
-        if (value.receipt != null) store.change(value.receipt, selected.singleOrNull(), create)
-        else store.assign(value.before, selected, create)
+    fun save(value: SaveChoice, selected: Set<String>, create: String?, auto: Boolean = false) = run(value.film) {
+        if (value.receipt != null) store.change(value.receipt, selected.singleOrNull(), create, auto)
+        else store.assign(value.before, selected, create, auto)
         choice = null
         notice = SaveNotice("已保存在本机 · 待同步", value.film)
     }
@@ -104,10 +104,11 @@ internal fun QuickChoice(state: QuickSave, covers: CoverLoader) {
     val value = state.choice ?: return
     val change = value.receipt
     var selected by remember(value) { mutableStateOf(value.before.relations.keys.toSet()) }
+    var auto by remember(value) { mutableStateOf(false) }
     var name by remember(value) { mutableStateOf<String?>(null) }
     val close = {
         if (!state.busy) {
-            if (name != null) name = null else state.choice = null
+            if (name != null) { name = null; auto = false } else state.choice = null
             state.failure = null
         }
     }
@@ -127,7 +128,10 @@ internal fun QuickChoice(state: QuickSave, covers: CoverLoader) {
                 }
                 state.failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
-            if (name != null) item { ListName(name.orEmpty()) { name = it } }
+            if (name != null) item {
+                ListName(name.orEmpty()) { name = it }
+                AutoOffline(auto) { auto = it }
+            }
             else {
                 if (value.rows.isEmpty()) item { Text("还没有播放列表") }
                 items(value.rows, key = { it.playlistId }) { row ->
@@ -147,7 +151,7 @@ internal fun QuickChoice(state: QuickSave, covers: CoverLoader) {
         }
         if (change == null || name != null) {
             ListButtons(close, if (name == null) "保存" else "创建并加入", !state.busy) {
-                state.save(value, selected, name)
+                state.save(value, selected, name, auto)
             }
         }
     }
