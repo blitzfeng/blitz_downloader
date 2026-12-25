@@ -16,7 +16,7 @@
 
 ## 实施入口
 
-[P2.2 筛选、搜索与排序](../openspec/changes/blitzwatch-video-filtering/proposal.md)的[验收报告与截图](docs/verification/p2.2/README.md)记录双端筛选、已看隔离、升级和离线结果核对。正式播放尚未写入观看记录，新库的“已看”结果为空。
+[P2.2 筛选、搜索与排序](../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/proposal.md)的[验收报告与截图](docs/verification/p2.2/README.md)记录双端筛选、已看隔离、升级和离线结果核对。正式播放尚未写入观看记录，新库的“已看”结果为空。
 
 [P2.1 双端高保真首页](../openspec/changes/archive/2026-12-25-blitzwatch-video-home/proposal.md)的[验收报告与截图](docs/verification/p2.1/README.md)记录了日夜布局、分页、断网复用与位置恢复。
 

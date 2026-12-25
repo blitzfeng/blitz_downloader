@@ -1,8 +1,8 @@
 # 东看看 P2.2 · 筛选、搜索与排序验收
 
-[进度](../../progress.md) · [交互基准](../../ui.md#home) · [筛选规范](../../../../openspec/changes/blitzwatch-video-filtering/specs/blitzwatch-video-filtering/spec.md) · [首页调整](../../../../openspec/changes/blitzwatch-video-filtering/specs/blitzwatch-video-home/spec.md) · [独立会话证据与命令](../../../../openspec/changes/blitzwatch-video-filtering/verification.md)
+[进度](../../progress.md) · [交互基准](../../ui.md#home) · [筛选规范](../../../../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/specs/blitzwatch-video-filtering/spec.md) · [首页调整](../../../../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/specs/blitzwatch-video-home/spec.md) · [独立会话证据与命令](../../../../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/verification.md)
 
-2026-12-25。基线 `f2c8b32`。独立工作树 `91dc/BlitzDownloader` 从分支 `bw/p2-2-video-filtering` 交付 `ed4c805`，快进集成本地 `master`。工程验收通过，P2.2 保留为活动变更。
+2026-12-25。基线 `f2c8b32`。独立工作树 `91dc/BlitzDownloader` 从分支 `bw/p2-2-video-filtering` 交付 `ed4c805`，快进集成本地 `master`。工程验收通过，P2.2 已于 2026-12-25 归档。
 
 ## 主会话复核
 
