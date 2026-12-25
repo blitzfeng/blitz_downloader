@@ -23,7 +23,7 @@
 | [P0.2](../../openspec/changes/archive/2026-12-24-blitzwatch-cloud-contract/proposal.md) | 提取 `:core:cloud-contract` 的 v1 公开模型与校验。下载器保留私有恢复和发布流程 | P0.1 | 原库无需重备份。样例、混合索引、损坏引用、标签增量与恢复兼容 |
 | [P0.3](../../openspec/changes/archive/2026-12-24-blitzwatch-vehicle-playback-probe/proposal.md) | 车机技术验证。用授权样片验证 Media3、竖屏请求、横屏回退、MediaSession 与按键诊断 | P0.2 | A01、A15 部分，[实车验证表](steering-wheel.md)。没有实车时记录未测项 |
 | [P1.1](../../openspec/changes/archive/2026-12-25-blitzwatch-openlist-connection/proposal.md) | OpenList 手动登录、只读库发现与选择、连接检查、凭据保护和换库隔离 | P0.3 工程结果 | A17、A25 部分，单库、多库、无发布、会话失效和地址前缀 |
-| P1.2 | 独立 Room 库，检查发布版本、完整索引校验、本机差量事务和失败回退 | P1.1 | A17、A41、A42，首建、同版跳过、仅改标签、损坏与中断 |
+| [P1.2](../../openspec/changes/blitzwatch-local-video-library/proposal.md) | 独立 Room 库，检查发布版本、完整索引校验、本机差量事务和失败回退 | P1.1 | A17、A41、A42，首建、同版跳过、仅改标签、损坏与中断 |
 | P2.1 | 双端高保真首页，真实封面、发布日期、空态、刷新和滚动恢复 | P1.2 | A01、A39、A41、A42 对应部分，按[六张参考图](ui.md#home)核对 |
 | P2.2 | 作者、标签、关键词、网盘标志、已看与排序，车机侧栏和手机弹层，生成有序结果 | P2.1 | A02、A34、A39、A43，先用测试记录验证已看筛选 |
 | P3.1 | 正式 Media3 取流、点播、手动上下条、全局遍数、失败与前后台处理 | P2.2 | A03–A05、A18、A32，点播直达，签名失效可恢复 |

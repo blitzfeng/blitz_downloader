@@ -57,6 +57,10 @@ P0.1 交给 `blitzwatch-foundation` 实施会话。允许修改东看看外壳�
 
 P0.3 审查时已协调最小扩展 `:core:designsystem` 的设置行及全局 UI 规范，统一开关与原有行的样式。见[集成验收](verification/p0.3/README.md)。后续验证需继续区分前台按键、控制器、系统全局分发及实车事件。
 
+## P1.2 派发内容
+
+`blitzwatch-local-video-library` 按[任务清单](../../openspec/changes/blitzwatch-local-video-library/tasks.md)实施。仅限东看看模块代码、测试、构建、Room schema、必要版本目录与交接材料。使用合成账号、回环站点和专用模拟器。主会话核对差量实际写入、旧响应隔离、断网重开和三档规模数据。P2 的封面网格与筛选页面留到后续派发。
+
 ## P1.1 派发内容
 
 `blitzwatch-openlist-connection` 按[任务清单](../../openspec/changes/archive/2026-12-25-blitzwatch-openlist-connection/tasks.md)实施。允许修改东看看代码与测试、必要版本目录及变更交接材料。只用隔离的本地模拟服务、合成账号和主会话指定模拟器验证。主会话复核同源代理前缀、只读权限、原始索引校验、令牌保护、迟到结果与双端可用性。保持下载器、网页和 v1 协议不变。
