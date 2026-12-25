@@ -1,10 +1,11 @@
 # 东看看实施进度
 
-[实施计划](implementation-plan.md) · [协作与交接](development-guide.md) · [接口](api-contract.md) · [验收清单](decisions.md)
+[实施计划](implementation-plan.md) · [协作与交接](development-guide.md) · [换电脑接续](computer-handoff.md) · [接口](api-contract.md) · [验收清单](decisions.md)
 
 ## 当前交接点
 
-- **阶段**　P0.1 至 P4 已通过工程验收并归档。P5 方案已完成，待派发。分期只构建 Debug，最终收尾时再构建 Release。
+- **阶段**　P0.1 至 P4 已通过工程验收并归档。P5 已集成并通过工程验收，待归档。P6.1 尚未派发。分期只构建 Debug，最终收尾时再构建 Release。
+- **P5 基线**　`6f81dec`。实施会话 `01a2ac7c-0284-7f12-9f48-8e6cae95e9a2` 使用独立工作树 `70aa/BlitzDownloader` 和分支 `bw/p5-local-playlists`。
 - **P5**　[提案](../../openspec/changes/blitzwatch-local-playlists/proposal.md) · [本机列表规范](../../openspec/changes/blitzwatch-local-playlists/specs/blitzwatch-local-playlists/spec.md) · [设计](../../openspec/changes/blitzwatch-local-playlists/design.md) · [任务](../../openspec/changes/blitzwatch-local-playlists/tasks.md)。覆盖 A06、A07、A16、A17、A30、A35–A38 的本机部分。
 - **P4 基线**　`293c9cb`。实施会话 `01a2ac4f-4905-7742-a866-9ea7366ab9fd` 使用独立工作树 `420f/BlitzDownloader` 和分支 `bw/p4-playback-cache`。
 - **P4**　[提案](../../openspec/changes/archive/2026-12-25-blitzwatch-playback-cache/proposal.md) · [缓存与弱网规范](../../openspec/changes/archive/2026-12-25-blitzwatch-playback-cache/specs/blitzwatch-playback-cache/spec.md) · [设计](../../openspec/changes/archive/2026-12-25-blitzwatch-playback-cache/design.md) · [任务](../../openspec/changes/archive/2026-12-25-blitzwatch-playback-cache/tasks.md)。覆盖 A12、A26–A29、A32、A33 的缓存部分，补充 A31、A43 回归。
@@ -47,7 +48,7 @@
 | P3.2 | 播放交互与媒体键 | 已归档 | `blitzwatch-playback-controls` | `01a2abe5` / `bw/p3-2-playback-controls` | `5d63ef2` · [工程验收](verification/p3.2/README.md) |
 | P3.3 | 队列、历史与续播 | 已归档 | `blitzwatch-queue-history-resume` | `01a2ac18` / `bw/p3-3-queue-history-resume` | `d05ec8e` · [工程验收](verification/p3.3/README.md) |
 | P4 | 缓存、预取与弱网 | 已归档 | `blitzwatch-playback-cache` | `01a2ac4f` / `bw/p4-playback-cache` | `b240423` · [工程验收](verification/p4/README.md) |
-| P5 | 本机自建列表 | 待派发 | `blitzwatch-local-playlists` | — | — |
+| P5 | 本机自建列表 | 已集成 | `blitzwatch-local-playlists` | `01a2ac7c` / `bw/p5-local-playlists` | `59eacaf` · [工程验收](verification/p5/README.md) |
 | P6.1 | 离线任务 | 待规划 | — | — | — |
 | P6.2 | 离线管理与空间 | 待规划 | — | — | — |
 | P7.1 | 独立列表服务 | 待规划 | — | — | — |
@@ -104,3 +105,5 @@
 | P4 派发 | `293c9cb` 派发 19 项任务，仅使用合成站点与专用模拟器 | 主会话核对逐遍流量、下一条交接、空间保护、断网选片和清理 |
 | P4 验收 | `b240423` 快进集成。19/19 项任务、93 项 JVM、89 项模拟器测试通过。主分支合成样片三遍新增网络媒体字节 14,584 / 0 / 0，详见[报告与截图](verification/p4/README.md) | 待归档。真实热点与实车待测，下一阶段 P5 本机自建列表 |
 | P4 归档 | `fa1a592` 同步[播放缓存与弱网规范](../../openspec/specs/blitzwatch-playback-cache/spec.md) | 已归档，P5 沿用同版缓存与断网选片 |
+| P5 派发 | `6f81dec` 派发 20 项任务，限定合成站点与专用模拟器 | 主会话核对本机操作、整表观看点、快加撤销、失效引用及回收站 |
+| P5 验收 | `59eacaf` 快进集成。20/20 项任务、93 项 JVM 和 100 项模拟器测试通过。详见[报告与截图](verification/p5/README.md) | 待归档。P6.1 接入离线下载，P7 接入列表服务。可按[换机指南](computer-handoff.md)交接 |

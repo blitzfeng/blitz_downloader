@@ -16,6 +16,12 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 
 [资源读取](../src/main/java/com/blitzfeng/blitzwatch/data/connection/CloudMediaResolver.kt)只允许公开标记和索引。标记单独限制在 16 MiB，索引按已验证的声明长度接收并遵循 v1 的 16 MiB 约束。P1.2 通过内存一次性交接已验证索引，测试未保存时不提交。显式重测连接仍会读取完整索引，日常更新则先检查标记。
 
+## P5 本机自建列表
+
+- [列表仓库](../src/main/java/com/blitzfeng/blitzwatch/data/library/PlaylistRepository.kt)绑定本机库、已提交索引版本及会话。编辑在事务内检查授权和本机版本，写入列表、成员和待提交操作。重复加入不产生新关系。快加回执绑定作品、列表和新增操作 ID，更改或撤销时再次核对关系。
+- [列表数据](../src/main/java/com/blitzfeng/blitzwatch/data/library/PlaylistDao.kt)保留本机提交顺序与独立操作 ID。基础服务版本可为空，本机编辑版本不能当作服务确认。删除先释放活动名称并移出快加目标，保留原成员待恢复。尚无服务端删除确认时间。
+- [观看记录](../src/main/java/com/blitzfeng/blitzwatch/data/library/ViewingDao.kt)在实际播放后写入最近队列。整表播放还保存该表独立观看点。表内筛选只更新首页快照与最近播放列表。删除代次防止旧队列复活已删目标。上述本机播放动作不生成列表同步操作。
+
 ## P4 缓存、预加载与弱网播放
 
 - [磁盘缓存](../src/main/java/com/blitzfeng/blitzwatch/playback/PlaybackCache.kt)按站点、账号、库、视频类型、摘要和长度隔离。按同版区间覆盖判断完整性。临时签名不入缓存键，覆盖状态不作为离线标记。

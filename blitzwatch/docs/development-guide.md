@@ -1,6 +1,6 @@
 # 东看看开发与交接指南
 
-[模块约定](../AGENTS.md) · [实施计划](implementation-plan.md) · [进度](progress.md) · [接口](api-contract.md)
+[模块约定](../AGENTS.md) · [实施计划](implementation-plan.md) · [进度](progress.md) · [接口](api-contract.md) · [换电脑接续](computer-handoff.md)
 
 ## 主会话和实施会话
 
