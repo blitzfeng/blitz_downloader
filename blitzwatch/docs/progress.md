@@ -4,7 +4,8 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 至 P2.2 已通过工程验收并归档。P3.1 尚未派发。分期只构建 Debug，最终收尾时再构建 Release。
+- **阶段**　P0.1 至 P2.2 已通过工程验收并归档。P3.1 已完成规划，待独立实施。分期只构建 Debug，最终收尾时再构建 Release。
+- **P3.1**　[提案](../../openspec/changes/blitzwatch-video-playback/proposal.md) · [播放规范](../../openspec/changes/blitzwatch-video-playback/specs/blitzwatch-video-playback/spec.md) · [设计](../../openspec/changes/blitzwatch-video-playback/design.md) · [任务](../../openspec/changes/blitzwatch-video-playback/tasks.md)。覆盖 A03、A04、A05、A18、A32 的在线基础部分。
 - **P2.2 基线**　`f2c8b32`。实施会话 `01a2ab94-f966-7ab2-bdbb-688d5061b67a` 使用独立工作树 `91dc/BlitzDownloader` 和分支 `bw/p2-2-video-filtering`。
 - **P2.2**　[提案](../../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/proposal.md) · [筛选规范](../../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/specs/blitzwatch-video-filtering/spec.md) · [首页规范调整](../../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/specs/blitzwatch-video-home/spec.md) · [设计](../../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/design.md) · [任务](../../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/tasks.md)。覆盖 A02、A34、A39、A43 的浏览部分。
 - **P2.1 基线**　`93f0c11`。实施会话 `01a2ab64-448f-78c3-9b9b-9cea568f439d` 使用独立工作树 `677d/BlitzDownloader` 和分支 `bw/p2-1-video-home`。
@@ -34,7 +35,7 @@
 | P1.2 | Room 视频库 | 已归档 | `blitzwatch-local-video-library` | `01a2ab3f` / `bw/p1-2-local-library` | `db3c650` · [工程验收](verification/p1.2/README.md) |
 | P2.1 | 双端首页 | 已归档 | `blitzwatch-video-home` | `01a2ab64` / `bw/p2-1-video-home` | `b7d59b4` · [工程验收](verification/p2.1/README.md) |
 | P2.2 | 筛选、搜索与排序 | 已归档 | `blitzwatch-video-filtering` | `01a2ab94` / `bw/p2-2-video-filtering` | `ed4c805` · [工程验收](verification/p2.2/README.md) |
-| P3.1 | 取流与重复播放 | 待规划 | — | — | — |
+| P3.1 | 取流与重复播放 | 待派发 | `blitzwatch-video-playback` | — | — |
 | P3.2 | 播放交互与媒体键 | 待规划 | — | — | — |
 | P3.3 | 队列、历史与续播 | 待规划 | — | — | — |
 | P4 | 缓存、预取与弱网 | 待规划 | — | — | — |
@@ -82,3 +83,4 @@
 | P2.1 归档 | `37f8058` 同步[双端首页正式规范](../../openspec/specs/blitzwatch-video-home/spec.md)并归档 | 保留分页、封面、断网浏览和位置恢复 |
 | P2.2 派发 | `f2c8b32` 派发 16 项任务，验证筛选、搜索与排序 | 主会话复核两份增量规范、组合计数与完整 ID、排序重启、已看隔离和双端交互 |
 | P2.2 验收 | `ed4c805` 快进集成。16/16 项任务、62 项 JVM、44 项设备测试和跨进程排序恢复通过，详见[报告与截图](verification/p2.2/README.md) | P3.1 接入正式点播和完整有序结果。已看写入留待播放历史阶段 |
+| P2.2 归档 | `7ba7c5c` 同步[筛选](../../openspec/specs/blitzwatch-video-filtering/spec.md)与[首页](../../openspec/specs/blitzwatch-video-home/spec.md)正式规范 | 已归档，P3.1 复用完整结果与本机授权范围 |

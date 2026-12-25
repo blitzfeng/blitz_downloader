@@ -26,7 +26,7 @@
 | [P1.2](../../openspec/changes/archive/2026-12-25-blitzwatch-local-video-library/proposal.md) | 独立 Room 库，检查发布版本、完整索引校验、本机差量事务和失败回退 | P1.1 | A17、A41、A42，首建、同版跳过、仅改标签、损坏与中断 |
 | [P2.1](../../openspec/changes/archive/2026-12-25-blitzwatch-video-home/proposal.md) | 双端高保真首页，真实封面、发布日期、空态、刷新和滚动恢复 | P1.2 | A01、A39、A41、A42 对应部分，按[六张参考图](ui.md#home)核对 |
 | [P2.2](../../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/proposal.md) | 作者、标签、关键词、网盘标志、已看与排序，车机侧栏和手机弹层，生成有序结果 | P2.1 | A02、A34、A39、A43，先用测试记录验证已看筛选 |
-| P3.1 | 正式 Media3 取流、点播、手动上下条、全局遍数、失败与前后台处理 | P2.2 | A03–A05、A18、A32，点播直达，签名失效可恢复 |
+| [P3.1](../../openspec/changes/blitzwatch-video-playback/proposal.md) | 正式 Media3 取流、点播、手动上下条、全局遍数、失败与前后台处理 | P2.2 | A03–A05、A18、A32，点播直达，签名失效可恢复 |
 | P3.2 | 播放页控件、左右定位、上下切片、完整与填充、焦点和统一媒体键分发 | P3.1 | A14、A15、A21、A24、A34，音频中断和常亮 |
 | P3.3 | 队列快照、随机、列表循环、首页与临时队列续播、历史和详情 | P3.2 | A03、A11、A19、A20、A22、A23、A31、A37–A39、A43 的本机部分 |
 | P4 | Media3 共用缓存、下一条完整预加载、弱网调度、断网候选与安全清理 | P3.3 | A12、A26–A29、A32、A33，先测缓存，离线混合队列在 P6 回归 |

@@ -31,6 +31,8 @@
 
 ## 验证清单
 
+P3.1 按[播放任务](../../openspec/changes/blitzwatch-video-playback/tasks.md)推进。只在合成站点和专用模拟器测试，区分真实解码出帧、受限网络读取和双端操作的证据。核对重试上限、切片取消、前后台和签名脱敏。缓存、预加载与断网选片留给 P4。
+
 P2.2 按[筛选任务](../../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/tasks.md)推进。对照车机作者侧栏和手机标签弹层，验证组合计数、离线排序、已看隔离、换库和完整 ID 序列。有 Room 变化时保留旧 schema，验证升级。仅用合成库和指定模拟器。
 
 从 P2.1 起，每阶段仅构建 Debug，禁用会连带打 Release 包的聚合命令。Release 统一到最终收尾。两款应用的 Debug 和 Release 对应复用下载器现有签名。可用 `:app:signingReport :blitzwatch:signingReport` 核对证书，只记录指纹比对结果。P1.2 旧 Debug 包证书不同，不能直接覆盖安装，需先妥善保存重要本机数据。
