@@ -1,6 +1,6 @@
 # 东看看 P4 · 缓存、预加载与弱网播放验收
 
-[实施进度](../../progress.md) · [缓存方案](../../playback-cache.md) · [正式播放](../../../../openspec/specs/blitzwatch-video-playback/spec.md) · [本次规范](../../../../openspec/changes/blitzwatch-playback-cache/specs/blitzwatch-playback-cache/spec.md) · [独立实施记录](../../../../openspec/changes/blitzwatch-playback-cache/verification.md)
+[实施进度](../../progress.md) · [缓存方案](../../playback-cache.md) · [正式播放](../../../../openspec/specs/blitzwatch-video-playback/spec.md) · [本次规范](../../../../openspec/changes/archive/2026-12-25-blitzwatch-playback-cache/specs/blitzwatch-playback-cache/spec.md) · [独立实施记录](../../../../openspec/changes/archive/2026-12-25-blitzwatch-playback-cache/verification.md)
 
 2026-12-25。P3.3 在 `53f4f2c` 归档。独立会话在 `420f/BlitzDownloader` 从 `293c9cb` 建立分支 `bw/p4-playback-cache`，交付 `b240423`。主会话审查后快进集成至本地 `master`，P4 工程验收通过，待归档。
 
@@ -34,7 +34,7 @@
 
 ## 复测方法
 
-使用 Android 14 / API 34、720 × 1600 px、320 dpi、16 GiB 数据分区的专用模拟器。设备处于飞行模式，应用测试注入网络状态、测试授权和必要的空间边界。测试仅访问设备回环站点。分组命令与用例见[独立实施记录](../../../../openspec/changes/blitzwatch-playback-cache/verification.md)。
+使用 Android 14 / API 34、720 × 1600 px、320 dpi、16 GiB 数据分区的专用模拟器。设备处于飞行模式，应用测试注入网络状态、测试授权和必要的空间边界。测试仅访问设备回环站点。分组命令与用例见[独立实施记录](../../../../openspec/changes/archive/2026-12-25-blitzwatch-playback-cache/verification.md)。
 
 ```powershell
 .\gradlew.bat :blitzwatch:testDebugUnitTest :blitzwatch:assembleDebug :blitzwatch:assembleDebugAndroidTest :blitzwatch:lintDebug :core:cloud-contract:test :core:designsystem:testDebugUnitTest --offline --max-workers=3 --console=plain --continue

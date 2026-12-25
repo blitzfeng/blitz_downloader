@@ -22,7 +22,7 @@
 
 ## 实施入口
 
-[P4 缓存、预加载与弱网播放](../openspec/changes/blitzwatch-playback-cache/proposal.md)的[验收报告与截图](docs/verification/p4/README.md)记录逐遍流量、预取交接、断网播放和安全清理。
+[P4 缓存、预加载与弱网播放](../openspec/changes/archive/2026-12-25-blitzwatch-playback-cache/proposal.md)的[验收报告与截图](docs/verification/p4/README.md)记录逐遍流量、预取交接、断网播放和安全清理。
 
 [P3.3 播放队列、历史与续播](../openspec/changes/archive/2026-12-25-blitzwatch-queue-history-resume/proposal.md)的[验收报告与截图](docs/verification/p3.3/README.md)记录双端续播、轮序恢复、历史清理、数据库升级和已看筛选。
 

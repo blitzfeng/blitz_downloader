@@ -23,4 +23,4 @@
 
 ## Impact
 
-涉及 `:blitzwatch` 的播放器数据源与调度、设置、详情、封面清理及测试。复用 Media3 1.8.0 与现有受限取流链路。保持下载器、云端 v1、签名、Room v3 与列表同步边界。按[实施计划](../../../blitzwatch/docs/implementation-plan.md)覆盖 A12、A26–A29、A32、A33 的缓存部分及 A31、A43 回归。P6 实现独立下载、离线管理和混合队列实测。
+涉及 `:blitzwatch` 的播放器数据源与调度、设置、详情、封面清理及测试。复用 Media3 1.8.0 与现有受限取流链路。保持下载器、云端 v1、签名、Room v3 与列表同步边界。按[实施计划](../../../../blitzwatch/docs/implementation-plan.md)覆盖 A12、A26–A29、A32、A33 的缓存部分及 A31、A43 回归。P6 实现独立下载、离线管理和混合队列实测。
