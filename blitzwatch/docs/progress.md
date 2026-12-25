@@ -4,7 +4,8 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 至 P4 已通过工程验收并归档。P5 已通过工程验收并归档。P6.1 已完成规划，待实施。分期只构建 Debug，最终收尾时再构建 Release。
+- **阶段**　P0.1 至 P5 已通过工程验收并归档。P6.1 正在独立工作树实施。分期只构建 Debug，最终收尾时再构建 Release。
+- **P6.1 基线**　`858b96c`。实施会话 `01a2ade0-8cbc-7661-92e6-6e1bf631040a` 使用独立工作树 `68c0/blitz_downloader` 和分支 `bw/p6-1-offline-downloads`。
 - **P6.1**　[提案](../../openspec/changes/blitzwatch-offline-downloads/proposal.md) · [离线规范](../../openspec/changes/blitzwatch-offline-downloads/specs/blitzwatch-offline-downloads/spec.md) · [设计](../../openspec/changes/blitzwatch-offline-downloads/design.md) · [任务](../../openspec/changes/blitzwatch-offline-downloads/tasks.md)。覆盖 A08–A10、A13、A16、A25、A27–A29、A33 的本机部分。
 - **P5 基线**　`6f81dec`。实施会话 `01a2ac7c-0284-7f12-9f48-8e6cae95e9a2` 使用独立工作树 `70aa/BlitzDownloader` 和分支 `bw/p5-local-playlists`。
 - **P5**　[提案](../../openspec/changes/archive/2026-12-25-blitzwatch-local-playlists/proposal.md) · [本机列表规范](../../openspec/changes/archive/2026-12-25-blitzwatch-local-playlists/specs/blitzwatch-local-playlists/spec.md) · [设计](../../openspec/changes/archive/2026-12-25-blitzwatch-local-playlists/design.md) · [任务](../../openspec/changes/archive/2026-12-25-blitzwatch-local-playlists/tasks.md)。覆盖 A06、A07、A16、A17、A30、A35–A38 的本机部分。
@@ -50,7 +51,7 @@
 | P3.3 | 队列、历史与续播 | 已归档 | `blitzwatch-queue-history-resume` | `01a2ac18` / `bw/p3-3-queue-history-resume` | `d05ec8e` · [工程验收](verification/p3.3/README.md) |
 | P4 | 缓存、预取与弱网 | 已归档 | `blitzwatch-playback-cache` | `01a2ac4f` / `bw/p4-playback-cache` | `b240423` · [工程验收](verification/p4/README.md) |
 | P5 | 本机自建列表 | 已归档 | `blitzwatch-local-playlists` | `01a2ac7c` / `bw/p5-local-playlists` | `59eacaf` · [工程验收](verification/p5/README.md) |
-| P6.1 | 离线任务 | 待实施 | `blitzwatch-offline-downloads` | — | — |
+| P6.1 | 离线任务 | 实施中 | `blitzwatch-offline-downloads` | `01a2ade0` / `bw/p6-1-offline-downloads` | — |
 | P6.2 | 离线管理与空间 | 待规划 | — | — | — |
 | P7.1 | 独立列表服务 | 待规划 | — | — | — |
 | P7.2 | Android 列表同步 | 待规划 | — | — | — |
@@ -109,3 +110,5 @@
 | P5 派发 | `6f81dec` 派发 20 项任务，限定合成站点与专用模拟器 | 主会话核对本机操作、整表观看点、快加撤销、失效引用及回收站 |
 | P5 验收 | `59eacaf` 快进集成。20/20 项任务、93 项 JVM 和 100 项模拟器测试通过。详见[报告与截图](verification/p5/README.md) | 待归档。P6.1 接入离线下载，P7 接入列表服务。可按[换机指南](computer-handoff.md)交接 |
 | P5 归档 | 核对验收提交 `fe9129f`，同步[本机列表正式规范](../../openspec/specs/blitzwatch-local-playlists/spec.md)，6 条需求、18 个场景 | P6.1 接入独立离线副本，实车方控与物理旋转仍待验证 |
+| P5 换机回归 | 本机已有 `063a278..fe9129f` 全部 34 个提交，连通性通过，未取得原增量包及摘要文件，无需重复导入。JBR 17.0.14、SDK 36、Gradle 8.14.4、Node 26.6.0、OpenSpec 1.13.1 | 按[指南](computer-handoff.md)五项 Debug 回归通过，JVM 76 + 16 + 1 全过，lint 仅既有 OldTargetApi 警告。18 份正式规范严格通过。旧机 100 项模拟器结果未在本机复跑 |
+| P6.1 派发 | P5 归档提交 `a2ad9f1`。从 `858b96c` 派发 19 项任务，限东看看模块、Room v5、测试及本变更交接材料 | 主会话复核传输字节、断点、失败保旧、手动排除、混合连播及容量。仅合成数据和本地回环服务，设备验证另行指定专用模拟器 |
