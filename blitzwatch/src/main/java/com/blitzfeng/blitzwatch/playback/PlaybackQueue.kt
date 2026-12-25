@@ -60,7 +60,10 @@ internal class PlaybackQueue private constructor(
     val previous get() = turn.index > 0 || loop
     val next get() = turn.index < ids.lastIndex || loop
 
+    private var following: Round? = null
+
     fun modes(shuffle: Boolean, repeat: Boolean) {
+        if (shuffle != round.shuffled || loop != repeat) following = null
         loop = repeat
         if (shuffle == round.shuffled) return
         val prefix = ids.take(turn.index + 1)
@@ -79,20 +82,44 @@ internal class PlaybackQueue private constructor(
         wantsPlay = true
     }
 
-    fun move(forward: Boolean): Boolean {
-        var target = turn.index + if (forward) 1 else -1
-        if (target !in ids.indices && loop) {
-            if (forward) {
-                val order = round.original.toMutableList()
-                if (round.shuffled) order.shuffle(random)
-                if (size > 1 && order.first() == turn.id) {
-                    java.util.Collections.swap(order, 0, if (round.shuffled) random.nextInt(1, size) else 1)
-                }
-                round = Round(round.source, round.original, order, round.shuffled)
-                target = 0
-            } else target = ids.lastIndex
+    private fun nextRound(): Round {
+        following?.let { return it }
+        val order = round.original.toMutableList()
+        if (round.shuffled) order.shuffle(random)
+        if (size > 1 && order.first() == ids.last()) {
+            java.util.Collections.swap(order, 0, if (round.shuffled) random.nextInt(1, size) else 1)
         }
-        return select(target)
+        return Round(round.source, round.original, order, round.shuffled).also { following = it }
+    }
+
+    fun preview(count: PlayCount): String? {
+        if (ended || size == 1 || count.times == null) return null
+        return ids.getOrNull(turn.index + 1) ?: if (loop) nextRound().ids.first() else null
+    }
+
+    class Candidate(val order: Round, val index: Int) {
+        val id get() = order.ids[index]
+    }
+
+    // 扫描不修改游标。跨轮只生成一次排列，已在旧轮尾部查过的作品不再查。
+    fun candidates(forward: Boolean) = sequence {
+        val start = turn.index
+        val current = round
+        val indices = if (forward) start + 1..current.ids.lastIndex else start - 1 downTo 0
+        for (index in indices) yield(Candidate(current, index))
+        if (loop) {
+            val next = if (forward) nextRound() else current
+            val remaining = if (forward) next.ids.indices else current.ids.lastIndex downTo start
+            for (index in remaining) yield(Candidate(next, index))
+        }
+    }.distinctBy { it.id }
+
+    fun move(forward: Boolean) = candidates(forward).firstOrNull()?.let { accept(it) } ?: false
+
+    fun accept(candidate: Candidate): Boolean {
+        if (candidate.order !== round) following = null
+        round = candidate.order
+        return select(candidate.index)
     }
 
     fun jump(id: String) = select(ids.indexOf(id))

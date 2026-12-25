@@ -68,7 +68,8 @@ internal fun PlaybackScreen(
         onDispose { activity.mediaController = previous }
     }
     LaunchedEffect(state.settings?.steeringEnabled, state.readFailed) { session.updateMedia() }
-    LaunchedEffect(state.settings?.shuffle, state.settings?.loop) { session.modes() }
+    SideEffect { session.car = car }
+    LaunchedEffect(state.settings?.shuffle, state.settings?.loop, state.settings?.playCount) { session.modes() }
     LifecycleResumeEffect(session) {
         session.enter()
         onPauseOrDispose {
@@ -168,6 +169,7 @@ internal fun PlaybackScreen(
                         }
                         DropdownMenu(panel == PlayerPanel.MORE, { panel = null }) {
                             DropdownMenuItem({ Text("视频详情") }, { panel = PlayerPanel.DETAILS })
+                            DropdownMenuItem({ Text("清理播放缓存") }, { panel = PlayerPanel.CLEAR })
                         }
                     }
                 }
@@ -199,6 +201,11 @@ internal fun PlaybackScreen(
                 }
             }
             if (preview != null) SeekPreview(preview)
+            else if (session.error == null) session.notice?.let { text ->
+                Box(Modifier.align(Alignment.TopCenter).padding(top = BlitzSpacing.touchTarget + BlitzSpacing.content)) {
+                    PlaybackMessage { Text(text, Modifier.padding(BlitzSpacing.content)) }
+                }
+            }
         }
     }
     if (editing) PlayCountSheet(state.settings?.playCount ?: PlayCount(), onCount) { editing = false }
@@ -216,12 +223,13 @@ internal fun PlaybackScreen(
                 state.settings?.let { OrderSwitches(it, !state.readFailed, shuffle, loop) }
             }
         }
-        PlayerPanel.DETAILS -> session.film?.let { Details(it, session.resolution, close) }
+        PlayerPanel.DETAILS -> session.film?.let { Details(it, session.resolution, session.cache, revision, close) }
+        PlayerPanel.CLEAR -> ClearDuringPlayback(session.cache, close)
         else -> Unit
     }
 }
 
-private enum class PlayerPanel { ORDER, QUEUE, MORE, DETAILS }
+private enum class PlayerPanel { ORDER, QUEUE, MORE, DETAILS, CLEAR }
 
 @Composable
 private fun Feedback(session: PlaybackSession, writeFailed: Boolean, login: () -> Unit) {
@@ -245,7 +253,12 @@ private fun Feedback(session: PlaybackSession, writeFailed: Boolean, login: () -
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.inline)) {
                     if (problem == PlaybackError.LOGIN) Button(login) { Text("重新登录") }
                     Button(session::retry) { Text("重试") }
-                    if (session.next) TextButton({ session.move(true) }) { Text("跳过", color = Color.White) }
+                    if (problem == PlaybackError.OFFLINE) {
+                        Button(session::playOffline, enabled = session.offlineIds.isNotEmpty()) { Text("播放已离线视频") }
+                    } else if (session.next) TextButton({ session.move(true) }) { Text("跳过", color = Color.White) }
+                }
+                if (problem == PlaybackError.OFFLINE && session.offlineIds.isEmpty()) {
+                    Text("本库暂无已离线视频", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

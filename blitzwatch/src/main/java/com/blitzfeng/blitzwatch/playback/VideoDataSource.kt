@@ -5,9 +5,8 @@ package com.blitzfeng.blitzwatch.playback
 import android.net.Uri
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSpec
-import com.blitzfeng.blitzwatch.data.connection.VideoStream
 
-internal class VideoDataSource(private val stream: VideoStream) : BaseDataSource(true) {
+internal class VideoDataSource(private val stream: SegmentReader) : BaseDataSource(true) {
     private var current: Uri? = null
 
     override fun open(dataSpec: DataSpec): Long {

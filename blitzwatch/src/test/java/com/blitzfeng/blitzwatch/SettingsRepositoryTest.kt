@@ -69,6 +69,14 @@ class SettingsRepositoryTest {
         }
     }
 
+    @Test fun cacheLimitReopens() {
+        withStore { assertEquals("3 GB", SettingsRepository(it).settings.first().cacheLimit.label) }
+        for (limit in com.blitzfeng.blitzwatch.playback.CacheLimit.entries) {
+            withStore { SettingsRepository(it).setCacheLimit(limit) }
+            withStore { assertEquals(limit, SettingsRepository(it).settings.first().cacheLimit) }
+        }
+    }
+
     @Test fun autoHideMigratesOldStoreAndSurvivesReopen() {
         withStore { SettingsRepository(it).setSteering(false) }
         withStore {

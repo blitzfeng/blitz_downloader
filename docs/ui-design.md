@@ -48,6 +48,10 @@
 
 次数编辑共用 `PlayCountSheet`，复用模态底部弹层和 `FilterChoice`，快捷项可换行。自定义输入支持数字键盘、错误提示和滚动避让，确认操作固定在滚动区下方。设置页沿用 `SettingsRow` 和 `SettingsSwitchRow`。首页返回标记用 28 dp 半透明黑底白色播放图标。
 
+## 东看看播放缓存
+
+车机与手机共用 [CacheScreen](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/CacheScreen.kt)。从设置的“离线与缓存”进入空间管理，顶部返回和标题固定，正文可滚动。占用卡片使用 `medium` 圆角，64 dp 圆环用 `primary` 和 `tertiary` 区分播放和封面缓存，旁列两项数值，另列设备剩余空间、预留和待释放量。未接入的离线项目单独说明。上限与清理项复用 `SettingsRow`，上限选择沿用 `WatchSheet` 单选列表，清理和缩容共用 M3 确认弹窗。播放页更多菜单复用清理确认与结果，短时网络和缓存提示使用播放消息样式并避开底部控件。
+
 ## 东看看续播、队列与历史
 
 双端复用 [QueuePanel](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/QueuePanel.kt) 的续播栏、缩略图、双行文字和弹层。首页底部使用 `surfaceContainer`，手机保留其下方导航。左侧整区直接接续，`primary` 圆形主按钮在车机为 60 dp、手机为 48 dp。右侧“列表”独立打开队列。大字时可省略缩略图。当前作品卡片用 2 dp 主色描边和右上播放标记。

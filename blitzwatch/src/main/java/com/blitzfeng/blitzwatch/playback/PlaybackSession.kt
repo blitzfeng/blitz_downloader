@@ -28,7 +28,7 @@ private object NoAutomaticRetry : DefaultLoadErrorHandlingPolicy(0) {
 internal enum class PlaybackError(val message: String) {
     LOGIN("登录已失效，请重新登录网盘"),
     ACCESS("没有视频读取权限"),
-    OFFLINE("网络已断开，联网后请重试"),
+    OFFLINE("当前列表暂无可播放的视频"),
     NETWORK("网络异常，暂时无法播放"),
     RESOURCE("视频资源不可用"),
     SIGNATURE("临时链接已失效"),
@@ -52,6 +52,10 @@ internal class PlaybackSession(
     private val resolve: suspend (HomeRevision, Asset) -> VideoLink,
     private val online: () -> Boolean,
     private val settings: () -> WatchSettings,
+    val cache: PlaybackCache = PlaybackCache.get(context),
+    private val route: () -> Route = { if (online()) Route.OTHER else Route.NONE },
+    private val traffic: Traffic? = null,
+    private val copies: LocalCopies = NoCopies,
     requestFocus: RequestFocus = context::requestPlaybackFocus,
 ) {
     private var selection by mutableStateOf<Selection?>(null)
@@ -115,6 +119,9 @@ internal class PlaybackSession(
     fun modes() {
         val current = queue ?: return
         val options = settings()
+        if (loop != options.loop || current.round.shuffled != options.shuffle || options.playCount.times == null) {
+            stopNext()
+        }
         current.modes(options.shuffle, options.loop)
         loop = options.loop
         if (round !== current.round) {
@@ -126,8 +133,125 @@ internal class PlaybackSession(
     private val foreground = MutableStateFlow(false)
     private var load: Job? = null
     private var monitor: Job? = null
-    private var calls: StreamCalls? = null
-    private var link: VideoLink? = null
+    private var transfer: Transfer? = null
+    private class Signature { @Volatile var link: VideoLink? = null }
+    private var signature = Signature()
+    private var scheduler: Job? = null
+    private var nextJob: Job? = null
+    private var nextTransfer: Transfer? = null
+    private var target: String? = null
+    private val mobile = MobileNotice()
+    private var noticeJob: Job? = null
+    var notice by mutableStateOf<String?>(null)
+        private set
+    var car = false
+    var offlineIds by mutableStateOf<List<String>>(emptyList())
+        private set
+    private var direction = true
+    private val rejected = mutableSetOf<String>()
+    private var offlineOnly = false
+    private var local: LocalCopy? = null
+    private var limited = false
+
+    private fun inform(text: String) {
+        noticeJob?.cancel()
+        notice = text
+        noticeJob = owner.launch {
+            delay(3000)
+            notice = null
+        }
+    }
+
+    private fun stopNext() {
+        target = null
+        nextTransfer?.cancel()
+        nextTransfer = null
+        nextJob?.cancel()
+        nextJob = null
+    }
+
+    private fun authorized(request: Selection): Boolean {
+        val state = library.state.value
+        return !state.loginRequired && state.session == request.session && state.scope == request.revision.scope &&
+            state.revision?.localId == request.revision.localId
+    }
+
+    private fun newTransfer(request: Selection, asset: Asset, prefetch: Boolean, signed: Signature): Transfer {
+        lateinit var task: Transfer
+        var lastRead = -1000L
+        task = Transfer(cache, request.revision.scope, asset, reserve(car), prefetch, turn?.pass ?: 1,
+            traffic, online, { authorized(request) }, onNetwork = {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastRead >= 200) {
+                    lastRead = now
+                    val network = route()
+                    owner.launch {
+                        if (task === transfer || task === nextTransfer) {
+                            mobile.update(network, true, car)?.let(::inform)
+                        }
+                    }
+                }
+            }, restricted = {
+                owner.launch {
+                    if (task === transfer && !limited) {
+                        limited = true
+                        inform("缓存写入受限，继续在线播放")
+                    }
+                }
+            }) {
+            val (revision, item) = currentFilm(request, asset.videoId) ?: fail(Problem.MISSING)
+            if (item.asset != asset) fail(Problem.DAMAGED)
+            signed.link ?: resolve(revision, asset).also {
+                currentCoroutineContext().ensureActive()
+                if (currentFilm(request, asset.videoId)?.second?.asset != asset) fail(Problem.DAMAGED)
+                signed.link = it
+            }
+        }
+        return task
+    }
+
+    private fun schedule(request: Selection) {
+        scheduler = owner.launch {
+            while (isActive) {
+                delay(200)
+                val engine = player
+                val network = route()
+                mobile.update(network, false, car)
+                val stable = foreground.value && playing && frame && !buffering && !ended && error == null &&
+                    engine != null && engine.isPlaying && network != Route.NONE && !offlineOnly &&
+                    cache.limit > 0 && transfer?.generation == cache.epoch && !limited
+                val id = if (stable) queue?.preview(settings().playCount) else null
+                if (id == null || engine == null) {
+                    if (buffering && transfer?.complete != true || !foreground.value || network == Route.NONE || !wantsPlay ||
+                        ended || error != null || cache.limit == 0L || settings().playCount.times == null ||
+                        transfer?.generation != cache.epoch || limited || focus.waiting) stopNext()
+                    continue
+                }
+                val ready = transfer?.complete == true || engine.duration > 0 && engine.bufferedPosition >= engine.duration
+                if (!allowNext(target == id, stable, engine.bufferedPosition - engine.currentPosition, ready)) {
+                    stopNext()
+                    continue
+                }
+                if (target == id) continue
+                stopNext()
+                target = id
+                nextJob = launch {
+                    try {
+                        val (revision, item) = currentFilm(request, id) ?: return@launch
+                        if (videoKey(revision.scope, item.asset) == transfer?.key ||
+                            copyFor(revision, id, item) != null) return@launch
+                        val task = newTransfer(request, item.asset, true, Signature())
+                        nextTransfer = task
+                        withContext(Dispatchers.IO) { task.fill() }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // 预取失败不消耗当前作品的重试预算，也不自动轮询失效资源。
+                    }
+                }
+            }
+        }
+    }
     private var budget = RetryBudget()
     private var startPaused = false
     private var listener: Player.Listener? = null
@@ -195,6 +319,10 @@ internal class PlaybackSession(
         foreground.value = replacing
         focus.reset(lost = false)
         selection = request
+        direction = true
+        offlineOnly = false
+        offlineIds = emptyList()
+        schedule(request)
         writer = library.viewing.begin()
         saveFailed = false
         expected = request.resume
@@ -214,10 +342,12 @@ internal class PlaybackSession(
                 } else if (queue == null && state.revision != request.revision) {
                     invalidate()
                 } else {
+                    stopNext()
                     val previous = film ?: return@collect
                     val latest = runCatching { currentFilm(request, previous.asset.videoId)?.second }.getOrNull()
                     ensureActive()
                     if (previous === film) {
+                        if (latest == null && local != null) return@collect
                         if (latest?.asset != previous.asset) invalidate() else film = latest
                     }
                 }
@@ -247,6 +377,7 @@ internal class PlaybackSession(
     fun leave() {
         if (!foreground.value) return
         foreground.value = false
+        stopNext()
         interaction++
         input = Any()
         if (!focus.leave(settings().resumePlayback)) {
@@ -266,6 +397,7 @@ internal class PlaybackSession(
         if (!foreground.value || error != null) return
         interaction++
         if (current.wantsPlay) {
+            stopNext()
             current.pause()
             intent = PlayIntent.PAUSED
             focus.reset()
@@ -279,8 +411,8 @@ internal class PlaybackSession(
         }
     }
 
-    fun move(forward: Boolean) = change { move(forward) }
-    fun jump(id: String) = change { jump(id) }
+    fun move(forward: Boolean) = change { move(forward).also { if (it) direction = forward } }
+    fun jump(id: String) = change { jump(id).also { if (it) direction = true } }
 
     private fun change(action: PlaybackQueue.() -> Boolean) {
         if (!foreground.value || error == PlaybackError.CHANGED) return
@@ -325,6 +457,7 @@ internal class PlaybackSession(
     fun seek(token: Any, target: Long): Boolean {
         val range = seekRange(token) ?: return false
         val engine = player ?: return false
+        stopNext()
         engine.seekTo(target.coerceIn(0, range.duration - 1))
         snapshot()
         checkpoint()
@@ -382,7 +515,10 @@ internal class PlaybackSession(
     fun retry() {
         if (turn == null || error == PlaybackError.CHANGED) return
         budget = RetryBudget()
-        link = null
+        signature = Signature()
+        rejected.clear()
+        local = null
+        limited = false
         prepare(0)
     }
 
@@ -391,7 +527,7 @@ internal class PlaybackSession(
         while (true) {
             val state = library.state.value
             val revision = state.revision ?: return null
-            if (state.session != request.session || revision.scope != request.revision.scope ||
+            if (state.loginRequired || state.session != request.session || revision.scope != request.revision.scope ||
                 revision.localId != request.revision.localId) return null
             val item = library.film(revision, id)
             currentCoroutineContext().ensureActive()
@@ -400,32 +536,94 @@ internal class PlaybackSession(
         }
     }
 
+    private suspend fun copyFor(revision: HomeRevision, id: String, film: Film?): LocalCopy? =
+        withContext(Dispatchers.IO) {
+            copies.find(revision, id)?.takeIf { copy ->
+                val asset = copy.film.asset
+                asset.localId == revision.localId && asset.videoId == id &&
+                    (film == null || asset == film.asset) && copy.readable()
+            }
+        }
+
+    fun playOffline() {
+        if (offlineIds.isEmpty() || error != PlaybackError.OFFLINE) return
+        queue = PlaybackQueue.start(offlineIds, offlineIds.first(), settings().shuffle, settings().loop, "已离线")
+        expected = null
+        direction = true
+        offlineOnly = true
+        startTurn()
+    }
+
+    private suspend fun canPlay(request: Selection, id: String): Film? {
+        val current = currentFilm(request, id)
+        val revision = library.state.value.revision ?: return null
+        if (!authorized(request)) return null
+        local = copyFor(revision, id, current?.second)
+        local?.let { return it.film }
+        if (offlineOnly || current == null) return null
+        val item = current.second
+        if (online()) return item
+        return withContext(Dispatchers.IO) {
+            item.takeIf { cache.coverage(videoKey(revision.scope, it.asset), it.asset.size)?.complete == true }
+        }
+    }
+
+    private suspend fun selectPlayable(request: Selection): Film? {
+        val current = queue ?: return null
+        val id = current.turn.id
+        if (id !in rejected) canPlay(request, id)?.let { return it }
+        if (online() && !offlineOnly) return null
+        rejected += id
+        val order = current.round
+        for (candidate in current.candidates(direction)) {
+            if (candidate.id in rejected) continue
+            val item = canPlay(request, candidate.id)
+            currentCoroutineContext().ensureActive()
+            if (order !== current.round) return selectPlayable(request)
+            if (item == null) {
+                rejected += candidate.id
+                continue
+            }
+            current.accept(candidate)
+            expected = null
+            round = current.round
+            turn = current.turn
+            film = null
+            resolution = null
+            position = 0
+            duration = 0
+            signature = Signature()
+            budget = RetryBudget()
+            return item
+        }
+        return null
+    }
+
     private fun prepare(wait: Long) {
-        val source = turn ?: return
         val request = selection ?: return
         stopAttempt()
         buffering = true
         error = null
         updateMedia()
         load = owner.launch {
-            if (wait > 0) delay(wait)
+            if (wait > 0 && online()) delay(wait)
             foreground.first { it }
             try {
-                val (revision, item) = currentFilm(request, source.id)
-                    ?: return@launch failPlayback(PlaybackError.RESOURCE)
+                val item = selectPlayable(request)
+                ensureActive()
+                if (!authorized(request)) return@launch invalidate()
+                if (item == null) {
+                    if (online() && !offlineOnly) return@launch failPlayback(PlaybackError.RESOURCE)
+                    val revision = library.state.value.revision ?: return@launch invalidate()
+                    offlineIds = copies.ids(revision).distinct().filter { copyFor(revision, it, null) != null }
+                    return@launch failPlayback(PlaybackError.OFFLINE)
+                }
                 if (expected?.matches(item.asset) == false) return@launch failPlayback(PlaybackError.RESOURCE)
                 if (film?.let { it.asset != item.asset } == true) return@launch invalidate()
                 film = item
-                if (!online()) return@launch failPlayback(PlaybackError.OFFLINE)
-                val signed = link ?: resolve(revision, item.asset)
-                ensureActive()
                 foreground.first { it }
-                if (library.state.value.revision != revision &&
-                    currentFilm(request, source.id)?.second?.asset != item.asset) return@launch invalidate()
-                foreground.first { it }
-                if (!online()) return@launch failPlayback(PlaybackError.OFFLINE)
-                link = signed
-                buildPlayer(source, signed)
+                if (!authorized(request)) return@launch invalidate()
+                buildPlayer(requireNotNull(turn), request, item)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ConnectionFailure) {
@@ -438,12 +636,19 @@ internal class PlaybackSession(
         }
     }
 
-    private fun buildPlayer(source: Turn, signed: VideoLink) {
-        val group = StreamCalls(signed)
-        calls = group
-        val media = ProgressiveMediaSource.Factory { VideoDataSource(group.stream()) }
-            .setLoadErrorHandlingPolicy(NoAutomaticRetry)
-            .createMediaSource(MediaItem.fromUri("watch:///current.mp4"))
+    private fun buildPlayer(source: Turn, request: Selection, item: Film) {
+        val copy = local
+        val media = if (copy != null) {
+            ProgressiveMediaSource.Factory(androidx.media3.datasource.FileDataSource.Factory())
+                .setLoadErrorHandlingPolicy(NoAutomaticRetry)
+                .createMediaSource(MediaItem.fromUri(android.net.Uri.fromFile(copy.file)))
+        } else {
+            val task = newTransfer(request, item.asset, false, signature)
+            transfer = task
+            ProgressiveMediaSource.Factory { VideoDataSource(SegmentReader(task)) }
+                .setLoadErrorHandlingPolicy(NoAutomaticRetry)
+                .createMediaSource(MediaItem.fromUri("watch:///current.mp4"))
+        }
         val engine = ExoPlayer.Builder(context)
             .setAudioAttributes(AudioAttributes.DEFAULT, false)
             .build()
@@ -506,7 +711,9 @@ internal class PlaybackSession(
         if (engine !== player || source !== turn || ended) return
         snapshot()
         val failure = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<StreamFailure>().firstOrNull()
-        if (failure != null) recover(failure.problem) else failPlayback(PlaybackError.DECODE)
+        if ((!online() || offlineOnly) && (failure == null || failure.problem == Problem.NETWORK)) {
+            skipUnavailable()
+        } else if (failure != null) recover(failure.problem) else failPlayback(PlaybackError.DECODE)
     }
 
     fun snapshot() {
@@ -520,6 +727,7 @@ internal class PlaybackSession(
         if (engine !== player || engine.playbackState != Player.STATE_ENDED ||
             !foreground.value || focus.waiting || error != null || source !== turn || current.ended) return
         if (!frame) return failPlayback(PlaybackError.DECODE)
+        direction = true
         if (!current.complete(source, settings().playCount)) return
         if (current.ended) intent = PlayIntent.ENDED
         checkpoint()
@@ -530,6 +738,8 @@ internal class PlaybackSession(
         if (current.ended) {
             focus.reset()
             ended = true
+            stopNext()
+            releaseTransfer()
             wantsPlay = false
             engine.pause()
             updateMedia()
@@ -537,6 +747,7 @@ internal class PlaybackSession(
             // 复用解码器和有效地址。换监听器后，上一遍排队中的结束回调无法再次推进。
             turn = current.turn
             round = current.round
+            transfer?.pass = current.turn.pass
             budget = RetryBudget()
             frame = false
             position = 0
@@ -546,12 +757,34 @@ internal class PlaybackSession(
         } else startTurn()
     }
 
+    private fun skipUnavailable() {
+        val source = turn ?: return
+        if (watched != null) {
+            intent = PlayIntent.INTERRUPTED
+            checkpoint()
+            watched = null
+            periodic?.cancel()
+        }
+        val request = selection ?: return
+        val revision = library.state.value.revision ?: return invalidate()
+        val current = film
+        val hadCopy = local != null
+        stopAttempt()
+        load = owner.launch {
+            val fallback = if (hadCopy) null else copyFor(revision, source.id, current)
+            ensureActive()
+            if (selection !== request || turn !== source) return@launch
+            if (fallback == null) rejected += source.id
+            prepare(0)
+        }
+    }
+
     private fun recover(problem: Problem) {
         if ((problem == Problem.NETWORK || problem == Problem.SIGN_EXPIRED) && !online()) {
-            return failPlayback(PlaybackError.OFFLINE)
+            return skipUnavailable()
         }
         val wait = budget.backoff(problem) ?: return failPlayback(problem.playbackError())
-        if (problem == Problem.SIGN_EXPIRED) link = null
+        if (problem == Problem.SIGN_EXPIRED) signature = Signature()
         if (focus.waiting) {
             focus.reset()
             queue?.pause()
@@ -576,14 +809,24 @@ internal class PlaybackSession(
     private fun invalidate() {
         watched = null
         failPlayback(PlaybackError.CHANGED)
-        link = null
+        signature = Signature()
+        local = null
         film = null
         queue = null
         round = null
         turn = null
     }
 
+    private fun releaseTransfer() {
+        transfer?.let { task ->
+            task.cancel()
+            owner.launch(NonCancellable + Dispatchers.IO) { task.releasePin() }
+        }
+        transfer = null
+    }
+
     private fun stopAttempt() {
+        stopNext()
         input = Any()
         normalVolume = null
         seekable = false
@@ -592,9 +835,9 @@ internal class PlaybackSession(
         val previous = player
         player = null
         listener = null
-        calls?.cancel()
-        calls = null
+        transfer?.cancel()
         previous?.release()
+        releaseTransfer()
         playing = false
         frame = false
     }
@@ -613,7 +856,11 @@ internal class PlaybackSession(
         monitor = null
         selection = null
         stopAttempt()
-        link = null
+        scheduler?.cancel()
+        noticeJob?.cancel()
+        notice = null
+        local = null
+        signature = Signature()
         queue = null
         turn = null
         film = null

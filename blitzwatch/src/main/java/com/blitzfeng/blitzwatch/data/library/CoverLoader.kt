@@ -47,6 +47,22 @@ internal class CoverLoader(
     private class Flight(val work: Deferred<Bitmap?>, var readers: Int = 0)
     private val flights = mutableMapOf<String, Flight>()
 
+    private val writes = Any()
+
+    fun diskBytes() = storage().size
+
+    fun clear(): Long = synchronized(flights) {
+        flights.values.forEach { it.work.cancel() }
+        flights.clear()
+        synchronized(writes) {
+            memory.evictAll()
+            val disk = storage()
+            val before = disk.size
+            disk.clear()
+            before - disk.size
+        }
+    }
+
     // Coil 对磁盘键做摘要。相同内容跨资料版本复用，不把取址结果放入键。
     suspend fun load(revision: HomeRevision, cover: Cover): Bitmap? = withContext(Dispatchers.IO) {
         try {
@@ -71,7 +87,7 @@ internal class CoverLoader(
             } finally {
                 synchronized(flights) {
                     if (--flight.readers == 0) {
-                        flights.remove(key)
+                        if (flights[key] === flight) flights.remove(key)
                         flight.work.cancel()
                     }
                 }
@@ -98,13 +114,21 @@ internal class CoverLoader(
         val bytes = cached ?: fetch(scope, cover)
         currentCoroutineContext().ensureActive()
         val bitmap = decode(bytes) ?: return null
-        currentCoroutineContext().ensureActive()
-        if (cached == null) {
+        val coroutine = currentCoroutineContext()
+        synchronized(writes) {
+            coroutine.ensureActive()
+            save(key, bytes, cached == null)
+            memory.put(key, bitmap)
+        }
+        return bitmap
+    }
+
+    private fun save(key: String, bytes: ByteArray, fresh: Boolean) {
+        if (fresh) {
             try {
                 storage().openEditor(key)?.let { editor ->
                     try {
                         editor.data.toFile().writeBytes(bytes)
-                        currentCoroutineContext().ensureActive()
                         editor.commit()
                     } catch (e: Exception) {
                         runCatching { editor.abort() }
@@ -115,8 +139,6 @@ internal class CoverLoader(
                 // 磁盘空间不足时仍可展示已经验证的图片。
             }
         }
-        memory.put(key, bitmap)
-        return bitmap
     }
 
     // 先探测尺寸，再按长边和像素预算采样。单张 ARGB_8888 不超过 1.5 MiB。

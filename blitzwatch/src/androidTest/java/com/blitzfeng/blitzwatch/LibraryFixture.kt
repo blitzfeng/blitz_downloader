@@ -53,6 +53,7 @@ internal class Sample(
     filterDemo: Boolean = false,
     pictures: List<com.blitzfeng.blitzwatch.data.library.Cover> = emptyList(),
     movie: com.blitz.core.cloud.Digest? = null,
+    movies: List<com.blitz.core.cloud.Digest> = emptyList(),
 ) {
     private val version = "v$sequence"
     private val parent = if (sequence == 1) "null" else "\"v${sequence - 1}\""
@@ -77,7 +78,7 @@ internal class Sample(
             }.joinToString(",") { "\"$it\"" }
             val hash = i.toString(16).padStart(64, 'a')
             fun member(role: String, ext: String): String {
-                val source = movie?.takeIf { role == "video" }
+                val source = (movies.getOrNull(i) ?: movie)?.takeIf { role == "video" }
                 val sha = source?.sha256 ?: hash
                 val file = if (source == null) sha else "$sha-${i.toString(16)}"
                 return """{"ordinal":1,"role":"$role","path":"media/${sha.take(2)}/$file.$ext","size":${source?.size ?: 1024},"sha256":"$sha"}"""

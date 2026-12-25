@@ -1,7 +1,8 @@
 package com.blitzfeng.blitzwatch.ui
 
 import android.app.Application
-import android.net.ConnectivityManager
+import com.blitzfeng.blitzwatch.playback.Route
+import com.blitzfeng.blitzwatch.playback.route
 import com.blitzfeng.blitzwatch.playback.PlaybackSession
 import com.blitzfeng.blitzwatch.data.PlayCount
 import androidx.lifecycle.AndroidViewModel
@@ -44,23 +45,31 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
         state.first { it.settings != null }.let { !it.readFailed && it.settings?.checkOnStart == true }
     }
     val connection = ConnectionEditor(viewModelScope, cloud, library::activate)
-    private val connectivity = application.getSystemService(ConnectivityManager::class.java)
     val playback = PlaybackSession(application, viewModelScope, library, cloud::video,
-        { connectivity.activeNetwork != null }, {
+        { application.route() != Route.NONE }, {
             val current = state.value
             val settings = current.settings ?: WatchSettings()
             if (current.readFailed) settings.copy(steeringEnabled = false) else settings
-        })
+        }, route = application::route)
 
     override fun onCleared() = playback.close()
 
     private var observation: Job = observeSettings()
 
+    suspend fun persistLimit(limit: com.blitzfeng.blitzwatch.playback.CacheLimit) = repository.setCacheLimit(limit)
+
     private fun observeSettings() = viewModelScope.launch {
         repository.settings.catch { error ->
             if (error !is IOException) throw error
             current.value = WatchState(current.value.settings ?: WatchSettings(), readFailed = true)
-        }.collect { current.value = WatchState(it) }
+        }.collect {
+            if (current.value.settings == null) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { playback.cache.adjust(it.cacheLimit.bytes) }
+                }
+            }
+            current.value = WatchState(it)
+        }
     }
 
     fun retryRead() {

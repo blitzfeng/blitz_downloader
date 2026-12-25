@@ -44,10 +44,12 @@ internal class StreamCalls(private val link: VideoLink) {
         active.forEach(Call::cancel)
     }
 
-    fun stream() = VideoStream(this, link.size)
+    fun stream(onBytes: (Int, Boolean) -> Unit = { _, _ -> }) = VideoStream(this, link.size, onBytes)
 }
 
-internal class VideoStream(private val calls: StreamCalls, private val size: Long) : AutoCloseable {
+internal class VideoStream(
+    private val calls: StreamCalls, private val size: Long, private val onBytes: (Int, Boolean) -> Unit,
+) : AutoCloseable {
     private var call: Call? = null
     private var response: Response? = null
     private var remaining = 0L
@@ -83,7 +85,16 @@ internal class VideoStream(private val calls: StreamCalls, private val size: Lon
             body.contentLength() != expected && !(result.code == 206 && body.contentLength() == -1L)
         ) throw StreamFailure(Problem.DAMAGED)
         // 忽略 Range 的站点只接受长度正确的原文件，从头流式丢弃前缀。
-        if (result.code == 200 && start > 0) body.source().skip(start)
+        if (result.code == 200 && start > 0) {
+            var left = start
+            val scratch = ByteArray(8192)
+            while (left > 0) {
+                val read = body.source().read(scratch, 0, minOf(scratch.size.toLong(), left).toInt())
+                if (read < 0) throw StreamFailure(Problem.NETWORK)
+                onBytes(read, true)
+                left -= read
+            }
+        }
         remaining
     }
 
@@ -93,6 +104,7 @@ internal class VideoStream(private val calls: StreamCalls, private val size: Lon
         val body = response?.body ?: throw StreamFailure(Problem.NETWORK)
         val count = body.source().read(buffer, offset, minOf(length.toLong(), remaining).toInt())
         if (count < 0) throw StreamFailure(Problem.NETWORK)
+        onBytes(count, false)
         remaining -= count
         if (remaining == 0L && body.contentLength() < 0 && !body.source().exhausted()) {
             throw StreamFailure(Problem.DAMAGED)

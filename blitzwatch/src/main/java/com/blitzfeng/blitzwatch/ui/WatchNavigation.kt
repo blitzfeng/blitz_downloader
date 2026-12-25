@@ -64,6 +64,7 @@ internal fun WatchNavigation(
     onShuffle: (Boolean) -> Unit = viewModel<WatchViewModel>()::setShuffle,
     onLoop: (Boolean) -> Unit = viewModel<WatchViewModel>()::setLoop,
     onAutoResume: (Boolean) -> Unit = viewModel<WatchViewModel>()::setAutoResume,
+    persistLimit: suspend (com.blitzfeng.blitzwatch.playback.CacheLimit) -> Unit = viewModel<WatchViewModel>()::persistLimit,
 ) {
     val controller = rememberNavController()
     val cloud by connection.state.collectAsStateWithLifecycle()
@@ -179,6 +180,9 @@ internal fun WatchNavigation(
                 configure()
             }
         }
+        composable("storage") {
+            CacheScreen(playback.cache, covers, display.car, !state.readFailed, persistLimit) { controller.popBackStack() }
+        }
         composable("history") {
             HistoryScreen(local, library.viewing, covers) { controller.popBackStack() }
         }
@@ -196,6 +200,7 @@ internal fun WatchNavigation(
                 onCount = onCount, onResumePlayback = onResumePlayback, onAutoHide = onAutoHide,
                 onShuffle = onShuffle, onLoop = onLoop, onAutoResume = onAutoResume,
                 history = { controller.navigate("history") { launchSingleTop = true } },
+                storage = { controller.navigate("storage") { launchSingleTop = true } },
             )
         }
     }

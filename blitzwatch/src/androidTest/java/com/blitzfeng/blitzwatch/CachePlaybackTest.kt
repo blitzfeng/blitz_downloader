@@ -1,0 +1,460 @@
+@file:OptIn(ExperimentalTestApi::class, coil.annotation.ExperimentalCoilApi::class)
+
+package com.blitzfeng.blitzwatch
+
+import android.graphics.Bitmap
+import android.os.SystemClock
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import androidx.test.platform.app.InstrumentationRegistry
+import coil.disk.DiskCache
+import com.blitzfeng.blitzwatch.data.*
+import com.blitzfeng.blitzwatch.data.connection.*
+import com.blitzfeng.blitzwatch.data.library.*
+import com.blitzfeng.blitzwatch.playback.*
+import com.blitzfeng.blitzwatch.ui.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import org.junit.*
+import org.junit.Assert.*
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+
+internal class CachePlaybackTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val app = instrumentation.targetContext
+    private val fixture = LibraryFixture()
+    private val dir = File(app.cacheDir, "p4-test-${UUID.randomUUID()}")
+    private var cache = PlaybackCache(app, dir)
+    private val images = DiskCache.Builder().directory(File(app.cacheDir, "p4-images-${UUID.randomUUID()}")).build()
+    private lateinit var site: PlaybackSite
+    private lateinit var library: MediaLibraryRepository
+    private lateinit var session: PlaybackSession
+    private lateinit var covers: CoverLoader
+    private lateinit var revision: HomeRevision
+    private lateinit var keys: List<String>
+    private var settings by mutableStateOf(WatchSettings(autoHide = false))
+    private var size by mutableStateOf(DpSize(360.dp, 800.dp))
+    private var car by mutableStateOf(false)
+    private var dark by mutableStateOf(true)
+    @Volatile private var network = Route.OTHER
+    private val totals = ConcurrentHashMap<String, AtomicLong>()
+    private val bytes = Traffic { key, pass, next, source, count ->
+        totals.computeIfAbsent("${keys.indexOf(key)}-${if (next) 0 else pass}-$source") { AtomicLong() }
+            .addAndGet(count.toLong())
+    }
+    private fun count(i: Int, pass: Int, source: ByteSource = ByteSource.MEDIA) =
+        totals["$i-$pass-$source"]?.get() ?: 0L
+
+    private fun ui(block: PlaybackSession.() -> Unit) = compose.runOnUiThread { session.block() }
+    private fun waitFor(condition: PlaybackSession.() -> Boolean) {
+        try {
+            compose.waitUntil(20000) { compose.runOnUiThread { session.condition() } }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError(compose.runOnUiThread {
+                "作品=${session.turn?.id} 遍=${session.turn?.pass} 错误=${session.error} 统计=$totals"
+            }, e)
+        }
+    }
+    private fun frame(i: Int, pass: Long = 1) = waitFor { turn?.id == "0$i" && turn?.pass == pass && playing && frame }
+    private fun coverage(i: Int) = cache.coverage(keys[i], site.movies[i].size)!!
+    private fun click(text: String) {
+        val matcher = hasText(text) and hasClickAction()
+        compose.waitUntilExactlyOneExists(matcher, 10000)
+        compose.onNode(matcher).performClick()
+    }
+
+    private fun render(sizes: List<Int>, copies: LocalCopies = NoCopies) {
+        site = PlaybackSite(sizes = sizes)
+        val sample = Sample(sizes.size, cover = false, title = "短片", movies = site.movies)
+        runBlocking {
+            fixture.apply(sample, site.scope)
+            revision = fixture.dao.find(site.scope)!!.revision
+            keys = sizes.indices.map { videoKey(site.scope, fixture.db.film(revision, "0$it")!!.asset) }
+        }
+        compose.runOnUiThread {
+            val owner = compose.activity.lifecycleScope
+            library = MediaLibraryRepository(owner, { fixture.db }, { error("合成库") }) { false }
+            val connection = ConnectionEditor(owner, site.cloud, library::activate)
+            covers = CoverLoader(owner, { images }) { _, _ -> landscape(1) }
+            session = PlaybackSession(app, owner, library, site.cloud::video,
+                { network != Route.NONE }, { settings }, cache, { network }, bytes, copies) { {} }
+            compose.activity.setContent {
+                DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size) then
+                    DeviceConfigurationOverride.FontScale(if (size.width == 320.dp) 1.4f else 1f)) {
+                    WatchTheme(dark) {
+                        Surface(Modifier.fillMaxSize(), color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
+                            WatchNavigation(WatchState(settings), DisplayMode(car, dark), {}, {}, false, {}, {}, {},
+                                connection = connection, library = library, covers = covers, playback = session,
+                                persistLimit = { settings = settings.copy(cacheLimit = it) })
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitUntilExactlyOneExists(hasTestTag("home-grid"), 15000)
+    }
+
+    @After fun close() {
+        if (::session.isInitialized) {
+            ui { close() }
+            runBlocking { session.flush() }
+        }
+        fixture.close()
+        if (::site.isInitialized) site.close()
+        cache.release()
+        images.clear()
+    }
+
+    private fun screenshot(name: String, sheet: Boolean = false) {
+        if (InstrumentationRegistry.getArguments().getString("p4Screens") != "true") return
+        compose.waitForIdle()
+        Thread.sleep(450)
+        val bitmap = if (sheet) instrumentation.uiAutomation.takeScreenshot()
+            else compose.onRoot().captureToImage().asAndroidBitmap()
+        File(app.cacheDir, "p4-$name.png").outputStream().use {
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    private fun report(text: String) {
+        android.util.Log.i("WatchP4", text)
+    }
+
+    @Test fun threePassesOfflineReopenClearAndRetry() {
+        render(listOf(0))
+        click("短片0")
+        frame(0)
+        compose.waitUntil(5000) { coverage(0).complete }
+        network = Route.NONE
+        frame(0, 2)
+        frame(0, 3)
+        waitFor { ended }
+        val length = site.movies.single().size
+        assertEquals(listOf(length, 0, 0), (1..3).map { count(0, it) })
+        assertEquals(length, site.sent.sumOf { it.second })
+        assertEquals(length, site.bodies.sumOf { it.second })
+        assertEquals(1, site.paths.size)
+        report("三遍 $totals 站点=${site.sent} 正文=${site.bodies} 区间=${coverage(0).ranges}")
+        compose.onNodeWithContentDescription("返回首页").performClick()
+        click("短片0")
+        frame(0)
+        ui { toggle() }
+        assertTrue(count(0, 1, ByteSource.CACHE) >= length)
+        report("断网重建 $totals")
+        compose.onNodeWithContentDescription("更多操作").performClick()
+        click("视频详情")
+        compose.waitUntilExactlyOneExists(hasText("完整缓存"), 5000)
+        screenshot("phone-detail", true)
+        compose.onNodeWithContentDescription("关闭视频详情").performClick()
+        compose.onNodeWithContentDescription("更多操作").performClick()
+        click("清理播放缓存")
+        click("确认清理")
+        compose.waitUntilExactlyOneExists(hasText("知道了"), 5000)
+        screenshot("pending", true)
+        assertEquals(length, cache.space().pending)
+        click("知道了")
+        ui { toggle() }
+        frame(0)
+        compose.onNodeWithContentDescription("返回首页").performClick()
+        compose.waitUntil(5000) { cache.space().used == 0L }
+        assertEquals(0L, cache.space().pending)
+        runBlocking {
+            session.flush()
+            assertEquals("00", fixture.db.viewing().point(revision.localId)?.videoId)
+            assertEquals(1, library.viewing.watchedCount(revision.localId).first())
+        }
+        click("短片0")
+        waitFor { error == PlaybackError.OFFLINE }
+        compose.onNodeWithText("播放已离线视频").assertIsNotEnabled()
+        screenshot("offline")
+        assertEquals(1, site.paths.size)
+        network = Route.OTHER
+        click("重试")
+        frame(0)
+        assertEquals(2, site.paths.size)
+    }
+
+    private fun seed(i: Int, length: Int = site.clips[i].size) {
+        assertTrue(cache.write(keys[i], site.movies[i].size, cache.epoch, 0, 0, site.clips[i], length))
+    }
+
+    @Test fun offlineCandidatesAndRecovery() {
+        val files = mutableMapOf<String, LocalCopy>()
+        val local = object : LocalCopies {
+            override suspend fun find(revision: HomeRevision, id: String) = files[id]
+            override suspend fun ids(revision: HomeRevision) = files.keys.toList()
+        }
+        network = Route.NONE
+        settings = settings.copy(loop = true)
+        render(listOf(16000, 17000, 18000, 19000, 20000, 0), local)
+        seed(5)
+        seed(2)
+        seed(0, 100)
+        click("短片5")
+        frame(5)
+        ui { move(true) }
+        frame(2)
+        ui { move(false) }
+        frame(5)
+        ui { toggle() }
+        for (i in listOf(4, 2, 1)) {
+            val film = runBlocking { fixture.db.film(revision, "0$i")!! }
+            val file = File(app.cacheDir, "p4-copy-$i.mp4")
+            file.writeBytes(site.clips[i])
+            files["0$i"] = LocalCopy(film, file)
+        }
+        ui { toggle() }
+        for (i in listOf(4, 2, 1)) {
+            ui { move(true) }
+            frame(i)
+        }
+        ui { toggle() }
+        assertTrue(site.paths.isEmpty())
+        network = Route.OTHER
+        Thread.sleep(450)
+        ui {
+            assertFalse(playing)
+            assertEquals("01", turn?.id)
+            move(true)
+        }
+        waitFor { turn?.id == "00" && frame && !playing }
+        ui { toggle() }
+        frame(0)
+        assertTrue(site.paths.single().endsWith("-0.mp4"))
+        runBlocking {
+            session.flush()
+            assertFalse("03" in library.orderedIds(revision, VideoQuery(watched = Watched.SEEN))!!)
+        }
+        ui { close() }
+        files.values.forEach { it.file.delete() }
+    }
+
+    @Test fun interruptedPointRemovedCandidateAndRetry() {
+        settings = settings.copy(loop = true)
+        render(listOf(16000, 17000, 0))
+        click("短片2")
+        frame(2)
+        waitFor { position >= 400 }
+        ui { toggle() }
+        runBlocking {
+            val removed = fixture.dao.video(revision.localId, "01")!!
+            fixture.dao.writeVideos(listOf(removed.copy(available = false)))
+        }
+        if (!coverage(1).complete) seed(1)
+        network = Route.NONE
+        ui {
+            playerFailed(player!!, turn!!, androidx.media3.common.PlaybackException(null,
+                StreamFailure(Problem.NETWORK), androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
+        }
+        waitFor { error == PlaybackError.OFFLINE }
+        val point = runBlocking {
+            session.flush()
+            fixture.db.viewing().point(revision.localId)!!
+        }
+        assertEquals("02", point.videoId)
+        assertTrue(point.positionMs >= 400L)
+        assertEquals(PlayIntent.INTERRUPTED, point.intent)
+        network = Route.OTHER
+        Thread.sleep(400)
+        ui {
+            assertFalse(playing)
+            assertEquals("02", turn?.id)
+            assertEquals(point.positionMs, position)
+            retry()
+        }
+        waitFor { frame && !playing }
+        ui { assertEquals(1L, turn?.pass) }
+    }
+
+    @Test fun loopWithoutCandidatesAndMobileNotice() {
+        settings = settings.copy(loop = true)
+        car = true
+        size = DpSize(720.dp, 1100.dp)
+        network = Route.NONE
+        render(listOf(0, 17000, 18000))
+        click("短片2")
+        waitFor { error == PlaybackError.OFFLINE }
+        assertTrue(site.paths.isEmpty())
+        screenshot("car-offline")
+        network = Route.MOBILE
+        click("重试")
+        frame(2)
+        waitFor { notice == "正在使用移动网络，继续播放" }
+        screenshot("car-mobile")
+        ui { toggle() }
+        compose.onNodeWithContentDescription("更多操作").performClick()
+        click("视频详情")
+        compose.waitUntilExactlyOneExists(hasText("完整缓存"), 5000)
+        screenshot("car-detail", true)
+    }
+
+    @Test fun storageBothLayouts() {
+        render(listOf(0))
+        seed(0)
+        val cover = landscape(1).reference()
+        runBlocking { assertNotNull(covers.load(revision, cover)) }
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("离线与缓存").performScrollTo().performClick()
+        compose.waitUntilExactlyOneExists(hasText("播放缓存上限"), 8000)
+        screenshot("phone-dark")
+        ui { dark = false }
+        screenshot("phone-light")
+        compose.runOnUiThread {
+            car = true
+            size = DpSize(720.dp, 1100.dp)
+        }
+        compose.waitUntilExactlyOneExists(hasText("系统预留 10 GB", substring = true), 5000)
+        screenshot("car-light")
+        ui { dark = true }
+        screenshot("car-dark")
+        ui { size = DpSize(1024.dp, 600.dp) }
+        screenshot("car-landscape")
+        ui { size = DpSize(320.dp, 640.dp) }
+        screenshot("narrow")
+        compose.onNodeWithText("清理封面缓存").performScrollTo().performClick()
+        screenshot("narrow-confirm", true)
+        click("取消")
+        assertTrue(images.size > 0)
+        compose.onNodeWithText("清理封面缓存").performScrollTo().performClick()
+        click("确认清理")
+        compose.waitUntil(5000) { images.size == 0L }
+        assertTrue(coverage(0).complete)
+        runBlocking {
+            val offline = CoverLoader(this, { images }) { _, _ -> error("断网") }
+            assertNull(offline.load(revision, cover))
+            assertNotNull(covers.load(revision, cover))
+        }
+        compose.runOnUiThread {
+            size = DpSize(360.dp, 800.dp)
+            car = false
+        }
+        compose.waitUntilExactlyOneExists(hasText("系统预留 5 GB", substring = true), 5000)
+        compose.onNodeWithText("播放缓存上限").performScrollTo().performClick()
+        screenshot("limits", true)
+        click("256 MB")
+        click("取消")
+        assertEquals(3 * GB, cache.limit)
+        click("播放缓存上限")
+        click("关闭")
+        click("确认调整")
+        compose.waitUntil(5000) { cache.limit == 0L && cache.space().used == 0L }
+        assertTrue(images.size > 0)
+        compose.waitForIdle()
+        compose.onNodeWithText("清理播放缓存").assertIsNotEnabled()
+    }
+
+    @Test fun prefetch8() = prefetch(8)
+    @Test fun prefetch24() = prefetch(24)
+    private fun prefetch(mb: Int) {
+        val length = mb * MB
+        render(listOf(17000, length.toInt(), -1))
+        click("短片2")
+        frame(2)
+        frame(2, 2)
+        frame(2, 3)
+        assertTrue(coverage(2).complete)
+        val a = site.movies[2].size
+        assertEquals(listOf(a, 0L, 0L), (1..3).map { count(2, it) })
+        assertEquals(a, site.sent.filter { it.first == 2 }.sumOf { it.second })
+        assertEquals(a, site.bodies.filter { it.first == 2 }.sumOf { it.second })
+        assertTrue("B 覆盖=${coverage(1)} 正文=${site.bodies} 统计=$totals", coverage(1).complete)
+        assertEquals(length, count(1, 0))
+        assertEquals(0L, count(0, 0))
+        assertEquals(2, site.paths.size)
+        assertEquals(length, site.bodies.filter { it.first == 1 }.sumOf { it.second })
+        assertEquals(length, site.sent.filter { it.first == 1 }.sumOf { it.second })
+        runBlocking {
+            session.flush()
+            assertEquals(setOf("02"), library.orderedIds(revision, VideoQuery(watched = Watched.SEEN))!!.toSet())
+            assertEquals(setOf("02"), library.viewing.history(revision.localId).first().map { it.videoId }.toSet())
+            assertEquals("02", fixture.db.viewing().point(revision.localId)?.videoId)
+        }
+        report("${mb}MB 预取 $totals 站点=${site.sent} 正文=${site.bodies} 区间=${coverage(1).ranges}")
+        network = Route.NONE
+        frame(1)
+        ui { toggle() }
+        assertEquals(0, count(1, 1))
+        assertTrue(count(1, 1, ByteSource.CACHE) > 0)
+        report("切入 $totals")
+    }
+
+    @Test fun disabledDoesNotWriteOrPreload() {
+        cache.adjust(0)
+        render(listOf(17000, 0))
+        click("短片1")
+        frame(1, 2)
+        assertEquals(0L, count(0, 0))
+        assertEquals(0L, cache.space().used)
+        assertTrue(site.paths.all { it.endsWith("-1.mp4") })
+    }
+
+    @Test fun stopSlowNextOnBackgroundSeekClearOrScopeChange() {
+        render(listOf(17000, (8 * MB).toInt(), 0))
+        site.slow = 1
+        click("短片2")
+        frame(2)
+        compose.waitUntil(6000) { coverage(1).bytes > 0 }
+        ui { leave() }
+        val afterBackground = count(1, 0)
+        Thread.sleep(400)
+        assertEquals(afterBackground, count(1, 0))
+        ui { enter() }
+        frame(2)
+        compose.waitUntil(6000) { count(1, 0) > afterBackground }
+        ui { assertTrue(seek(input, 500)) }
+        val afterSeek = count(1, 0)
+        compose.waitUntil(6000) { count(1, 0) > afterSeek }
+        val cleared = cache.adjust(clear = true)
+        assertEquals(site.movies[2].size, cleared.pending)
+        assertTrue(cleared.released > 0)
+        Thread.sleep(500)
+        assertEquals(0L, coverage(1).bytes)
+        ui { move(true); move(true) }
+        frame(0)
+        compose.waitUntil(5000) { cache.space().pending == 0L }
+        ui { jump("02") }
+        frame(2)
+        compose.waitUntil(6000) { coverage(1).bytes > 0 }
+        ui { library.activate(null, false) }
+        waitFor { error == PlaybackError.CHANGED }
+        val canceled = count(1, 0)
+        Thread.sleep(450)
+        assertEquals(canceled, count(1, 0))
+    }
+
+    @Test fun throttledHandoffAndCancellation() {
+        render(listOf(17000, (8 * MB).toInt(), 0))
+        site.slow = 1
+        click("短片2")
+        frame(2)
+        compose.waitUntil(6000) { coverage(1).bytes > 0 }
+        val prefix = coverage(1).bytes
+        assertFalse(coverage(1).complete)
+        val start = SystemClock.elapsedRealtime()
+        site.slow = -1
+        ui { move(true) }
+        frame(1)
+        val elapsed = SystemClock.elapsedRealtime() - start
+        val requests = site.ranges.filter { it.first == 1 }.map { it.second }
+        report("限速交接 prefix=$prefix 耗时=$elapsed ms $totals 请求=$requests 正文=${site.bodies}")
+        assertTrue(elapsed < 6000)
+        // 提取器只读开头、尾部 moov 和样本，跳过 free 盒。无需读完已提交前缀。
+        assertTrue(count(1, 1, ByteSource.CACHE) > 0)
+        assertEquals(0, requests.first().first)
+        assertTrue(requests.size > 1)
+        assertTrue(requests.drop(1).all { it.first >= prefix })
+    }
+}

@@ -64,6 +64,7 @@ internal fun SettingsScreen(
     onLoop: (Boolean) -> Unit,
     onAutoResume: (Boolean) -> Unit,
     history: () -> Unit,
+    storage: () -> Unit,
 ) {
     val settings = state.settings ?: return
     val gap = BlitzSpacing.content
@@ -162,6 +163,9 @@ internal fun SettingsScreen(
                 if (edit) PlayCountSheet(settings.playCount, onCount) { edit = false }
                 SettingsRow("播放历史", "查看或清除本机当前库的记录",
                     enabled = library.revision != null && !library.loginRequired, onClick = history)
+            }
+            Surface(shape = MaterialTheme.shapes.medium) {
+                SettingsRow("离线与缓存", "空间管理 · 播放缓存上限 ${settings.cacheLimit.label}", onClick = storage)
             }
             SettingsGroup("车机控制", Modifier, singleChoice = false) {
                 SettingsSwitchRow(

@@ -55,7 +55,12 @@ internal class PlaybackTest {
     private val site = PlaybackSite(if (phase == "read") marker.readLines()[0].toInt() else 0)
     private var size by mutableStateOf(DpSize(360.dp, 800.dp))
     private var settings by mutableStateOf(WatchSettings())
-    private var online = true
+    @Volatile private var online = true
+    // P3 使用同一 MP4 模拟所有作品，需要关闭缓存才能独立验证取址、失效及重试。
+    private val networkOnly = com.blitzfeng.blitzwatch.playback.PlaybackCache(
+        InstrumentationRegistry.getInstrumentation().targetContext, File(marker.parentFile, "p3-no-cache"),
+        initialLimit = 0,
+    )
     private var dark by mutableStateOf(true)
     private var carOverride by mutableStateOf(false)
     private var fakeFocus = false
@@ -74,6 +79,7 @@ internal class PlaybackTest {
             compose.runOnUiThread { session.close() }
             runBlocking { session.flush() }
         }
+        networkOnly.release()
         fixture.close()
         site.close()
     }
@@ -89,7 +95,7 @@ internal class PlaybackTest {
             val app = compose.activity.application
             val covers = CoverLoader(owner, { CoverStorage.get(app) }) { _, cover -> pictures.getValue(cover) }
             session = PlaybackSession(compose.activity.application, owner, repository, site.cloud::video,
-                { online }, { settings }) { changed ->
+                { online }, { settings }, cache = networkOnly) { changed ->
                 if (rejectFocus) null else if (fakeFocus) {
                     signal = changed
                     ({})
@@ -715,7 +721,7 @@ internal class PlaybackTest {
         assertTrue(site.paths.isEmpty())
         assertNull(ui { player })
         ui { enter() }
-        await { player != null }
+        await { player != null && site.paths.isNotEmpty() }
         assertEquals(1, site.paths.size)
         ui { repository.activate(null, false) }
         await { error == PlaybackError.CHANGED && player == null }

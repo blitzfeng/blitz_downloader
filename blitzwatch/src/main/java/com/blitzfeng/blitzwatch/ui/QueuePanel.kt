@@ -61,7 +61,25 @@ internal fun OrderSwitches(
 }
 
 @Composable
-internal fun Details(film: Film, resolution: String?, close: () -> Unit) {
+internal fun Details(
+    film: Film, resolution: String?, cache: com.blitzfeng.blitzwatch.playback.PlaybackCache,
+    revision: HomeRevision?, close: () -> Unit,
+) {
+    val status by produceState<String?>(null, film.asset, revision) {
+        val scope = revision?.scope ?: return@produceState
+        while (true) {
+            val coverage = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                cache.coverage(com.blitzfeng.blitzwatch.playback.videoKey(scope, film.asset), film.asset.size)
+            }
+            value = when {
+                coverage == null -> null
+                coverage.complete -> "完整缓存"
+                coverage.bytes == 0L -> "无缓存"
+                else -> "部分缓存 · ${capacity(coverage.bytes)}"
+            }
+            kotlinx.coroutines.delay(1000)
+        }
+    }
     WatchSheet("视频详情", close) {
         Column(Modifier.verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(BlitzSpacing.cardGap)) {
@@ -71,7 +89,7 @@ internal fun Details(film: Film, resolution: String?, close: () -> Unit) {
             val size = film.asset.size.takeIf { it > 0 }?.let { String.format(Locale.ROOT, "%,d 字节", it) }
             for ((label, value) in listOf(
                 "作者" to film.author, "发布时间" to published, "标签" to film.tags.joinToString(" · "),
-                "分辨率" to resolution, "文件大小" to size, "本机缓存" to "缓存与离线功能尚未接入",
+                "分辨率" to resolution, "文件大小" to size, "本机缓存" to status, "离线副本" to "尚未接入",
             )) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.inline)) {
                     Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,

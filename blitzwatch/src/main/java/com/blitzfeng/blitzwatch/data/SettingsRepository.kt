@@ -1,6 +1,7 @@
 package com.blitzfeng.blitzwatch.data
 
 import android.content.Context
+import com.blitzfeng.blitzwatch.playback.CacheLimit
 import com.blitzfeng.blitzwatch.data.library.VideoOrder
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -44,6 +45,7 @@ internal data class WatchSettings(
     val shuffle: Boolean = false,
     val loop: Boolean = false,
     val autoResume: Boolean = false,
+    val cacheLimit: CacheLimit = CacheLimit.THREE,
 )
 
 /** 只观察已落盘的偏好。写入使用单键事务，失败交给界面提示，保留上次确认的选择。 */
@@ -61,6 +63,7 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
     private val shuffleKey = booleanPreferencesKey("shuffle")
     private val loopKey = booleanPreferencesKey("loop")
     private val autoResumeKey = booleanPreferencesKey("auto_resume")
+    private val cacheKey = stringPreferencesKey("video_cache_limit")
 
     val settings: Flow<WatchSettings> = store.data.map { values ->
         WatchSettings(
@@ -79,8 +82,11 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
             shuffle = values.asMap()[shuffleKey] as? Boolean ?: false,
             loop = values.asMap()[loopKey] as? Boolean ?: false,
             autoResume = values.asMap()[autoResumeKey] as? Boolean ?: false,
+            cacheLimit = CacheLimit.entries.find { it.name == values.asMap()[cacheKey] } ?: CacheLimit.THREE,
         )
     }.distinctUntilChanged()
+
+    suspend fun setCacheLimit(limit: CacheLimit) { store.edit { it[cacheKey] = limit.name } }
 
     suspend fun setPlayCount(count: PlayCount) {
         store.edit { it[countKey] = count.times?.toString() ?: "unlimited" }
