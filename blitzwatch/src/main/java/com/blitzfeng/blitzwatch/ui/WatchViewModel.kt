@@ -45,12 +45,16 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
         state.first { it.settings != null }.let { !it.readFailed && it.settings?.checkOnStart == true }
     }
     val connection = ConnectionEditor(viewModelScope, cloud, library::activate)
+    private val cache = com.blitzfeng.blitzwatch.playback.PlaybackCache.get(application)
+    val offline = com.blitzfeng.blitzwatch.data.library.OfflineRepository(
+        viewModelScope, { WatchDatabase.get(application) }, library.state, cache,
+        java.io.File(application.noBackupFilesDir, "offline"), { application.route() != Route.NONE }, cloud::video)
     val playback = PlaybackSession(application, viewModelScope, library, cloud::video,
         { application.route() != Route.NONE }, {
             val current = state.value
             val settings = current.settings ?: WatchSettings()
             if (current.readFailed) settings.copy(steeringEnabled = false) else settings
-        }, route = application::route)
+        }, route = application::route, copies = offline)
 
     override fun onCleared() = playback.close()
 

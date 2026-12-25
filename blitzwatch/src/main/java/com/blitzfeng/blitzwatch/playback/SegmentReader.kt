@@ -102,7 +102,18 @@ internal class Transfer(
             if (!cache.reserveNext(key, asset.size, floor, generation)) return
             try {
                 val buffer = ByteArray(64 * 1024)
-                while (reader.read(buffer, 0, buffer.size) != -1) checkActive()
+                var bytes = 0L
+                while (true) {
+                    val count = reader.read(buffer, 0, buffer.size)
+                    if (count < 0) break
+                    bytes += count
+                    checkActive()
+                    // 下一条的首块先行，其余部分给手动任务让路。同键读者由区间锁交接。
+                    while (bytes >= 256 * 1024 && cache.manualKeys.any { it != key } && key !in cache.manualKeys) {
+                        checkActive()
+                        Thread.sleep(50)
+                    }
+                }
             } finally {
                 cache.releaseNext(key, generation)
             }
@@ -128,7 +139,10 @@ internal class SegmentReader(private val task: Transfer) : AutoCloseable {
         end = if (length == -1L) task.asset.size else start + minOf(task.asset.size - start, length)
         try {
             task.checkActive()
-            while (!gate.tryAcquire(40, TimeUnit.MILLISECONDS)) task.checkActive()
+            while (!gate.tryAcquire(40, TimeUnit.MILLISECONDS)) {
+                task.checkActive()
+                task.cache.prioritize(task.key)
+            }
             locked = true
             try {
                 task.pin()

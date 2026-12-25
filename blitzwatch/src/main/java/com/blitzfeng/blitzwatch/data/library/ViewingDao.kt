@@ -108,13 +108,13 @@ internal interface ViewingDao {
     suspend fun card(id: String, video: String): HomeVideo?
 }
 
-internal suspend fun WatchDatabase.saveViewing(point: PlaybackPoint, round: Round, localCopy: Boolean = false) = withTransaction {
+internal suspend fun WatchDatabase.saveViewing(point: PlaybackPoint, round: Round, localCopy: Boolean = false, verified: Asset? = null) = withTransaction {
     val id = point.localId
     val dao = viewing()
     require(point.roundId == round.key && point.total == round.ids.size && round.ids[point.ordinal] == point.videoId)
     // P4 已验证副本实际出帧时，可按软失效前保留的同版摘要记进度。普通缓存没有这项资格。
     require(library().resources(id, point.videoId).any(point::matches) ||
-        localCopy && point.matches(dao.removedAsset(id, point.videoId)))
+        localCopy && (point.matches(verified) || point.matches(dao.removedAsset(id, point.videoId))))
     require(point.purpose == RECENT && point.origin == round.origin)
     suspend fun save(snapshot: PlaybackPoint) {
         val replace = dao.point(id, snapshot.purpose)?.roundId != round.key

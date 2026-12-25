@@ -63,6 +63,39 @@ internal class PlaybackCache(
             shared ?: PlaybackCache(context.applicationContext).also { shared = it }
     }
 
+    val carDevice = context.resources.configuration.let {
+        carStorage(it.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK ==
+            android.content.res.Configuration.UI_MODE_TYPE_CAR, it.smallestScreenWidthDp)
+    }
+    @Volatile var blocked = false
+    @Volatile var manualKeys: Set<String> = emptySet()
+    @Synchronized fun downloadPressure() = DownloadPressure(blocked, committed.isNotEmpty())
+
+    // 播放与定位可中断同键的慢响应，不需要等到下一次 256 KiB 提交。
+    private val downloads = mutableMapOf<String, () -> Unit>()
+
+    @Synchronized fun beginDownload(key: String, yield: () -> Unit) { downloads[key] = yield }
+    @Synchronized fun endDownload(key: String) { downloads.remove(key) }
+    fun prioritize(key: String) { synchronized(this) { downloads[key] }?.invoke() }
+
+    // 摘要不符时，当前下载持有同版门锁。释放后再读不能继续命中同一批坏数据。
+    @Synchronized fun discardCorrupt(key: String) {
+        val cache = disk ?: return
+        cache.getCachedSpans(key).forEach { span ->
+            deferred += span.id
+        }
+    }
+
+    private val offline = OfflineBudget(carDevice)
+
+    @Synchronized fun reserveDownload(token: String, missing: Long, used: () -> Long) =
+        offline.acquire(token, missing, used(), available() - committed.values.sum())
+
+    @Synchronized fun writeDownload(token: String, count: Int, action: () -> Unit) =
+        offline.write(token, count, available() - committed.values.sum(), action)
+
+    @Synchronized fun releaseDownload(token: String) = offline.release(token)
+
     private val database = StandaloneDatabaseProvider(context.applicationContext)
     private val disk by lazy {
         runCatching {
@@ -173,7 +206,7 @@ internal class PlaybackCache(
         val cache = disk ?: return false
         if (generation != epoch || size > limit || key in readers || key in committed) return false
         val missing = size - (coverage(key, size)?.bytes ?: 0)
-        if (missing <= 0 || missing > available() - floor - committed.values.sum()) return false
+        if (missing <= 0 || missing > available() - floor - offline.pending - committed.values.sum()) return false
         val target = limit - missing - committed.values.sum()
         cache.trim(target, false, key)
         if (cache.cacheSpace > target) return false
@@ -217,7 +250,7 @@ internal class PlaybackCache(
         val cache = disk ?: return false
         if (generation != epoch || size > limit || count <= 0) return false
         val other = committed.values.sum() - (committed[key] ?: 0)
-        if (available() - floor - other < count) return false
+        if (available() - floor - offline.pending - other < count) return false
         val target = limit - count - other
         cache.trim(target, false, key)
         if (cache.cacheSpace > target) return false

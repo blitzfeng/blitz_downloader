@@ -82,8 +82,9 @@ internal fun ClearDuringPlayback(cache: PlaybackCache, close: () -> Unit) {
 
 @Composable
 private fun Usage(space: Space, covers: Long?, car: Boolean) {
+    val offline = LocalOffline.current
     val video = space.used
-    val total = if (video != null && covers != null) video + covers else null
+    val total = if (video != null && covers != null) video + covers + offline.completeBytes + offline.partialBytes + offline.pendingBytes else null
     val colors = MaterialTheme.colorScheme
     Surface(shape = MaterialTheme.shapes.medium) {
         Column(Modifier.fillMaxWidth().padding(BlitzSpacing.content),
@@ -93,21 +94,25 @@ private fun Usage(space: Space, covers: Long?, car: Boolean) {
                 val compact = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
                 if (!compact) Canvas(Modifier.size(64.dp)) {
                     val stroke = Stroke(8.dp.toPx())
-                    drawCircle(if (total == null || total == 0L) colors.surfaceVariant else colors.tertiary, style = stroke)
+                    drawCircle(colors.surfaceVariant, style = stroke)
+                    if (total != null && total > 0) drawArc(colors.tertiary, -90f,
+                        360f * ((video ?: 0L) + (covers ?: 0L)) / total, false, style = stroke)
                     if (total != null && total > 0) drawArc(colors.primary, -90f,
                         360f * (video ?: 0L) / total, false, style = stroke)
                 }
                 Column {
-                    Text("缓存占用 · ${capacity(total)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("本机占用 · ${capacity(total)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("离线视频  ${capacity(offline.completeBytes)}")
+                    Text("未完成下载  ${capacity(offline.partialBytes)}")
                     Text("播放缓存  ${capacity(video)}", color = colors.primary)
                     Text("封面缓存  ${capacity(covers)}", color = colors.tertiary)
                 }
             }
             HorizontalDivider()
             Text("设备剩余空间  ${capacity(space.available)}")
-            Text("系统预留 ${reserve(car) / GB} GB · 封面上限 256 MB\n离线视频和下载任务尚未接入",
+            Text("系统预留 ${reserve(car) / GB} GB · 封面上限 256 MB\n离线上限 ${quota(car) / GB} GB",
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            if (space.pending > 0) Text("待释放 ${capacity(space.pending)}")
+            if (space.pending + offline.pendingBytes > 0) Text("待释放 ${capacity(space.pending + offline.pendingBytes)}")
         }
     }
 }

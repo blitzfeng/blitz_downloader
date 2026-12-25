@@ -3,7 +3,7 @@ package com.blitzfeng.blitzwatch.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +53,8 @@ internal fun VideoCard(
     car: Boolean, ratio: Float, video: HomeVideo?, revision: HomeRevision, covers: CoverLoader,
     highlighted: Boolean = false, onPlay: ((String) -> Unit)? = null,
 ) {
+    val download = LocalDownload.current
+    val offline = LocalOffline.current
     val shape = if (car) MaterialTheme.shapes.large else MaterialTheme.shapes.medium
     val cover = video?.cover
     var image by remember(cover, revision) { mutableStateOf<ImageBitmap?>(null) }
@@ -65,7 +67,8 @@ internal fun VideoCard(
             .border(if (highlighted) 2.dp else 1.dp,
                 if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), shape)
             .then(if (video != null && onPlay != null) {
-                Modifier.clickable(onClickLabel = "播放视频") { onPlay(video.videoId) }
+                Modifier.combinedClickable(onClickLabel = "播放视频", onLongClickLabel = "离线视频",
+                    onLongClick = download?.let { open -> { open(video) } }, onClick = { onPlay(video.videoId) })
             } else Modifier)
             .semantics(mergeDescendants = true) {},
     ) {
@@ -77,6 +80,13 @@ internal fun VideoCard(
                 Modifier.align(Alignment.Center).size(32.dp), tint = MaterialTheme.colorScheme.secondary)
         }
         if (video != null) {
+            if (video.videoId in offline.files) {
+                Text(if (video.videoId in offline.updates) "有新版" else "已离线",
+                    Modifier.align(Alignment.TopStart).padding(BlitzSpacing.inline)
+                        .background(Color.Black.copy(alpha = .65f), MaterialTheme.shapes.small)
+                        .padding(horizontal = BlitzSpacing.cardGap), color = Color.White,
+                    style = MaterialTheme.typography.labelMedium)
+            }
             if (highlighted) Icon(
                 painterResource(R.drawable.ic_play), "刚刚播放",
                 Modifier.align(Alignment.TopEnd).padding(BlitzSpacing.inline).size(28.dp)
