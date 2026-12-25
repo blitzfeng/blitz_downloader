@@ -20,7 +20,7 @@
 
 ## 实施入口
 
-[P3.3 播放队列、历史与续播](../openspec/changes/blitzwatch-queue-history-resume/proposal.md)的[验收报告与截图](docs/verification/p3.3/README.md)记录双端续播、轮序恢复、历史清理、数据库升级和已看筛选。
+[P3.3 播放队列、历史与续播](../openspec/changes/archive/2026-12-25-blitzwatch-queue-history-resume/proposal.md)的[验收报告与截图](docs/verification/p3.3/README.md)记录双端续播、轮序恢复、历史清理、数据库升级和已看筛选。
 
 [P3.2 播放页交互与媒体控制](../openspec/changes/archive/2026-12-25-blitzwatch-playback-controls/proposal.md)的[验收报告与截图](docs/verification/p3.2/README.md)记录双端定位、自动隐藏、画面模式、媒体按键和焦点恢复。
 

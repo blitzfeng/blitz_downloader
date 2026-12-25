@@ -2,7 +2,7 @@
 
 ## Context
 
-[产品需求](../../../blitzwatch/docs/requirements.md)、[双端基准](../../../blitzwatch/docs/ui.md)、[本机模型](../../../blitzwatch/docs/data-model.md)和[接口](../../../blitzwatch/docs/api-contract.md)已区分本机播放与云端列表。P2.2 提供已看表、分页窗口与完整 ID，P3.1 和 P3.2 提供播放会话、遍次及单一切换入口。
+[产品需求](../../../../blitzwatch/docs/requirements.md)、[双端基准](../../../../blitzwatch/docs/ui.md)、[本机模型](../../../../blitzwatch/docs/data-model.md)和[接口](../../../../blitzwatch/docs/api-contract.md)已区分本机播放与云端列表。P2.2 提供已看表、分页窗口与完整 ID，P3.1 和 P3.2 提供播放会话、遍次及单一切换入口。
 
 ## Goals / Non-Goals
 

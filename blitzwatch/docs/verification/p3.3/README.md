@@ -1,6 +1,6 @@
 # 东看看 P3.3 · 播放队列、历史与续播验收
 
-[实施进度](../../progress.md) · [首页](../../ui.md#home) · [播放页](../../ui.md#play) · [数据模型](../../data-model.md) · [播放规范](../../../../openspec/changes/blitzwatch-queue-history-resume/specs/blitzwatch-queue-history-resume/spec.md) · [独立实施记录](../../../../openspec/changes/blitzwatch-queue-history-resume/verification.md)
+[实施进度](../../progress.md) · [首页](../../ui.md#home) · [播放页](../../ui.md#play) · [数据模型](../../data-model.md) · [播放规范](../../../../openspec/changes/archive/2026-12-25-blitzwatch-queue-history-resume/specs/blitzwatch-queue-history-resume/spec.md) · [独立实施记录](../../../../openspec/changes/archive/2026-12-25-blitzwatch-queue-history-resume/verification.md)
 
 2026-12-25。P3.2 在 `774dee6` 归档。独立会话从 `13ae6d5` 建立工作树 `34fb/BlitzDownloader` 和分支 `bw/p3-3-queue-history-resume`，交付 `d05ec8e`。主会话审查后快进集成到本地 `master`。P3.3 工程验收通过，待归档。
 

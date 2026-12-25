@@ -23,4 +23,4 @@
 
 ## Impact
 
-涉及 `:blitzwatch` 播放控制、设置、导航、首页、历史与详情、Room v2 到 v3 非破坏性迁移、测试和 UI 规范。保持下载器与云端协议不变。按[实施计划](../../../blitzwatch/docs/implementation-plan.md)覆盖 A03、A11、A19、A20、A22、A23、A31、A37–A39、A43 的本机部分。只构建 Debug。
+涉及 `:blitzwatch` 播放控制、设置、导航、首页、历史与详情、Room v2 到 v3 非破坏性迁移、测试和 UI 规范。保持下载器与云端协议不变。按[实施计划](../../../../blitzwatch/docs/implementation-plan.md)覆盖 A03、A11、A19、A20、A22、A23、A31、A37–A39、A43 的本机部分。只构建 Debug。
