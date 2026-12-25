@@ -30,7 +30,7 @@
 - **通用设置行**使用 [SettingsRow](../core/designsystem/src/main/java/com/blitzfeng/core/designsystem/SettingsRow.kt)，下载器仍可调用原包封装。标题 `bodyLarge`，说明 `bodySmall` 13 sp，间隔 2 dp。行内左右 16 dp、上下 14 dp。普通入口整行点击，传 `selected` 切换为整行单选，同组外层使用 `selectableGroup`。禁用传 `enabled = false`，装饰图标不另设点击和语义。分组外框统一使用内容卡片圆角。
 - **开关设置行**使用同文件的 `SettingsSwitchRow`，与普通设置行共享字阶、间距、触控范围和禁用样式。整行提供唯一的开关语义，右侧 `Switch` 只显示已保存状态。独立开关不放入单选组。
 - **东看看播放控件**统一使用 [PlaybackScreen](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/PlaybackScreen.kt)。日夜均用黑色画布与白色操作，视频等比完整或居中裁切，控件避开系统栏。顶部黑色渐变从 80% 到透明，左侧返回，右侧显示当前画面模式。底部从透明过渡到 72% 和 96%，资料左侧放次数，进度条触控高 48 dp，轨道 4 dp、滑块直径 12 dp。车机主按钮 64 dp 靠左下，手机 58 dp 居中。中央消息与定位预览统一用 78% 黑底、白字、圆角 `large` 和 16 dp 内边距。自动隐藏默认开启，播放中无操作 5 秒后隐藏，轻触唤出。
-- **东看看导航**通过同一个导航项组件呈现车机左栏和手机底栏。选中图标使用胶囊底，标签加粗，预留项降低对比并标记禁用。车机常规图标 28 dp、手机 24 dp，窄屏左栏允许滚动。
+- **东看看导航**通过同一个导航项组件呈现车机左栏和手机底栏。选中图标使用胶囊底，标签加粗，预留项降低对比并标记禁用。车机常规图标 28 dp、手机 24 dp，窄屏左栏允许滚动。手机字体缩放超过 1.25 时底栏使用 `labelSmall`，四字导航项按 1.4 倍权重分配宽度。
 - **东看看竖版作品卡片**统一使用 [VideoCard](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/VideoCard.kt)。车机常规三列，竖屏宽高比 0.58，宽横屏取 0.76 以便首行显示日期，圆角 `large`。手机常规两列，宽高比 2:3，圆角 `medium`。间距 12 dp，窄屏或大字可减少列数。封面居中裁切，缺图时保留尺寸。底部黑色渐变从透明过渡到 62% 和 90% 不透明度。作者、描述、发布日期均为白字，日期不透明度 87%。车机依次用加粗 `titleLarge`、`bodyLarge`、`bodyMedium`，手机用加粗 `titleMedium`、`bodyMedium`、`bodySmall`。长文本单行省略，读屏合并整张卡片。
 
 | 组件 | 圆角 | 背景与前景 | 布局 |
@@ -44,9 +44,15 @@
 
 ## 东看看基础播放
 
-双端复用 `PlaybackScreen`。媒体画布固定黑底等比完整显示，上下黑色渐变托起白色控件，顶部左侧为返回和应用名。底部从上到下是次数与作品资料、进度和播放操作。作品名使用加粗的车机 `headlineSmall` 或手机 `titleLarge`，作者与标签用 `bodyMedium`，时间用 `labelMedium`。长文单行省略。次数入口使用 48 dp 描边圆形，播放键为车机 64 dp、手机 58 dp 白色圆形，切换键最小 48 dp，车机整组靠左、手机居中。尚未接入的离线标识、顺序和列表入口隐藏。
+双端复用 `PlaybackScreen`。媒体画布固定黑底等比完整显示，上下黑色渐变托起白色控件，顶部左侧为返回和应用名。底部从上到下是次数与作品资料、进度和播放操作。作品名使用加粗的车机 `headlineSmall` 或手机 `titleLarge`，作者与标签用 `bodyMedium`，时间用 `labelMedium`。长文单行省略。次数入口使用 48 dp 描边圆形，播放键为车机 64 dp、手机 58 dp 白色圆形，切换键最小 48 dp。车机播放键组靠左，顺序和列表靠右。手机播放键居中，顺序和列表分列两端。更多操作在右上，视频详情只展示有效资料，缺失项写“未知”。离线标识待接入。
 
 次数编辑共用 `PlayCountSheet`，复用模态底部弹层和 `FilterChoice`，快捷项可换行。自定义输入支持数字键盘、错误提示和滚动避让，确认操作固定在滚动区下方。设置页沿用 `SettingsRow` 和 `SettingsSwitchRow`。首页返回标记用 28 dp 半透明黑底白色播放图标。
+
+## 东看看续播、队列与历史
+
+双端复用 [QueuePanel](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/QueuePanel.kt) 的续播栏、缩略图、双行文字和弹层。首页底部使用 `surfaceContainer`，手机保留其下方导航。左侧整区直接接续，`primary` 圆形主按钮在车机为 60 dp、手机为 48 dp。右侧“列表”独立打开队列。大字时可省略缩略图。当前作品卡片用 2 dp 主色描边和右上播放标记。
+
+队列、播放顺序和详情使用 M3 模态底部弹层，`surface` 底色，左右各留 16 dp，加粗 `titleLarge` 标题和独立关闭按钮。队列行至少高 68 dp，当前行使用 `secondaryContainer` 和 `medium` 圆角。历史和队列共用 38 × 50 dp 小圆角封面、加粗 `titleMedium` 主文字与 `bodySmall` 辅助文字。开关复用 `SettingsSwitchRow`。历史清除使用 M3 确认弹窗，可滚动正文说明保留项，额外清除续播默认不勾选。交互目标至少 48 dp。
 
 ## 东看看首页筛选
 

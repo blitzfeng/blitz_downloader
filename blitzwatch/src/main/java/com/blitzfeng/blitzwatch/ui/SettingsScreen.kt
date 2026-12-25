@@ -60,6 +60,10 @@ internal fun SettingsScreen(
     onCount: (PlayCount) -> Unit,
     onAutoHide: (Boolean) -> Unit,
     onResumePlayback: (Boolean) -> Unit,
+    onShuffle: (Boolean) -> Unit,
+    onLoop: (Boolean) -> Unit,
+    onAutoResume: (Boolean) -> Unit,
+    history: () -> Unit,
 ) {
     val settings = state.settings ?: return
     val gap = BlitzSpacing.content
@@ -148,11 +152,16 @@ internal fun SettingsScreen(
             SettingsGroup("播放", Modifier, singleChoice = false) {
                 var edit by rememberSaveable { mutableStateOf(false) }
                 SettingsRow("每条播放次数", settings.playCount.label, enabled = !state.readFailed) { edit = true }
+                OrderSwitches(settings, !state.readFailed, onShuffle, onLoop)
+                SettingsSwitchRow("启动自动续播", "启动时接续上次播放，手动暂停的作品仍暂停",
+                    settings.autoResume, enabled = !state.readFailed, onCheckedChange = onAutoResume)
                 SettingsSwitchRow("返回前台恢复播放", "仅恢复离开前正在播放的视频",
                     settings.resumePlayback, enabled = !state.readFailed, onCheckedChange = onResumePlayback)
                 SettingsSwitchRow("自动隐藏播放控件", "播放中 5 秒无操作后隐藏，轻触画面可再次显示",
                     settings.autoHide, enabled = !state.readFailed, onCheckedChange = onAutoHide)
                 if (edit) PlayCountSheet(settings.playCount, onCount) { edit = false }
+                SettingsRow("播放历史", "查看或清除本机当前库的记录",
+                    enabled = library.revision != null && !library.loginRequired, onClick = history)
             }
             SettingsGroup("车机控制", Modifier, singleChoice = false) {
                 SettingsSwitchRow(

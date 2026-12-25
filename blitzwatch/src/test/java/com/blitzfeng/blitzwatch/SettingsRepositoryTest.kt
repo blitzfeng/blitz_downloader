@@ -94,6 +94,26 @@ class SettingsRepositoryTest {
         withStore { assertEquals(false, SettingsRepository(it).settings.first().checkOnStart) }
     }
 
+    @Test fun orderAndColdStartAreIndependent() {
+        withStore {
+            val repo = SettingsRepository(it)
+            val initial = repo.settings.first()
+            assertEquals(false, initial.shuffle || initial.loop || initial.autoResume)
+            assertEquals(true, initial.resumePlayback)
+            repo.setShuffle(true)
+            repo.setLoop(true)
+            repo.setAutoResume(true)
+            repo.setResumePlayback(false)
+        }
+        withStore {
+            val repo = SettingsRepository(it)
+            assertEquals(WatchSettings(shuffle = true, loop = true, autoResume = true, resumePlayback = false),
+                repo.settings.first())
+            repo.setShuffle(false)
+            assertEquals(true, repo.settings.first().loop)
+        }
+    }
+
     @Test
     fun defaultsThenReadBothPreferencesFromDiskAfterReopen() {
         withStore {

@@ -41,6 +41,9 @@ internal data class WatchSettings(
     val playCount: PlayCount = PlayCount(),
     val resumePlayback: Boolean = true,
     val autoHide: Boolean = true,
+    val shuffle: Boolean = false,
+    val loop: Boolean = false,
+    val autoResume: Boolean = false,
 )
 
 /** 只观察已落盘的偏好。写入使用单键事务，失败交给界面提示，保留上次确认的选择。 */
@@ -55,6 +58,9 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
     private val countKey = stringPreferencesKey("play_count")
     private val hideKey = booleanPreferencesKey("auto_hide_controls")
     private val resumeKey = booleanPreferencesKey("resume_playback")
+    private val shuffleKey = booleanPreferencesKey("shuffle")
+    private val loopKey = booleanPreferencesKey("loop")
+    private val autoResumeKey = booleanPreferencesKey("auto_resume")
 
     val settings: Flow<WatchSettings> = store.data.map { values ->
         WatchSettings(
@@ -70,12 +76,19 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
             },
             autoHide = values.asMap()[hideKey] as? Boolean ?: true,
             resumePlayback = values.asMap()[resumeKey] as? Boolean ?: true,
+            shuffle = values.asMap()[shuffleKey] as? Boolean ?: false,
+            loop = values.asMap()[loopKey] as? Boolean ?: false,
+            autoResume = values.asMap()[autoResumeKey] as? Boolean ?: false,
         )
     }.distinctUntilChanged()
 
     suspend fun setPlayCount(count: PlayCount) {
         store.edit { it[countKey] = count.times?.toString() ?: "unlimited" }
     }
+
+    suspend fun setShuffle(enabled: Boolean) { store.edit { it[shuffleKey] = enabled } }
+    suspend fun setLoop(enabled: Boolean) { store.edit { it[loopKey] = enabled } }
+    suspend fun setAutoResume(enabled: Boolean) { store.edit { it[autoResumeKey] = enabled } }
 
     suspend fun setAutoHide(enabled: Boolean) {
         store.edit { it[hideKey] = enabled }

@@ -69,6 +69,9 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
 
     fun selectOrder(order: VideoOrder) = save { repository.setOrder(order) }
     fun setPlayCount(count: PlayCount) = save { repository.setPlayCount(count) }
+    fun setShuffle(enabled: Boolean) = save { repository.setShuffle(enabled) }
+    fun setLoop(enabled: Boolean) = save { repository.setLoop(enabled) }
+    fun setAutoResume(enabled: Boolean) = save { repository.setAutoResume(enabled) }
     fun setAutoHide(enabled: Boolean) = save { repository.setAutoHide(enabled) }
     fun setResumePlayback(enabled: Boolean) = save { repository.setResumePlayback(enabled) }
     fun selectLayout(mode: LayoutMode) = save { repository.setLayout(mode) }

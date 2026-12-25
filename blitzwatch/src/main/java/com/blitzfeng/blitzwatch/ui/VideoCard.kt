@@ -62,7 +62,8 @@ internal fun VideoCard(
     Box(
         Modifier.fillMaxWidth().aspectRatio(ratio)
             .clip(shape).background(MaterialTheme.colorScheme.secondaryContainer)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), shape)
+            .border(if (highlighted) 2.dp else 1.dp,
+                if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), shape)
             .then(if (video != null && onPlay != null) {
                 Modifier.clickable(onClickLabel = "播放视频") { onPlay(video.videoId) }
             } else Modifier)
@@ -78,7 +79,7 @@ internal fun VideoCard(
         if (video != null) {
             if (highlighted) Icon(
                 painterResource(R.drawable.ic_play), "刚刚播放",
-                Modifier.padding(BlitzSpacing.inline).size(28.dp)
+                Modifier.align(Alignment.TopEnd).padding(BlitzSpacing.inline).size(28.dp)
                     .background(Color.Black.copy(alpha = .65f), androidx.compose.foundation.shape.CircleShape),
                 tint = Color.White,
             )

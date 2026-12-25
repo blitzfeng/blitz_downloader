@@ -56,8 +56,9 @@ internal class PlaybackMedia(context: Context, private val owner: PlaybackSessio
 
     override fun getState(): State {
         val index = owner.turn?.index ?: 0
-        val first = (index - 2).coerceAtLeast(0)
-        val last = minOf(index + 2, owner.queueSize - 1)
+        // 循环边界补匿名邻项，否则控制器在首尾会直接丢弃可用的上下条命令。
+        val first = if (index == 0 && owner.previous) -1 else (index - 2).coerceAtLeast(0)
+        val last = if (index == owner.queueSize - 1 && owner.next) index + 1 else minOf(index + 2, owner.queueSize - 1)
         val items = (first..last).map { i ->
             MediaItemData.Builder(i).setMediaItem(MediaItem.Builder().setMediaId("item-$i").build())
                 .apply { if (i == index && owner.duration > 0) setDurationUs(owner.duration * 1000) }

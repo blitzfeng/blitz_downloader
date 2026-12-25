@@ -82,6 +82,8 @@ internal fun HomeScreen(
     onOrder: (VideoOrder) -> Unit = {},
     returned: String? = null,
     onPlay: ((Selection) -> Unit)? = null,
+    resumeBar: @Composable () -> Unit = {},
+    recentId: String? = null,
     onSettings: () -> Unit,
 ) = key(library.session, library.revision?.localId) {
     val libraryId = library.revision?.localId
@@ -91,30 +93,43 @@ internal fun HomeScreen(
     }
     val query = filters.applied.copy(order = order)
     val position = rememberSaveable(query, saver = HomePosition.saver(libraryId, library.session, query)) { HomePosition() }
-    var highlighted by rememberSaveable { mutableStateOf<String?>(null) }
+    // 本次返回可以定位暂停预览。再次进入首页时只认库中仍存在的续播点。
+    val highlighted = returned ?: recentId
     var locating by remember { mutableStateOf(returned != null) }
-    LaunchedEffect(returned) {
-        if (returned != null) highlighted = returned
-        if (locating && returned != null && libraryId != null) {
-            position.library = libraryId
-            position.video = returned
-            position.offset = 0
+    LaunchedEffect(returned, libraryId) {
+        if (locating && returned != null && libraryId != null && repository != null) {
+            repository.viewing.flush()
+            val target = runCatching { repository.window(library.revision, position.index, returned, query) }.getOrNull()
+            if (target?.get(target.position)?.videoId == returned) {
+                position.library = libraryId
+                position.video = returned
+                position.offset = 0
+            }
         }
         locating = false
     }
     val revision = library.revision
     val populated = (library.count ?: 0) > 0 && revision != null
     val enabled = populated && repository != null
+    val watched by produceState<Int?>(null, libraryId, repository) {
+        if (repository != null && libraryId != null) {
+            repository.viewing.watchedCount(libraryId).collect { value = it }
+        }
+    }
+    // 观看点可以频繁更新，只有已看集合改变才重读依赖它的查询。
+    val watchedKey = watched.takeIf { query.watched != Watched.ANY || filters.draft.watched != Watched.ANY }
     val panel = filters.panel.takeIf { enabled }
     val authors = if (repository != null && revision != null && (panel == Panel.AUTHORS || query.author != null)) {
-        choices(repository, revision, query, Facet.AUTHOR)
+        key(watchedKey) { choices(repository, revision, query, Facet.AUTHOR) }
     } else null
     val tags = if (repository != null && revision != null && (panel == Panel.TAGS || query.tags.isNotEmpty())) {
-        choices(repository, revision, if (!car && panel == Panel.TAGS) filters.draft else query, Facet.TAG)
+        key(watchedKey) { choices(repository, revision, if (!car && panel == Panel.TAGS) filters.draft else query, Facet.TAG) }
     } else null
     val results: @Composable () -> Unit = {
-        if (!locating) LibraryContent(car, cloud, onConfigure, library, refresh, repository, covers, position,
-            filters, query, authors?.getOrNull().orEmpty(), tags?.getOrNull().orEmpty(), onOrder, highlighted, onPlay)
+        if (!locating) key(watched.takeIf { query.watched != Watched.ANY }) {
+            LibraryContent(car, cloud, onConfigure, library, refresh, repository, covers, position,
+                filters, query, authors?.getOrNull().orEmpty(), tags?.getOrNull().orEmpty(), onOrder, highlighted, onPlay)
+        }
     }
     val panelContent: @Composable () -> Unit = {
         if (panel != null && repository != null && revision != null) {
@@ -149,7 +164,7 @@ internal fun HomeScreen(
             }
         }
         if (car) {
-            Row(Modifier.fillMaxSize()) {
+            Row(Modifier.weight(1f).fillMaxWidth()) {
                 CarRail(filters, enabled, onSettings)
                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
                     val sideBySide = maxWidth >= 536.dp && maxWidth >= 440.dp * LocalDensity.current.fontScale
@@ -165,15 +180,18 @@ internal fun HomeScreen(
                     }
                 }
             }
+            resumeBar()
         } else {
             Box(Modifier.weight(1f)) { results() }
             panelContent()
+            resumeBar()
             Row(Modifier.fillMaxWidth().padding(vertical = BlitzSpacing.inline)) {
                 listOf(
                     Destination.All, Destination.Authors, Destination.Tags,
                     Destination.Playlists, Destination.Offline,
                 ).forEach { item ->
-                    NavigationItem(item, false, 64.dp, filters, enabled, Modifier.weight(1f))
+                    val weight = if (LocalDensity.current.fontScale > 1.25f && item == Destination.Playlists) 1.4f else 1f
+                    NavigationItem(item, false, 64.dp, filters, enabled, Modifier.weight(weight))
                 }
             }
         }
@@ -258,9 +276,11 @@ private fun NavigationItem(
         }
         Text(
             item.title, color = tint, textAlign = TextAlign.Center,
-            style = if (car && LocalDensity.current.fontScale <= 1.25f) {
-                MaterialTheme.typography.titleMedium
-            } else MaterialTheme.typography.labelMedium,
+            style = when {
+                car && LocalDensity.current.fontScale <= 1.25f -> MaterialTheme.typography.titleMedium
+                !car && LocalDensity.current.fontScale > 1.25f -> MaterialTheme.typography.labelSmall
+                else -> MaterialTheme.typography.labelMedium
+            },
             fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
         )
     }

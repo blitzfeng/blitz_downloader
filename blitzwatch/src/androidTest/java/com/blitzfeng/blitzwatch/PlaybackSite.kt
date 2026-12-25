@@ -15,7 +15,7 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
-internal class PlaybackSite : AutoCloseable {
+internal class PlaybackSite(port: Int = 0) : AutoCloseable {
     private val server = MockWebServer()
     private val token = UUID.randomUUID().toString()
     private val cert = HeldCertificate.Builder().addSubjectAlternativeName("127.0.0.1").build()
@@ -69,7 +69,7 @@ internal class PlaybackSite : AutoCloseable {
                     .setBody(Buffer().write(movie, first, last - first + 1))
             }
         }
-        server.start(InetAddress.getByName("127.0.0.1"), 0)
+        server.start(InetAddress.getByName("127.0.0.1"), port)
     }
 
     private val saved = SavedConnection(Session(parseSite("https://127.0.0.1:${server.port}/proxy"), 7, token), "demo")

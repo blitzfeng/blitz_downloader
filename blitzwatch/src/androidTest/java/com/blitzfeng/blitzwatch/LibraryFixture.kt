@@ -14,9 +14,11 @@ import java.util.UUID
 
 internal val demo = LibraryScope("https://localhost/proxy/", 7, "demo")
 
-internal class LibraryFixture : AutoCloseable {
+internal class LibraryFixture(
+    private val name: String = "p12-${UUID.randomUUID()}.db",
+    private val retain: Boolean = false,
+) : AutoCloseable {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
-    private val name = "p12-${UUID.randomUUID()}.db"
     private fun open() = Room.databaseBuilder(context, WatchDatabase::class.java, name).build()
     var db = open()
         private set
@@ -36,7 +38,7 @@ internal class LibraryFixture : AutoCloseable {
 
     override fun close() {
         db.close()
-        context.deleteDatabase(name)
+        if (!retain) context.deleteDatabase(name)
     }
 }
 

@@ -35,6 +35,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.blitzfeng.blitzwatch.R
 import com.blitzfeng.blitzwatch.data.PlayCount
+import com.blitzfeng.blitzwatch.data.library.*
 import com.blitzfeng.blitzwatch.playback.PlaybackError
 import com.blitzfeng.blitzwatch.playback.PlaybackSession
 import com.blitzfeng.core.designsystem.BlitzSpacing
@@ -53,7 +54,9 @@ private val bottomShade = Brush.verticalGradient(
 @Composable
 internal fun PlaybackScreen(
     session: PlaybackSession, car: Boolean, state: WatchState,
-    onCount: (PlayCount) -> Unit, back: () -> Unit, login: () -> Unit,
+    onCount: (PlayCount) -> Unit, back: () -> Unit,
+    store: ViewingStore, covers: CoverLoader, revision: HomeRevision?,
+    shuffle: (Boolean) -> Unit, loop: (Boolean) -> Unit, login: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val input = remember(session) { PlaybackInput(scope) }
@@ -65,6 +68,7 @@ internal fun PlaybackScreen(
         onDispose { activity.mediaController = previous }
     }
     LaunchedEffect(state.settings?.steeringEnabled, state.readFailed) { session.updateMedia() }
+    LaunchedEffect(state.settings?.shuffle, state.settings?.loop) { session.modes() }
     LifecycleResumeEffect(session) {
         session.enter()
         onPauseOrDispose {
@@ -73,9 +77,10 @@ internal fun PlaybackScreen(
         }
     }
     var editing by rememberSaveable { mutableStateOf(false) }
+    var panel by remember { mutableStateOf<PlayerPanel?>(null) }
     var fill by rememberSaveable { mutableStateOf(false) }
     val preview = input.preview?.takeIf { session.accepts(it.token) }
-    val pinned = editing || !session.accepts(session.input) || !session.wantsPlay || session.ended ||
+    val pinned = editing || panel != null || !session.accepts(session.input) || !session.wantsPlay || session.ended ||
         session.error != null || state.writeFailed || state.settings?.autoHide == false ||
         session.interrupted
     LaunchedEffect(pinned, input.touching, input.activity, session.interaction) {
@@ -157,6 +162,14 @@ internal fun PlaybackScreen(
                     }) {
                         Text(if (fill) "填充" else "完整", color = Color.White)
                     }
+                    Box {
+                        IconButton({ panel = PlayerPanel.MORE }, enabled = session.film != null) {
+                            Icon(painterResource(R.drawable.ic_more), "更多操作", tint = Color.White)
+                        }
+                        DropdownMenu(panel == PlayerPanel.MORE, { panel = null }) {
+                            DropdownMenuItem({ Text("视频详情") }, { panel = PlayerPanel.DETAILS })
+                        }
+                    }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     if (preview == null) Feedback(session, state.writeFailed, login)
@@ -182,20 +195,40 @@ internal fun PlaybackScreen(
                         }
                     }
                     Progress(session, input, preview)
-                    Controls(session, car)
+                    Controls(session, car) { panel = it }
                 }
             }
             if (preview != null) SeekPreview(preview)
         }
     }
     if (editing) PlayCountSheet(state.settings?.playCount ?: PlayCount(), onCount) { editing = false }
+    val close = { panel = null }
+    when (panel) {
+        PlayerPanel.QUEUE -> {
+            val round = session.round
+            val turn = session.turn
+            if (round != null && turn != null && revision != null) {
+                QueuePanel(revision, store, covers, round, turn.index, close, session::jump)
+            }
+        }
+        PlayerPanel.ORDER -> WatchSheet("播放顺序", close) {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                state.settings?.let { OrderSwitches(it, !state.readFailed, shuffle, loop) }
+            }
+        }
+        PlayerPanel.DETAILS -> session.film?.let { Details(it, session.resolution, close) }
+        else -> Unit
+    }
 }
+
+private enum class PlayerPanel { ORDER, QUEUE, MORE, DETAILS }
 
 @Composable
 private fun Feedback(session: PlaybackSession, writeFailed: Boolean, login: () -> Unit) {
     val problem = session.error
     val message = when {
         problem != null -> problem.message
+        session.saveFailed -> "观看进度未保存"
         writeFailed -> "设置未保存，请重新选择"
         session.ended -> "已播放完毕"
         session.buffering && session.frame -> "缓冲中"
@@ -220,12 +253,18 @@ private fun Feedback(session: PlaybackSession, writeFailed: Boolean, login: () -
 }
 
 @Composable
-private fun Controls(session: PlaybackSession, car: Boolean) {
+private fun Controls(session: PlaybackSession, car: Boolean, show: (PlayerPanel) -> Unit) {
     val colors = IconButtonDefaults.iconButtonColors(contentColor = Color.White,
         disabledContentColor = Color.White.copy(alpha = .38f))
     val active = session.turn != null && session.error == null
+    val order = @Composable {
+        IconButton({ show(PlayerPanel.ORDER) }, Modifier.size(BlitzSpacing.touchTarget), colors = colors) {
+            Icon(painterResource(R.drawable.ic_sort), "播放顺序")
+        }
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.section, if (car) Alignment.Start else Alignment.CenterHorizontally)) {
+        horizontalArrangement = if (car) Arrangement.spacedBy(6.dp) else Arrangement.SpaceBetween) {
+        if (!car) order()
         IconButton({ session.move(false) }, Modifier.size(BlitzSpacing.touchTarget), enabled = session.previous, colors = colors) {
             Icon(painterResource(R.drawable.ic_previous), "上一条", Modifier.size(36.dp))
         }
@@ -237,6 +276,14 @@ private fun Controls(session: PlaybackSession, car: Boolean) {
         }
         IconButton({ session.move(true) }, Modifier.size(BlitzSpacing.touchTarget), enabled = session.next, colors = colors) {
             Icon(painterResource(R.drawable.ic_next), "下一条", Modifier.size(36.dp))
+        }
+        if (car) {
+            Spacer(Modifier.weight(1f))
+            order()
+        }
+        IconButton({ show(PlayerPanel.QUEUE) }, Modifier.size(BlitzSpacing.touchTarget),
+            enabled = session.round != null, colors = colors) {
+            Icon(painterResource(R.drawable.ic_playlist), "列表")
         }
     }
 }
@@ -298,5 +345,5 @@ private fun Progress(session: PlaybackSession, input: PlaybackInput, preview: Pr
     if (large) bar(Modifier.fillMaxWidth())
 }
 
-private fun time(ms: Long) = if (ms < 3600000) String.format(Locale.ROOT, "%02d:%02d", ms / 60000, ms / 1000 % 60)
+internal fun time(ms: Long) = if (ms < 3600000) String.format(Locale.ROOT, "%02d:%02d", ms / 60000, ms / 1000 % 60)
     else String.format(Locale.ROOT, "%d:%02d:%02d", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60)

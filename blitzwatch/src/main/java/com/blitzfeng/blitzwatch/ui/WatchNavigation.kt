@@ -10,6 +10,18 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.key
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.blitzfeng.blitzwatch.playback.Selection
+import com.blitzfeng.blitzwatch.data.library.VideoQuery
+import com.blitzfeng.blitzwatch.data.library.PlaybackPoint
+import com.blitzfeng.blitzwatch.data.library.PlayIntent
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.catch
 import androidx.compose.ui.Alignment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -49,6 +61,9 @@ internal fun WatchNavigation(
     onCount: (PlayCount) -> Unit = viewModel<WatchViewModel>()::setPlayCount,
     onAutoHide: (Boolean) -> Unit = viewModel<WatchViewModel>()::setAutoHide,
     onResumePlayback: (Boolean) -> Unit = viewModel<WatchViewModel>()::setResumePlayback,
+    onShuffle: (Boolean) -> Unit = viewModel<WatchViewModel>()::setShuffle,
+    onLoop: (Boolean) -> Unit = viewModel<WatchViewModel>()::setLoop,
+    onAutoResume: (Boolean) -> Unit = viewModel<WatchViewModel>()::setAutoResume,
 ) {
     val controller = rememberNavController()
     val cloud by connection.state.collectAsStateWithLifecycle()
@@ -65,6 +80,47 @@ internal fun WatchNavigation(
     ) {
         composable("home") { entry ->
             val messages = remember(cloud.saved) { SnackbarHostState() }
+            val revision = local.revision?.takeUnless { local.loginRequired }
+            val store = library.viewing
+            val point by key(revision?.localId, local.session) {
+                produceState<PlaybackPoint?>(null) {
+                    if (revision != null) {
+                        store.flush()
+                        store.observe(revision.localId).catch { messages.showSnackbar("读取续播进度失败") }
+                            .collect { value = it }
+                    }
+                }
+            }
+            fun launch(request: Selection) {
+                if (entry.lifecycle.currentState != Lifecycle.State.RESUMED ||
+                    library.state.value.session != request.session || controller.currentBackStackEntry !== entry) return
+                playback.open(request)
+                controller.navigate("playback") { launchSingleTop = true }
+            }
+            LifecycleResumeEffect(playback, lifecycleOwner = entry) {
+                onPauseOrDispose { playback.cancelStartup() }
+            }
+            LaunchedEffect(entry, cloud.saved, cloud.step, local.loading, revision, state.settings?.autoResume, local.loginRequired) {
+                if (playback.startupDecided || cloud.step == Step.RESTORE || local.loading || state.settings == null)
+                    return@LaunchedEffect
+                entry.lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
+                if (state.readFailed || !state.settings.autoResume || revision == null || cloud.step != Step.IDLE) {
+                    playback.cancelStartup()
+                    return@LaunchedEffect
+                }
+                store.flush()
+                val saved = runCatching { store.observe(revision.localId).first() }.getOrNull()
+                val valid = saved != null && saved.intent in listOf(PlayIntent.PAUSED, PlayIntent.PLAY) &&
+                    saved.matches(runCatching { library.film(revision, saved.videoId)?.asset }.getOrNull())
+                if (playback.startupDecided || library.state.value.revision != revision ||
+                    library.state.value.loginRequired || connection.state.value.saved != revision.scope) return@LaunchedEffect
+                playback.cancelStartup()
+                if (saved != null && valid) {
+                    launch(Selection(revision, local.session, VideoQuery(), saved.videoId, saved, cold = true))
+                } else if (saved != null && saved.intent != PlayIntent.ENDED) {
+                    messages.showSnackbar("上次播放已中断，请手动继续或选择其他作品")
+                }
+            }
             LaunchedEffect(entry, cloud.saved, library) {
                 val scope = cloud.saved ?: return@LaunchedEffect
                 entry.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -76,17 +132,29 @@ internal fun WatchNavigation(
                     }
                 }
             }
-            Box {
+            Box(Modifier.pointerInput(playback) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    playback.cancelStartup()
+                }
+            }) {
                 val returned = remember(entry) { entry.savedStateHandle.remove<String>("played") }
+                val saved = point
                 HomeScreen(display.car, cloud, configure, local, refresh, library, covers,
-                    state.settings?.order ?: VideoOrder.DOWNLOADED, onOrder, returned, { selection ->
-                        playback.open(selection)
-                        controller.navigate("playback") { launchSingleTop = true }
-                    }) {
+                    state.settings?.order ?: VideoOrder.DOWNLOADED, onOrder, returned, ::launch,
+                    resumeBar = {
+                        if (revision != null && saved != null) {
+                            ResumeBar(display.car, revision, store, covers, saved, local.session) { id ->
+                                launch(Selection(revision, local.session, VideoQuery(), id ?: saved.videoId,
+                                    saved, jump = id != null))
+                            }
+                        }
+                    }, recentId = saved?.videoId) {
                     controller.navigate("settings") { launchSingleTop = true }
                 }
                 SnackbarHost(messages, Modifier.align(Alignment.BottomCenter)
-                    .padding(bottom = if (display.car) 0.dp else 80.dp))
+                    .padding(bottom = (if (display.car) 0.dp else 80.dp) +
+                        (if (saved == null) 0.dp else 96.dp)))
             }
         }
         composable("playback") {
@@ -105,10 +173,14 @@ internal fun WatchNavigation(
                 }
             }
             androidx.activity.compose.BackHandler(onBack = exit)
-            PlaybackScreen(playback, display.car, state, onCount, exit) {
+            PlaybackScreen(playback, display.car, state, onCount, exit, library.viewing, covers, local.revision,
+                onShuffle, onLoop) {
                 exit()
                 configure()
             }
+        }
+        composable("history") {
+            HistoryScreen(local, library.viewing, covers) { controller.popBackStack() }
         }
         composable("connection") {
             ConnectionScreen(cloud, connection, display.car) { controller.popBackStack() }
@@ -122,6 +194,8 @@ internal fun WatchNavigation(
                 onBack = { controller.popBackStack() },
                 titleModifier = titleModifier,
                 onCount = onCount, onResumePlayback = onResumePlayback, onAutoHide = onAutoHide,
+                onShuffle = onShuffle, onLoop = onLoop, onAutoResume = onAutoResume,
+                history = { controller.navigate("history") { launchSingleTop = true } },
             )
         }
     }

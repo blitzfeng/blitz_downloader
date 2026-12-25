@@ -13,12 +13,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 internal class VideoQueryTest {
-    @Test fun migratePopulatedV1AndReopenWithoutLosingCatalog() = runBlocking {
+    @Test fun migratePopulatedV1AndReopenWithoutLosingCatalog() = migrate(1)
+    @Test fun migratePopulatedV2AndKeepWatched() = migrate(2)
+
+    private fun migrate(version: Int) = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val name = "p22-${UUID.randomUUID()}.db"
         try {
-            val schema = instrumentation.context.assets.open("${WatchDatabase::class.java.name}/1.json")
+            val schema = instrumentation.context.assets.open("${WatchDatabase::class.java.name}/$version.json")
                 .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
             context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
                 db.setForeignKeyConstraintsEnabled(true)
@@ -41,7 +44,8 @@ internal class VideoQueryTest {
                 db.execSQL("INSERT INTO video_tags VALUES('old','001','t')")
                 db.execSQL("INSERT INTO media_assets VALUES('old','001','cover','cover.jpg','image',123)")
                 db.execSQL("INSERT INTO media_assets VALUES('old','001','video','clip.mp4','video',456)")
-                db.version = 1
+                if (version == 2) db.execSQL("INSERT INTO watched_videos VALUES('old','001')")
+                db.version = version
             }
             repeat(2) {
                 val db = Room.databaseBuilder(context, WatchDatabase::class.java, name).build()
@@ -50,11 +54,13 @@ internal class VideoQueryTest {
                     assertTrue(base.complete)
                     val revision = HomeRevision(demo, "old", 17, "v17", "digest", 1)
                     assertEquals(revision, base.library!!.revision)
-                    assertEquals(2, db.openHelper.readableDatabase.version)
-                    val query = VideoQuery(author = "a", liked = true, collected = true, watched = Watched.UNSEEN).toggle("t")
+                    assertEquals(3, db.openHelper.readableDatabase.version)
+                    val query = VideoQuery(author = "a", liked = true, collected = true,
+                        watched = if (version == 1) Watched.UNSEEN else Watched.SEEN).toggle("t")
                     assertEquals(listOf("001"), db.orderedIds(revision, query))
                     assertEquals(Cover("cover.jpg", "image", 123), db.window(revision, 0)!![0]!!.cover)
-                    assertEquals(0, db.preview(revision, query.copy(watched = Watched.SEEN)))
+                    assertEquals(if (version == 1) 0 else 1, db.preview(revision, query.copy(watched = Watched.SEEN)))
+                    assertNull(db.viewing().point("old"))
                 } finally {
                     db.close()
                 }

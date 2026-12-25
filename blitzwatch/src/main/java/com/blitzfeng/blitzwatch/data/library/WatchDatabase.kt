@@ -101,12 +101,16 @@ internal data class Asset(
 internal data class WatchedVideo(val localId: String, val videoId: String)
 
 @Database(
-    entities = [Library::class, Author::class, Tag::class, Video::class, VideoTag::class, Asset::class, WatchedVideo::class],
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
-    version = 2, exportSchema = true,
+    entities = [
+        Library::class, Author::class, Tag::class, Video::class, VideoTag::class, Asset::class,
+        WatchedVideo::class, PlaybackPoint::class, QueueRow::class, HistoryEntry::class,
+    ],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    version = 3, exportSchema = true,
 )
 internal abstract class WatchDatabase : RoomDatabase() {
     abstract fun library(): LibraryDao
+    abstract fun viewing(): ViewingDao
 
     companion object {
         @Volatile private var instance: WatchDatabase? = null

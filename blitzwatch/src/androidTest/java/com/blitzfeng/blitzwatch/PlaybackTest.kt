@@ -39,6 +39,7 @@ import com.blitzfeng.blitzwatch.playback.PlaybackError
 import com.blitzfeng.blitzwatch.playback.PlaybackSession
 import com.blitzfeng.blitzwatch.ui.*
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -48,38 +49,48 @@ import java.io.File
 @OptIn(ExperimentalTestApi::class)
 internal class PlaybackTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
-    private val fixture = LibraryFixture()
-    private val site = PlaybackSite()
+    private val phase = InstrumentationRegistry.getArguments().getString("p33Restart")
+    private val marker = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "p33-restart.txt")
+    private val fixture = if (phase == null) LibraryFixture() else LibraryFixture("p33-restart.db", phase == "write")
+    private val site = PlaybackSite(if (phase == "read") marker.readLines()[0].toInt() else 0)
     private var size by mutableStateOf(DpSize(360.dp, 800.dp))
     private var settings by mutableStateOf(WatchSettings())
     private var online = true
     private var dark by mutableStateOf(true)
     private var carOverride by mutableStateOf(false)
     private var fakeFocus = false
+    private var pictures = emptyMap<Cover, ByteArray>()
+    private var rejectFocus = false
     private lateinit var signal: (Int) -> Unit
     private lateinit var session: PlaybackSession
     private lateinit var repository: MediaLibraryRepository
 
     private fun sample(sequence: Int = 1) = Sample(12, sequence, filterDemo = true,
-        tagName = if (sequence == 1) "自然" else "山野", cover = false, title = "山海来信 · ", movie = site.digest)
+        tagName = if (sequence == 1) "自然" else "山野", cover = false, title = "山海来信 · ",
+        movie = site.digest, pictures = pictures.keys.toList())
 
     @After fun close() {
-        if (::session.isInitialized) compose.runOnUiThread { session.close() }
+        if (::session.isInitialized) {
+            compose.runOnUiThread { session.close() }
+            runBlocking { session.flush() }
+        }
         fixture.close()
         site.close()
     }
 
-    private fun render() {
-        runBlocking { fixture.apply(sample(), site.scope) }
+    private fun render(seed: Boolean = true, home: Boolean = true) {
+        if (seed) runBlocking { fixture.apply(sample(), site.scope) }
         compose.runOnUiThread {
             val owner = compose.activity.lifecycleScope
             repository = MediaLibraryRepository(owner, { fixture.db }, {
                 LibraryRequest(site.scope, sample(2).decode(), { error("合成库") }) { it() }
             }) { false }
             val connection = ConnectionEditor(owner, site.cloud, repository::activate)
+            val app = compose.activity.application
+            val covers = CoverLoader(owner, { CoverStorage.get(app) }) { _, cover -> pictures.getValue(cover) }
             session = PlaybackSession(compose.activity.application, owner, repository, site.cloud::video,
                 { online }, { settings }) { changed ->
-                if (fakeFocus) {
+                if (rejectFocus) null else if (fakeFocus) {
                     signal = changed
                     ({})
                 } else compose.activity.application.requestPlaybackFocus(changed)
@@ -92,15 +103,171 @@ internal class PlaybackTest {
                         Surface(frame.fillMaxSize()) {
                             WatchNavigation(WatchState(settings), DisplayMode(carOverride || size.width >= 600.dp, dark),
                                 {}, {}, false, {}, {}, {}, connection = connection, library = repository,
-                                playback = session, onCount = { settings = settings.copy(playCount = it) },
+                                playback = session, covers = covers, onCount = { settings = settings.copy(playCount = it) },
                                 onAutoHide = { settings = settings.copy(autoHide = it) },
+                                onShuffle = { settings = settings.copy(shuffle = it) },
+                                onLoop = { settings = settings.copy(loop = it) },
+                                onAutoResume = { settings = settings.copy(autoResume = it) },
                                 onResumePlayback = { settings = settings.copy(resumePlayback = it) })
                         }
                     }
                 }
             }
         }
-        waitFor(hasTestTag("home-grid"))
+        if (home) waitFor(hasTestTag("home-grid"))
+    }
+
+    private fun point() = runBlocking {
+        session.flush()
+        fixture.db.viewing().point(fixture.dao.find(site.scope)!!.localId)
+    }
+
+    private fun history() = runBlocking {
+        session.flush()
+        fixture.db.viewing().history(fixture.dao.find(site.scope)!!.localId).first()
+    }
+
+    private fun seedPoint(intent: PlayIntent, changed: Boolean = false) = runBlocking {
+        val revision = fixture.apply(sample(), site.scope).library.revision
+        val asset = fixture.db.film(revision, "03")!!.asset
+        val ids = listOf("011", "03", "07")
+        val round = Round("作者", ids, ids, false)
+        val saved = PlaybackPoint(revision.localId, RECENT, round.key, round.source, false, "03",
+            asset.sha256, asset.size, 1, 3, 2, 500, intent, System.currentTimeMillis())
+        fixture.db.saveViewing(saved, round)
+        if (changed) fixture.dao.writeAssets(listOf(asset.copy(sha256 = "0".repeat(64))))
+    }
+
+    @Test fun coldPlayingOnlyOnceAndPassiveBackground() {
+        seedPoint(PlayIntent.PLAY)
+        settings = WatchSettings(autoResume = true, resumePlayback = false)
+        render(false, false)
+        frame("03", 2)
+        ui { leave() }
+        assertEquals(PlayIntent.PLAY, point()!!.intent)
+        ui { enter() }
+        assertFalse(ui { playing || wantsPlay })
+        control("返回首页").performClick()
+        waitFor(hasTestTag("resume"))
+        ui { dark = false; settings = settings.copy(resumePlayback = true) }
+        compose.waitForIdle()
+        assertFalse(ui { active })
+        assertEquals(1, site.paths.size)
+    }
+
+    @Test fun coldDeniedFocusDoesNotRecordAnotherView() {
+        seedPoint(PlayIntent.PLAY)
+        settings = WatchSettings(autoResume = true)
+        rejectFocus = true
+        render(false, false)
+        await { frame && !playing && !wantsPlay }
+        assertEquals(PlayIntent.INTERRUPTED, point()!!.intent)
+        assertEquals(500L, point()!!.positionMs)
+        assertEquals(1, history().size)
+    }
+
+    @Test fun coldEndedDoesNotAutoplay() {
+        seedPoint(PlayIntent.ENDED)
+        settings = WatchSettings(autoResume = true)
+        render(false)
+        waitFor(hasContentDescription("重新播放"))
+        await { startupDecided }
+        assertFalse(ui { active })
+        assertTrue(site.paths.isEmpty())
+    }
+
+    @Test fun changedContentDoesNotUseOldPosition() {
+        seedPoint(PlayIntent.PLAY, changed = true)
+        settings = WatchSettings(autoResume = true)
+        render(false)
+        waitFor(hasTestTag("resume"))
+        await { startupDecided }
+        assertFalse(ui { active })
+        compose.onNodeWithTag("resume").performClick()
+        await { error == PlaybackError.RESOURCE }
+        assertTrue(site.paths.isEmpty())
+        assertEquals(500L, point()!!.positionMs)
+        control("列表").performClick()
+        waitFor(hasTestTag("queue-07") and isEnabled())
+        compose.onNodeWithTag("queue-07").performClick()
+        frame("07")
+    }
+
+    @Test fun randomResumeAcrossProcesses() {
+        settings = WatchSettings(shuffle = true, autoResume = true, autoHide = false)
+        if (phase != "read") {
+            filtered(3)
+            frame("03", 2)
+            await { position in 300..1700 }
+            ui { toggle() }
+            val ids = ui { round!!.ids }
+            control("返回首页").performClick()
+            waitFor(hasTestTag("resume"))
+            val saved = point()!!
+            assertEquals(PlayIntent.PAUSED, saved.intent)
+            assertEquals(2L, saved.pass)
+            assertEquals(1, history().size)
+            if (phase == "write") {
+                marker.writeText(listOf(java.net.URI(site.scope.site).port, ids.joinToString(","),
+                    saved.positionMs, android.os.Process.myPid()).joinToString("\n"))
+                return
+            }
+            compose.onNodeWithTag("resume").performClick()
+            frame("03", 2)
+            assertEquals(ids, ui { round!!.ids })
+            return
+        }
+        val expected = marker.readLines()
+        assertNotEquals(expected[3].toInt(), android.os.Process.myPid())
+        settings = settings.copy(playCount = PlayCount(1))
+        render(seed = false, home = false)
+        await { frame && !playing && !wantsPlay }
+        assertEquals(expected[1].split(","), ui { round!!.ids })
+        assertEquals("03", ui { turn!!.id })
+        assertEquals(2L, ui { turn!!.pass })
+        assertEquals(expected[2].toLong(), ui { player!!.currentPosition })
+        assertEquals(1, history().size)
+        InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply {
+            putString("stream", "P3.3 PID ${expected[3]} -> ${android.os.Process.myPid()}, 轮序 ${expected[1]}, 第2遍 ${expected[2]} ms 暂停")
+        })
+        control("播放").performClick()
+        frame(expected[1].split(",")[1])
+        control("返回首页").performClick()
+        waitFor(hasTestTag("resume"))
+        ui { dark = false }
+        compose.waitForIdle()
+        assertFalse(ui { active })
+        marker.delete()
+    }
+
+    @Test fun deniedFocusAndFailedNextKeepPlayableLastFrame() {
+        settings = WatchSettings(playCount = PlayCount(1), autoHide = false)
+        filtered(3)
+        frame("03")
+        ui { toggle(); rejectFocus = true; toggle() }
+        assertFalse(ui { wantsPlay })
+        assertEquals(PlayIntent.INTERRUPTED, point()!!.intent)
+        val length = ui { duration }
+        site.loginExpired = true
+        ui { rejectFocus = false; toggle() }
+        await { error == PlaybackError.LOGIN }
+        val old = point()!!
+        assertEquals("03", old.videoId)
+        assertTrue(old.positionMs in 1 until length)
+        assertEquals(1, history().size)
+        site.loginExpired = false
+        control("返回首页").performClick()
+        waitFor(hasTestTag("resume"))
+        compose.onNodeWithTag("resume").performClick()
+        frame("03")
+        frame("07")
+        await { ended }
+        assertEquals(PlayIntent.ENDED, point()!!.intent)
+        assertEquals(listOf("07", "03"), history().map { it.videoId })
+        control("返回首页").performClick()
+        waitFor(hasContentDescription("重新播放"))
+        compose.onNodeWithTag("resume").performClick()
+        frame("011")
     }
 
     private fun waitFor(match: SemanticsMatcher) = compose.waitUntilExactlyOneExists(match, 15_000)
@@ -108,11 +275,207 @@ internal class PlaybackTest {
     private fun control(label: String) = compose.onNodeWithContentDescription(label)
     private fun <T> ui(block: PlaybackSession.() -> T) = compose.runOnUiThread { session.block() }
     private fun await(condition: PlaybackSession.() -> Boolean) {
-        compose.waitUntil(15_000) { ui(condition) }
+        try {
+            compose.waitUntil(15_000) { ui(condition) }
+        } catch (e: ComposeTimeoutException) {
+            val status = ui {
+                "已决策=$startupDecided 已打开=$active 已出帧=$frame 播放=$playing 意图=$wantsPlay " +
+                    "错误=$error 库就绪=${repository.state.value.revision != null} 遍=${turn?.pass} 位置=$position"
+            }
+            throw AssertionError(status, e)
+        }
     }
     private fun frame(id: String, pass: Long = 1) {
         await { error != null || (frame && playing && turn?.id == id && turn?.pass == pass) }
         assertNull(ui { error })
+    }
+
+    private fun p33(name: String, sheet: Boolean = false) {
+        if (InstrumentationRegistry.getArguments().getString("p33Screens") != "true") return
+        compose.waitForIdle()
+        Thread.sleep(450)
+        val bitmap = if (sheet) InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+            else compose.onRoot().captureToImage().asAndroidBitmap()
+        File(compose.activity.cacheDir, "p33-$name.png").outputStream().use {
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    @Test fun queueDetailsBothLayoutsAndHistoryClearing() {
+        pictures = (0..11).map { landscape(it) }.associateBy { it.reference() }
+        settings = WatchSettings(autoHide = false)
+        render()
+        click("山海来信 · 11")
+        frame("011")
+        ui { toggle() }
+        val first = point()!!
+        val player = ui { player }
+        control("更多操作").performClick()
+        click("视频详情")
+        waitFor(hasText("分辨率"))
+        p33("phone-details", true)
+        control("关闭视频详情").performClick()
+        assertSame(player, ui { this.player })
+        control("播放顺序").performClick()
+        click("列表循环")
+        click("随机播放")
+        waitFor(hasText("随机播放") and isOn())
+        p33("phone-order", true)
+        click("随机播放")
+        control("关闭播放顺序").performClick()
+        assertTrue(settings.loop)
+        assertSame(player, ui { this.player })
+        control("列表").performClick()
+        waitFor(hasTestTag("queue-010") and isEnabled())
+        compose.onNodeWithTag("queue-010").performClick()
+        await { turn?.id == "010" && frame && !playing }
+        assertEquals(first.videoId, point()!!.videoId)
+        assertEquals(1, history().size)
+        control("播放").performClick()
+        frame("010")
+        control("返回首页").performClick()
+        waitFor(hasTestTag("resume"))
+        waitFor(hasContentDescription("刚刚播放"))
+        for ((w, h) in listOf(360 to 800, 720 to 1100, 320 to 640)) {
+            for (night in listOf(true, false)) {
+                ui { size = DpSize(w.dp, h.dp); dark = night }
+                waitFor(hasTestTag("home-grid"))
+                compose.onNodeWithTag("resume").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+                val name = "$w-" + if (night) "dark" else "light"
+                p33(name)
+                click("列表")
+                waitFor(hasTestTag("queue-010") and isSelected())
+                p33("$name-queue", true)
+                control("关闭播放队列").performClick()
+            }
+        }
+        ui { size = DpSize(360.dp, 800.dp) }
+        click("列表")
+        waitFor(hasTestTag("queue-list"))
+        val queue = compose.onNodeWithTag("queue-list")
+        queue.performTouchInput { swipeUp() }
+        queue.performScrollToIndex(11)
+        waitFor(hasTestTag("queue-00") and isEnabled())
+        compose.onNodeWithTag("queue-00").assertIsDisplayed()
+        // 大幅向下甩动会经嵌套滚动关闭底部弹层，回到首行使用列表的无障碍滚动动作。
+        queue.performScrollToIndex(0)
+        waitFor(hasTestTag("queue-011") and isEnabled())
+        compose.onNodeWithTag("queue-011").performClick()
+        frame("011")
+        control("返回首页").performClick()
+        waitFor(hasTestTag("resume"))
+        assertEquals(listOf("011", "010", "011"), history().map { it.videoId })
+        control("设置").performClick()
+        compose.onNodeWithText("列表循环").performScrollTo().assertIsOn()
+        compose.onNodeWithText("启动自动续播").performScrollTo().assertIsOff().performClick()
+        compose.onNodeWithText("播放历史").performScrollTo().performClick()
+        waitFor(hasText("今天"))
+        p33("phone-history")
+        click("清除")
+        click("取消")
+        assertEquals(3, history().size)
+        click("清除")
+        compose.onNodeWithText("同时清除续播进度").assertIsOff()
+        p33("clear", true)
+        click("确认清除")
+        waitFor(hasText("暂无播放历史"))
+        val retained = point()!!
+        click("清除")
+        click("同时清除续播进度")
+        click("确认清除")
+        assertNull(point())
+        assertEquals(2, runBlocking { fixture.db.viewing().watchedCount(retained.localId).first() })
+        control("返回设置").performClick()
+        control("返回首页").performClick()
+        waitFor(hasTestTag("home-grid"))
+        compose.onNodeWithTag("resume").assertDoesNotExist()
+        compose.onNodeWithContentDescription("刚刚播放").assertDoesNotExist()
+        compose.onNodeWithText("山海来信 · 11").assertIsDisplayed()
+    }
+
+    @Test fun pausedPreviewHighlightsOnlyThisReturn() {
+        filtered(3)
+        frame("03")
+        ui { toggle(); move(true) }
+        await { frame && !playing && turn?.id == "07" }
+        control("返回首页").performClick()
+        waitFor(hasText("山海来信 · 7") and hasContentDescription("刚刚播放"))
+        assertEquals("03", point()!!.videoId)
+        control("设置").performClick()
+        control("返回首页").performClick()
+        waitFor(hasText("山海来信 · 3") and hasContentDescription("刚刚播放"))
+    }
+
+    @Test fun watchedQueriesAfterRealFrame() {
+        render()
+        fun filter(label: String, total: Int) {
+            click("标签")
+            val list = compose.onNodeWithTag("filter-options")
+            list.performScrollToNode(hasText(label))
+            click(label)
+            waitFor(hasText("查看 $total 条"))
+            click("查看 $total 条")
+        }
+        filter("未看", 12)
+        click("山海来信 · 6")
+        frame("06")
+        control("返回首页").performClick()
+        waitFor(hasTestTag("result-count") and hasText("11"))
+        compose.onNodeWithText("山海来信 · 6").assertDoesNotExist()
+        compose.onNodeWithTag("resume").assertExists()
+        filter("已看", 1)
+        waitFor(hasTestTag("result-count") and hasText("1"))
+        waitFor(hasContentDescription("刚刚播放"))
+    }
+
+    @Test fun immediateExitAndMissingDetails() {
+        site.loginExpired = true
+        filtered(3)
+        await { error == PlaybackError.LOGIN }
+        assertNull(point())
+        assertTrue(history().isEmpty())
+        control("更多操作").performClick()
+        click("视频详情")
+        waitFor(hasText("分辨率"))
+        compose.onAllNodesWithText("未知").assertCountEquals(2)
+        control("关闭视频详情").performClick()
+        site.loginExpired = false
+        click("重试")
+        frame("03")
+        ui {
+            toggle()
+            assertTrue(seek(input, 850))
+            move(true)
+            move(false)
+            close()
+        }
+        val saved = point()!!
+        assertEquals("03", saved.videoId)
+        assertEquals(850L, saved.positionMs)
+        assertEquals(PlayIntent.PAUSED, saved.intent)
+        assertEquals("03", history().single().videoId)
+    }
+
+    @Test fun loopWrapUsesSameControllerCommandsAndKeepsPause() {
+        settings = WatchSettings(loop = true, autoHide = false)
+        filtered(7)
+        frame("07")
+        ui { toggle() }
+        val pending = ui { MediaController.Builder(compose.activity, mediaSession!!.token).buildAsync() }
+        val controller = pending.get(10, TimeUnit.SECONDS)
+        try {
+            ui {
+                assertTrue(controller.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM))
+                controller.seekToNextMediaItem()
+            }
+            await { turn?.id == "011" && frame && !wantsPlay }
+            ui { controller.seekToPreviousMediaItem() }
+            await { turn?.id == "07" && frame && !wantsPlay }
+            assertEquals(1L, ui { turn!!.pass })
+            assertEquals(1, history().size)
+        } finally {
+            ui { controller.release() }
+        }
     }
 
     private fun capture(name: String, sheet: Boolean = false) {
@@ -156,7 +519,7 @@ internal class PlaybackTest {
         await { ended && !playing }
         control("下一条").assertIsNotEnabled()
         control("重新播放").performClick()
-        frame("07")
+        frame("011")
         control("返回首页").performClick()
         waitFor(hasTestTag("result-count") and hasText("3"))
         waitFor(hasContentDescription("刚刚播放"))

@@ -21,7 +21,7 @@ class PlaybackQueueTest {
         queue.play()
         assertFalse(queue.ended)
         assertEquals(1L, queue.turn.pass)
-        assertEquals("03", queue.turn.id)
+        assertEquals("01", queue.turn.id)
     }
 
     @Test fun changesApplyAtNaturalEnd() {
@@ -68,5 +68,63 @@ class PlaybackQueueTest {
             assertNull(PlayCount.custom(value))
         }
         for (n in 1..99) assertEquals(PlayCount(n), PlayCount.custom(n.toString()))
+    }
+
+    @Test fun fourModesThreePassesAndRoundBoundary() {
+        val ids = listOf("01", "1", "11")
+        for (shuffle in listOf(false, true)) for (loop in listOf(false, true)) {
+            val q = PlaybackQueue.start(ids, "01", shuffle, loop, random = kotlin.random.Random(9))!!
+            repeat(if (loop) 10 else 1) {
+                val order = q.round.ids
+                assertEquals(ids.toSet(), order.toSet())
+                if (!shuffle) assertEquals(ids, order)
+                for (id in order) for (pass in 1L..3L) {
+                    assertEquals(id, q.turn.id)
+                    assertEquals(pass, q.turn.pass)
+                    assertTrue(q.complete(q.turn, PlayCount()))
+                }
+                assertEquals(!loop, q.ended)
+                if (loop) assertNotEquals(order.last(), q.turn.id)
+            }
+        }
+    }
+
+    @Test fun reorderOnlyTailAndRestoreSamePassUnderLowerLimit() {
+        val ids = (0..19).map { "0$it" }
+        val q = PlaybackQueue.start(ids, "08", true, random = kotlin.random.Random(4))!!
+        assertEquals("08", q.turn.id)
+        assertEquals(0, q.turn.index)
+        q.move(true)
+        q.complete(q.turn, PlayCount())
+        val current = q.turn
+        val prefix = q.round.ids.take(2)
+        q.pause()
+        q.modes(false, true)
+        assertEquals(prefix + ids.filterNot { it in prefix }, q.round.ids)
+        q.modes(true, false)
+        assertEquals(prefix, q.round.ids.take(2))
+        assertSame(current, q.turn)
+        assertFalse(q.wantsPlay)
+        val restored = PlaybackQueue.restore(q.round, current.id, 2, false)!!
+        assertEquals(q.round.ids, restored.round.ids)
+        assertEquals(2L, restored.turn.pass)
+        restored.complete(restored.turn, PlayCount(1))
+        assertEquals(q.round.ids[2], restored.turn.id)
+        assertTrue(q.jump("08"))
+        assertEquals(1L, q.turn.pass)
+        assertFalse(q.wantsPlay)
+        assertFalse(q.jump("8"))
+    }
+
+    @Test fun singleItemLoopAndInfiniteAreSeparate() {
+        val q = PlaybackQueue.start(listOf("1"), "1", true, true)!!
+        repeat(5) { q.complete(q.turn, PlayCount(1)) }
+        assertEquals(1L, q.turn.pass)
+        assertFalse(q.ended)
+        q.modes(false, false)
+        repeat(5) { q.complete(q.turn, PlayCount.unlimited) }
+        assertEquals(6L, q.turn.pass)
+        q.complete(q.turn, PlayCount(1))
+        assertTrue(q.ended)
     }
 }
