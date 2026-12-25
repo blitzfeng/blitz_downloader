@@ -4,7 +4,8 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 至 P1.2 已通过工程验收并归档。P2.1 已完成规划，待独立实施。分期只构建 Debug，最终收尾时再构建 Release。
+- **阶段**　P0.1 至 P1.2 已通过工程验收并归档。P2.1 已集成并通过工程验收，待归档。P2.2 尚未派发。分期只构建 Debug，最终收尾时再构建 Release。
+- **P2.1 基线**　`93f0c11`。实施会话 `01a2ab64-448f-78c3-9b9b-9cea568f439d` 使用独立工作树 `677d/BlitzDownloader` 和分支 `bw/p2-1-video-home`。
 - **P2.1**　[提案](../../openspec/changes/blitzwatch-video-home/proposal.md) · [首页规范](../../openspec/changes/blitzwatch-video-home/specs/blitzwatch-video-home/spec.md) · [设计](../../openspec/changes/blitzwatch-video-home/design.md) · [任务](../../openspec/changes/blitzwatch-video-home/tasks.md)。覆盖 A01、A39、A41、A42 的浏览部分。
 - **P1.2 基线**　`76de90b`。实施会话 `01a2ab3f-5cc8-7462-a2a5-d83bd9604eeb` 使用独立工作树 `b5d1/BlitzDownloader` 和分支 `bw/p1-2-local-library`。
 - **P1.2**　[提案](../../openspec/changes/archive/2026-12-25-blitzwatch-local-video-library/proposal.md) · [本机库规范](../../openspec/changes/archive/2026-12-25-blitzwatch-local-video-library/specs/blitzwatch-local-video-library/spec.md) · [连接规范调整](../../openspec/changes/archive/2026-12-25-blitzwatch-local-video-library/specs/blitzwatch-openlist-connection/spec.md) · [技术设计](../../openspec/changes/archive/2026-12-25-blitzwatch-local-video-library/design.md) · [任务](../../openspec/changes/archive/2026-12-25-blitzwatch-local-video-library/tasks.md)。覆盖 A17、A41、A42 的资料部分。
@@ -29,7 +30,7 @@
 | P0.3 | 旋转、按键、样片验证 | 已归档 | `blitzwatch-vehicle-playback-probe` | `01a2a7a0` / `bw/p0-3-vehicle-playback` | `93b6ba3` · [工程验收](verification/p0.3/README.md) |
 | P1.1 | OpenList 手动配置 | 已归档 | `blitzwatch-openlist-connection` | `01a2a7cb` / `bw/p1-1-openlist` | `71138a6` · [工程验收](verification/p1.1/README.md) |
 | P1.2 | Room 视频库 | 已归档 | `blitzwatch-local-video-library` | `01a2ab3f` / `bw/p1-2-local-library` | `db3c650` · [工程验收](verification/p1.2/README.md) |
-| P2.1 | 双端首页 | 待派发 | `blitzwatch-video-home` | — | — |
+| P2.1 | 双端首页 | 已集成 | `blitzwatch-video-home` | `01a2ab64` / `bw/p2-1-video-home` | `b7d59b4` · [工程验收](verification/p2.1/README.md) |
 | P2.2 | 筛选、搜索与排序 | 待规划 | — | — | — |
 | P3.1 | 取流与重复播放 | 待规划 | — | — | — |
 | P3.2 | 播放交互与媒体键 | 待规划 | — | — | — |
@@ -74,3 +75,5 @@
 | P1.2 派发 | `76de90b` 派发 16 项任务，验证首次建库、版本检查、差量写入和回滚 | 主会话复核三档规模、离线重开和双端状态，保留真实部署待测项 |
 | P1.2 验收 | `db3c650` 快进集成。16/16 项任务完成，58 项 JVM、24 项设备测试和两阶段跨进程恢复通过，详见[验收报告与截图](verification/p1.2/README.md) | P2.1 接入视频卡片和封面 |
 | P1.2 归档 | `6e58476` 同步[本机视频库](../../openspec/specs/blitzwatch-local-video-library/spec.md)及[连接规范](../../openspec/specs/blitzwatch-openlist-connection/spec.md) | P2.1 启用下载器对应签名，保留独立包名 |
+| P2.1 派发 | `93f0c11` 派发 15 项任务，使用专用模拟器、合成资料及回环站点 | 主会话复核日夜布局、真实取图、断网复用、刷新锚点与大库分页 |
+| P2.1 验收 | `b7d59b4` 快进集成。15/15 项任务、61 项 JVM、34 项设备测试与两阶段离线恢复通过，见[报告和双端日夜截图](verification/p2.1/README.md) | P2.2 接入筛选、搜索与排序。真实站点及实车待测 |

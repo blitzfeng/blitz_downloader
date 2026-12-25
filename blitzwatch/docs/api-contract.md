@@ -16,6 +16,12 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 
 [资源读取](../src/main/java/com/blitzfeng/blitzwatch/data/connection/CloudMediaResolver.kt)只允许公开标记和索引。标记单独限制在 16 MiB，索引按已验证的声明长度接收并遵循 v1 的 16 MiB 约束。P1.2 通过内存一次性交接已验证索引，测试未保存时不提交。显式重测连接仍会读取完整索引，日常更新则先检查标记。
 
+## P2.1 首页与封面
+
+- [首页查询](../src/main/java/com/blitzfeng/blitzwatch/data/library/HomeWindow.kt)以作用域、库标识、发布版本与资料摘要等确认同一批结果。当前只查询全部有效作品，按下载时间和字符串作品 ID 降序，每页 48 条，窗口最多三页。按作品 ID 恢复位置，缺失时限制到有效索引范围。
+- [封面读取](../src/main/java/com/blitzfeng/blitzwatch/data/connection/OpenListApi.kt)走独立入口，从当前库作品的 `cover` 引用按 v1 校验路径和图片后缀，只读同源资源。校验字节大小和 SHA-256 后解码。单张源文件超过 4 MiB 或当前系统无法解码时使用占位。该限制独立于 v1 索引上限。
+- [封面缓存](../src/main/java/com/blitzfeng/blitzwatch/data/library/CoverLoader.kt)按站点、账号、库、类型、内容摘要和字节数复用，独立使用 Coil 磁盘目录。缓存命中不要求重新取址。封面失败不改变已提交的库状态。
+
 ## P1.2 本机视频库
 
 [MediaLibraryRepository](../src/main/java/com/blitzfeng/blitzwatch/data/library/MediaLibraryRepository.kt) 管理连接激活、手动更新、持久化恢复及新增提示。先观察当前库，随后检查更新。未建库的数量为空，已提交空库的数量为零。仅对当前作用域消费一次新增提示，切库后不沿用旧数量。
