@@ -1,3 +1,5 @@
+import com.android.build.api.dsl.ApplicationExtension
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -8,6 +10,10 @@ plugins {
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
+
+// 仅在 Gradle 配置时复用下载器已解析的签名，保留两个应用独立的包名和产物。
+evaluationDependsOn(":app")
+val downloaderSigning = project(":app").extensions.getByType<ApplicationExtension>().signingConfigs
 
 android {
     namespace = "com.blitzfeng.blitzwatch"
@@ -25,8 +31,17 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        getByName("debug") { initWith(downloaderSigning.getByName("debug")) }
+        create("release") { initWith(downloaderSigning.getByName("release")) }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
