@@ -4,7 +4,8 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 至 P3.3 已通过工程验收并归档。P4 已完成方案设计，待派发。分期只构建 Debug，最终收尾时再构建 Release。
+- **阶段**　P0.1 至 P3.3 已通过工程验收并归档。P4 已集成并通过工程验收，待归档。P5 尚未派发。分期只构建 Debug，最终收尾时再构建 Release。
+- **P4 基线**　`293c9cb`。实施会话 `01a2ac4f-4905-7742-a866-9ea7366ab9fd` 使用独立工作树 `420f/BlitzDownloader` 和分支 `bw/p4-playback-cache`。
 - **P4**　[提案](../../openspec/changes/blitzwatch-playback-cache/proposal.md) · [缓存与弱网规范](../../openspec/changes/blitzwatch-playback-cache/specs/blitzwatch-playback-cache/spec.md) · [设计](../../openspec/changes/blitzwatch-playback-cache/design.md) · [任务](../../openspec/changes/blitzwatch-playback-cache/tasks.md)。覆盖 A12、A26–A29、A32、A33 的缓存部分，补充 A31、A43 回归。
 - **P3.3 基线**　`13ae6d5`。实施会话 `01a2ac18-92a5-7b83-9077-f35ae37b92fa` 使用独立工作树 `34fb/BlitzDownloader` 和分支 `bw/p3-3-queue-history-resume`。
 - **P3.3**　[提案](../../openspec/changes/archive/2026-12-25-blitzwatch-queue-history-resume/proposal.md) · [播放队列与续播规范](../../openspec/changes/archive/2026-12-25-blitzwatch-queue-history-resume/specs/blitzwatch-queue-history-resume/spec.md) · [设计](../../openspec/changes/archive/2026-12-25-blitzwatch-queue-history-resume/design.md) · [任务](../../openspec/changes/archive/2026-12-25-blitzwatch-queue-history-resume/tasks.md)。覆盖 A03、A11、A19、A20、A22、A23、A31、A37–A39、A43 的本机部分。
@@ -44,7 +45,7 @@
 | P3.1 | 取流与重复播放 | 已归档 | `blitzwatch-video-playback` | `01a2abbe` / `bw/p3-1-video-playback` | `60663b7` · [工程验收](verification/p3.1/README.md) |
 | P3.2 | 播放交互与媒体键 | 已归档 | `blitzwatch-playback-controls` | `01a2abe5` / `bw/p3-2-playback-controls` | `5d63ef2` · [工程验收](verification/p3.2/README.md) |
 | P3.3 | 队列、历史与续播 | 已归档 | `blitzwatch-queue-history-resume` | `01a2ac18` / `bw/p3-3-queue-history-resume` | `d05ec8e` · [工程验收](verification/p3.3/README.md) |
-| P4 | 缓存、预取与弱网 | 待派发 | `blitzwatch-playback-cache` | — | — |
+| P4 | 缓存、预取与弱网 | 已集成 | `blitzwatch-playback-cache` | `01a2ac4f` / `bw/p4-playback-cache` | `b240423` · [工程验收](verification/p4/README.md) |
 | P5 | 本机自建列表 | 待规划 | — | — | — |
 | P6.1 | 离线任务 | 待规划 | — | — | — |
 | P6.2 | 离线管理与空间 | 待规划 | — | — | — |
@@ -61,7 +62,7 @@
 | 手机和模拟器 | 日夜截图、布局切换、样片与媒体会话、下载器兼容 | Android 14 模拟器已验证前台按键和控制器。全局分发未送达，实体手机未测 | P0.1、P0.3、P3.2、P8.3 |
 | 2020 款汉 EV · DiLink 3.0 | Android 版本、窗口 dp 和密度、物理旋转、横屏回退、按键来源与去重 | 待实车 | P0.3、P3.2、P8.3 |
 | OpenList 与索引 | 可读库、实际体积、3,000 / 5,000 / 10,000 条下的导入、筛选和断网重启 | 三档合成数据建库、重开、组合筛选、排序和全量 ID 核对通过。飞行模式重启可恢复授权范围与有效空库。真实站点和车机性能待测 | P1.1、P1.2、P2.2 |
-| 播放与存储 | 复播流量、预加载、热点切换、断网顺序、完整离线与空间保护 | P3.1 已验证在线重播复用播放器和取址。缓存字节复用及存储专项待测 | P4、P6、P8.3 |
+| 播放与存储 | 复播流量、预加载、热点切换、断网顺序、完整离线与空间保护 | P4 已验证合成站点三遍复用、8/24 MB 预加载、断网选片、清理与空间保护。真实热点切换和独立离线副本待验证 | P4、P6、P8.3 |
 | 独立服务和配对 | 幂等、冲突、回收站、备份恢复、跨端观看点隔离、热点扫码 | 未执行 | P7、P8 |
 
 ## 交接日志
@@ -99,3 +100,5 @@
 | P3.3 派发 | `13ae6d5` 派发 19 项任务，限定合成视频与专用模拟器 | 主会话复核迁移、轮序、观看判定和恢复清理 |
 | P3.3 验收 | `d05ec8e` 快进集成。19/19 项任务、东看看及公共模块 87 项 JVM、下载器 420 项 JVM、74 项模拟器测试通过。跨进程恢复原轮序和第 2 遍 520 ms 暂停位置，详见[报告与截图](verification/p3.3/README.md) | 待归档。真实测试库、实体手机和 DiLink 路由待验证，下一阶段 P4 处理缓存、预取和弱网 |
 | P3.3 归档 | `53f4f2c` 同步[播放队列、历史与续播规范](../../openspec/specs/blitzwatch-queue-history-resume/spec.md) | 已归档，P4 保留本机观看与轮序决策 |
+| P4 派发 | `293c9cb` 派发 19 项任务，仅使用合成站点与专用模拟器 | 主会话核对逐遍流量、下一条交接、空间保护、断网选片和清理 |
+| P4 验收 | `b240423` 快进集成。19/19 项任务、93 项 JVM、89 项模拟器测试通过。主分支合成样片三遍新增网络媒体字节 14,584 / 0 / 0，详见[报告与截图](verification/p4/README.md) | 待归档。真实热点与实车待测，下一阶段 P5 本机自建列表 |
