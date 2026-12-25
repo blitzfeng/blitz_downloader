@@ -270,7 +270,8 @@ private fun Feedback(session: PlaybackSession, writeFailed: Boolean, login: () -
                     } else if (session.next) TextButton({ session.move(true) }) { Text("跳过", color = Color.White) }
                 }
                 if (problem == PlaybackError.OFFLINE && session.offlineIds.isEmpty()) {
-                    Text("本库暂无已离线视频", style = MaterialTheme.typography.bodySmall)
+                    Text(if (session.checkingCopies) "正在检查离线视频" else "本库暂无已离线视频",
+                        style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

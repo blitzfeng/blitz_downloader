@@ -82,7 +82,7 @@ internal fun OfflineHost(
             title = { Text(if (removing) "移除 1 条离线视频？" else "取消下载？") },
             text = { Text(if (removing) "将移除本机副本（${capacity(copy?.asset?.size)}）及更新任务。保留列表、网盘原件和其他设备的副本。再次手动下载前，不会自动下载此视频。"
                 else "将清除这条任务及已下载的 ${capacity(task?.written)}，保留已有完整副本。") },
-            confirmButton = { TextButton({ send(action) }) { Text(if (removing) "确认移除" else "确认取消") } },
+            confirmButton = { TextButton({ send(action) }) { Text(if (removing) "确认移除" else "确认取消", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton({ confirm = null }) { Text("返回") } })
     }
 }

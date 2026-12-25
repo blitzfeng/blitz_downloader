@@ -48,6 +48,7 @@ internal interface OfflineDao {
     @Query("SELECT * FROM download_tasks WHERE localId=:id AND videoId=:video") suspend fun task(id: String, video: String): DownloadTask?
     @Upsert suspend fun save(task: DownloadTask)
     @Delete suspend fun drop(task: DownloadTask)
+    @Query("SELECT videoId FROM offline_files WHERE localId=:id ORDER BY rowid") suspend fun fileIds(id: String): List<String>
     @Query("SELECT * FROM offline_files WHERE localId=:id") suspend fun files(id: String): List<OfflineFile>
     @Query("SELECT * FROM offline_files WHERE localId=:id AND videoId=:video") suspend fun file(id: String, video: String): OfflineFile?
     @Upsert suspend fun publish(file: OfflineFile)
