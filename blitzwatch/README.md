@@ -17,7 +17,7 @@
 
 ## 实施入口
 
-[P3.1 正式视频播放](../openspec/changes/blitzwatch-video-playback/proposal.md)的[验收报告与截图](docs/verification/p3.1/README.md)记录双端点播、循环与前后台恢复。在线播放会复用有效取流地址，重复播放仍可能消耗流量。
+[P3.1 正式视频播放](../openspec/changes/archive/2026-12-25-blitzwatch-video-playback/proposal.md)的[验收报告与截图](docs/verification/p3.1/README.md)记录双端点播、循环与前后台恢复。在线播放会复用有效取流地址，重复播放仍可能消耗流量。
 
 [P2.2 筛选、搜索与排序](../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/proposal.md)的[验收报告与截图](docs/verification/p2.2/README.md)记录双端筛选、已看隔离、升级和离线结果核对。正式播放尚未写入观看记录，新库的“已看”结果为空。
 

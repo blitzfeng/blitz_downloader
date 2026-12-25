@@ -23,4 +23,4 @@ P2.2 已能在本机筛选并取得完整有序 ID，但视频卡片无法点播
 
 ## Impact
 
-涉及 `:blitzwatch` 取址与媒体数据源、播放控制、导航、双端界面、DataStore、Debug 测试和样式规范。保持下载器、Room v2、网盘 v1 与签名配置兼容。按[实施计划](../../../blitzwatch/docs/implementation-plan.md)验收 A03–A05、A18、A32 的在线基础部分，阶段只构建 Debug。
+涉及 `:blitzwatch` 取址与媒体数据源、播放控制、导航、双端界面、DataStore、Debug 测试和样式规范。保持下载器、Room v2、网盘 v1 与签名配置兼容。按[实施计划](../../../../blitzwatch/docs/implementation-plan.md)验收 A03–A05、A18、A32 的在线基础部分，阶段只构建 Debug。

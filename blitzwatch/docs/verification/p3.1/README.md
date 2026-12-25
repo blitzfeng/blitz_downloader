@@ -1,8 +1,8 @@
 # 东看看 P3.1 · 正式视频播放验收
 
-[进度](../../progress.md) · [播放基准](../../ui.md#play) · [播放规范](../../../../openspec/changes/blitzwatch-video-playback/specs/blitzwatch-video-playback/spec.md) · [实施证据与命令](../../../../openspec/changes/blitzwatch-video-playback/verification.md)
+[进度](../../progress.md) · [播放基准](../../ui.md#play) · [播放规范](../../../../openspec/changes/archive/2026-12-25-blitzwatch-video-playback/specs/blitzwatch-video-playback/spec.md) · [实施证据与命令](../../../../openspec/changes/archive/2026-12-25-blitzwatch-video-playback/verification.md)
 
-2026-12-25。独立会话从 `6f0d32e` 在 `0eba/BlitzDownloader` 工作树实施，分支 `bw/p3-1-video-playback` 交付 `60663b7`。主会话复核后快进集成到本地 `master`。P3.1 工程验收通过，待归档。
+2026-12-25。独立会话从 `6f0d32e` 在 `0eba/BlitzDownloader` 工作树实施，分支 `bw/p3-1-video-playback` 交付 `60663b7`。主会话复核后快进集成到本地 `master`。P3.1 工程验收通过，已于 2026-12-25 归档。
 
 ## 主会话复核
 
