@@ -28,7 +28,7 @@
 | [P2.2](../../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/proposal.md) | 作者、标签、关键词、网盘标志、已看与排序，车机侧栏和手机弹层，生成有序结果 | P2.1 | A02、A34、A39、A43，先用测试记录验证已看筛选 |
 | [P3.1](../../openspec/changes/archive/2026-12-25-blitzwatch-video-playback/proposal.md) | 正式 Media3 取流、点播、手动上下条、全局遍数、失败与前后台处理 | P2.2 | A03–A05、A18、A32，点播直达，签名失效可恢复 |
 | [P3.2](../../openspec/changes/archive/2026-12-25-blitzwatch-playback-controls/proposal.md) | 播放页控件、左右定位、上下切片、完整与填充、焦点和统一媒体键分发 | P3.1 | A14、A15、A21、A24、A34，音频中断和常亮 |
-| P3.3 | 队列快照、随机、列表循环、首页与临时队列续播、历史和详情 | P3.2 | A03、A11、A19、A20、A22、A23、A31、A37–A39、A43 的本机部分 |
+| [P3.3](../../openspec/changes/blitzwatch-queue-history-resume/proposal.md) | 队列快照、随机、列表循环、首页与临时队列续播、历史和详情 | P3.2 | A03、A11、A19、A20、A22、A23、A31、A37–A39、A43 的本机部分 |
 | P4 | Media3 共用缓存、下一条完整预加载、弱网调度、断网候选与安全清理 | P3.3 | A12、A26–A29、A32、A33，先测缓存，离线混合队列在 P6 回归 |
 | P5 | 本机自建列表、快加与撤销、整表观看点、失效引用、待同步操作和本机删除状态 | P3.3 | A06、A07、A16、A30、A35–A38，服务确认前不启动回收站倒计时 |
 | P6.1 | 手动下载、缓存复用、校验替换、断点恢复、按列表自动离线及手动排除 | P4，自动离线接入依赖 P5 | A08–A10、A13、A16、A25、A27–A29、A33 |
