@@ -16,6 +16,12 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 
 [资源读取](../src/main/java/com/blitzfeng/blitzwatch/data/connection/CloudMediaResolver.kt)只允许公开标记和索引。标记单独限制在 16 MiB，索引按已验证的声明长度接收并遵循 v1 的 16 MiB 约束。P1.2 通过内存一次性交接已验证索引，测试未保存时不提交。显式重测连接仍会读取完整索引，日常更新则先检查标记。
 
+## P3.2 交互、会话与音频
+
+- [手势处理](../src/main/java/com/blitzfeng/blitzwatch/ui/PlaybackInput.kt)在按下时记录当前播放实例、遍次和位置。方向锁定后，画面横滑按相对位移计算，进度条按绝对位置计算。横滑一屏取片长与 120 秒中较短者。只在有效操作完成时提交一次，手势取消、换遍、换片、退后台或原播放器释放后丢弃旧操作。
+- [前台媒体会话](../src/main/java/com/blitzfeng/blitzwatch/playback/PlaybackMedia.kt)仅提供相邻切换和必要的匿名只读状态。接收原始按键时按设备、键值和按下时间区分独立输入。控制器可直接发送上一项和下一项，两条路径均委托当前播放会话决策。关闭方控不影响触控。
+- [音频焦点](../src/main/java/com/blitzfeng/blitzwatch/playback/PlaybackFocus.kt)集中处理降音、中断与恢复。只有仍有效的焦点申请能影响播放。手动暂停、切换作品或切后台都能阻止中断结束后错误恢复。永久失焦、申请失败或音频输出断开后不自动抢回。
+
 ## P3.1 在线播放
 
 - [播放会话](../src/main/java/com/blitzfeng/blitzwatch/playback/PlaybackSession.kt)从点击时的授权范围、库版本和已应用查询获得完整有序 ID，交给[队列](../src/main/java/com/blitzfeng/blitzwatch/playback/PlaybackQueue.kt)按点击项定位。每遍结束只决策一次，手动切片跳过剩余遍数。退出释放播放器和会话，当前阶段不写观看历史。
