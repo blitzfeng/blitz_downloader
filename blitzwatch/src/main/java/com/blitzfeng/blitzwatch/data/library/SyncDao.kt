@@ -6,7 +6,11 @@ import kotlinx.coroutines.flow.Flow
 // 空间首次绑定后不可替换，切回原授权才可继续。只有成功应用整页才推进 cursor。
 @Entity
 internal data class SyncPosition(@PrimaryKey val localId: String, val space: String, val generation: String,
-    val cursor: Long, val success: Long? = null, val backup: String = "", val isolated: Boolean = false)
+    val cursor: Long, val success: Long? = null, val backup: String = "", val isolated: Boolean = false,
+    val bindingRevision: Long = 0)
+
+// 仅在隔离切换时重建弹层，不因普通拉取、备份状态变化丢失草稿。
+internal data class ListBinding(val isolated: Boolean = false, val bindingRevision: Long = 0)
 
 @Entity(primaryKeys = ["localId", "playlistId"])
 internal data class ConfirmedList(val localId: String, val playlistId: String, val version: Long,
@@ -18,7 +22,8 @@ internal data class ConfirmedItem(val localId: String, val playlistId: String, v
 
 // 业务载荷直接使用不可变的 P5 参数行。冻结后绝不再调整基础或成员。
 @Entity(foreignKeys = [ForeignKey(PendingEdit::class, ["operationId"], ["operationId"], onDelete = ForeignKey.CASCADE)])
-internal data class Submission(@PrimaryKey val operationId: String, val generation: String, val problem: String? = null)
+internal data class Submission(@PrimaryKey val operationId: String, val generation: String, val problem: String? = null,
+    val basisEpoch: Long? = null)
 
 @Entity(indices = [Index("localId", "sequence")])
 internal data class SyncRecord(@PrimaryKey(autoGenerate = true) val sequence: Long = 0, val localId: String,
@@ -28,6 +33,10 @@ internal data class SyncRecord(@PrimaryKey(autoGenerate = true) val sequence: Lo
 internal interface SyncDao {
     @Query("SELECT * FROM SyncPosition WHERE localId=:id") suspend fun position(id: String): SyncPosition?
     @Query("SELECT * FROM SyncPosition WHERE localId=:id") fun observe(id: String): Flow<SyncPosition?>
+    @Query("SELECT isolated, bindingRevision FROM SyncPosition WHERE localId=:id")
+    fun binding(id: String): Flow<ListBinding?>
+    @Query("UPDATE playlists SET revision=revision+1 WHERE localId=:id")
+    suspend fun invalidatePreviews(id: String)
     @Upsert suspend fun write(value: SyncPosition)
     @Query("SELECT * FROM ConfirmedList WHERE localId=:id") suspend fun lists(id: String): List<ConfirmedList>
     @Query("SELECT * FROM ConfirmedList WHERE localId=:id AND playlistId=:list")
@@ -53,7 +62,9 @@ internal interface SyncDao {
     @Query("UPDATE sync_operations SET baseVersion=:version WHERE operationId=:op")
     suspend fun advance(op: String, version: Long)
     @Query("SELECT max(sequence) FROM sync_operations WHERE localId=:id") fun latest(id: String): Flow<Long?>
-    @Query("SELECT * FROM SyncRecord WHERE localId=:id ORDER BY sequence DESC LIMIT 30")
+    @Query("""SELECT * FROM SyncRecord WHERE localId=:id
+        AND NOT EXISTS (SELECT 1 FROM SyncPosition WHERE localId=:id AND isolated=1)
+        ORDER BY sequence DESC LIMIT 30""")
     fun history(id: String): Flow<List<SyncRecord>>
     @Insert suspend fun log(record: SyncRecord)
     @Query("DELETE FROM SyncRecord WHERE localId=:id AND sequence NOT IN (SELECT sequence FROM SyncRecord WHERE localId=:id ORDER BY sequence DESC LIMIT 30)")

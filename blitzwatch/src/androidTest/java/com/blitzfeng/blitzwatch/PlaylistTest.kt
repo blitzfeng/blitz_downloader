@@ -1,12 +1,66 @@
 package com.blitzfeng.blitzwatch
 
 import com.blitzfeng.blitzwatch.data.library.*
+import androidx.room.withTransaction
+import com.blitzfeng.blitzwatch.data.connection.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 internal class PlaylistTest {
+    @Test fun pageValidationIsAtomicAndRollbackNeedsReview() = runBlocking {
+        LibraryFixture().use { f ->
+            val rev = f.apply(Sample(2)).library.revision
+            val id = rev.localId
+            val db = f.db
+            val dao = db.sync()
+            val local = db.playlists()
+            val key = java.util.UUID.randomUUID().toString()
+            val live = RemoteList(key, 5, "合成", 1, 1, null, null, listOf(RemoteMember("00", key)))
+            suspend fun page(cursor: Long, row: RemoteList, second: RemoteList? = null, snapshot: Boolean = false) {
+                db.withTransaction {
+                    val events = listOfNotNull(row, second).map { Event(it.id, it.version, it) }
+                    SyncProjection(db, id).apply(PlaylistAccess("family", "g", cursor, true, ""),
+                        Page(cursor, false, events), snapshot, dao.position(id))
+                }
+            }
+            suspend fun state() = listOf(dao.position(id), local.find(id, key), dao.confirmed(id, key), dao.members(id, key))
+            suspend fun reject(cursor: Long, row: RemoteList, second: RemoteList? = null, snapshot: Boolean = false) {
+                val before = state()
+                assertTrue(runCatching { page(cursor, row, second, snapshot) }.exceptionOrNull() is SyncFailure)
+                assertEquals(before, state())
+            }
+            page(5, live, snapshot = true)
+            local.write(local.find(id, key)!!.copy(autoOffline = true, recent = true))
+            val edit = live.copy(version = 6, name = "编辑")
+            val now = System.currentTimeMillis()
+            reject(6, edit.copy(epoch = 2))
+            reject(6, live.copy(version = 6, deleted = now))
+            reject(7, live.copy(version = 6, deleted = now, epoch = 2), live.copy(version = 7, epoch = 3))
+            reject(5, live.copy(name = "篡改"), snapshot = true)
+            reject(5, edit, snapshot = true)
+            reject(5, live.copy(id = java.util.UUID.randomUUID().toString()), snapshot = true)
+            page(6, edit)
+            reject(6, edit)
+            reject(7, edit)
+            assertTrue(local.find(id, key)!!.let { it.autoOffline && it.recent })
+            val deleted = edit.copy(version = 7, epoch = 2, deleted = now)
+            page(7, deleted)
+            assertTrue(local.find(id, key)!!.let { !it.autoOffline && !it.recent })
+            val restored = deleted.copy(version = 8, deleted = null)
+            reject(8, deleted.copy(version = 8))
+            reject(8, restored.copy(members = emptyList()))
+            page(8, restored)
+            val repo = PlaylistRepository({ db }, rev, 0) { LibraryState(demo, revision = rev) }
+            repo.rename(key, local.find(id, key)!!.revision, "本机修改")
+            page(5, live, snapshot = true)
+            assertEquals(5L, dao.position(id)!!.cursor)
+            assertEquals("本机修改", local.find(id, key)!!.name)
+            assertEquals("REVIEW", dao.frozen(local.pending(id).single().operationId)!!.problem)
+        }
+    }
+
     @Test fun completeResultsTransactionsIsolationAndReplay() = runBlocking {
         LibraryFixture().use { f ->
             val rev = f.apply(Sample(10000)).library.revision

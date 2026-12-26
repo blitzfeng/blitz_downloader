@@ -142,12 +142,18 @@ internal fun OfflineScreen(
                 Page.TASKS -> Tasks(repo, access, state, covers, run)
                 Page.MANAGE -> Manage(repo, access, state, cards, covers, run)
                 Page.ADD, Page.AUTO -> key(page) {
-                    val lists by produceState<List<Playlist>?>(null) {
-                        runCatching { repo.lists(access) }.onSuccess { value = it }.onFailure { feedback = "读取列表失败" }
-                    }
-                    lists?.let {
-                        if (page == Page.ADD) Add(repo, access, it, covers, run)
-                        else Auto(repo, access, it, run)
+                    val observed by remember { repo.binding(access) }.collectAsState(initial = null)
+                    val binding = observed ?: ListBinding()
+                    if (page == Page.AUTO && binding.isolated) {
+                        LaunchedEffect(Unit) { page = Page.TASKS }
+                    } else key(binding) {
+                        val lists by produceState<List<Playlist>?>(null) {
+                            runCatching { repo.lists(access) }.onSuccess { value = it }.onFailure { feedback = "读取列表失败" }
+                        }
+                        lists?.let {
+                            if (page == Page.ADD) Add(repo, access, it, covers, run)
+                            else Auto(repo, access, it, run)
+                        }
                     }
                 }
             }

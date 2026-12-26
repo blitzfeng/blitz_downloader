@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 7,
-    "identityHash": "22ca6499f7cec83efda58cfef9547344",
+    "identityHash": "75f5315085280bff214eefde18bdffb9",
     "entities": [
       {
         "tableName": "libraries",
@@ -1139,7 +1139,7 @@
       },
       {
         "tableName": "SyncPosition",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`localId` TEXT NOT NULL, `space` TEXT NOT NULL, `generation` TEXT NOT NULL, `cursor` INTEGER NOT NULL, `success` INTEGER, `backup` TEXT NOT NULL, `isolated` INTEGER NOT NULL, PRIMARY KEY(`localId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`localId` TEXT NOT NULL, `space` TEXT NOT NULL, `generation` TEXT NOT NULL, `cursor` INTEGER NOT NULL, `success` INTEGER, `backup` TEXT NOT NULL, `isolated` INTEGER NOT NULL, `bindingRevision` INTEGER NOT NULL, PRIMARY KEY(`localId`))",
         "fields": [
           {
             "fieldPath": "localId",
@@ -1180,6 +1180,12 @@
           {
             "fieldPath": "isolated",
             "columnName": "isolated",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bindingRevision",
+            "columnName": "bindingRevision",
             "affinity": "INTEGER",
             "notNull": true
           }
@@ -1304,7 +1310,7 @@
       },
       {
         "tableName": "Submission",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`operationId` TEXT NOT NULL, `generation` TEXT NOT NULL, `problem` TEXT, PRIMARY KEY(`operationId`), FOREIGN KEY(`operationId`) REFERENCES `sync_operations`(`operationId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`operationId` TEXT NOT NULL, `generation` TEXT NOT NULL, `problem` TEXT, `basisEpoch` INTEGER, PRIMARY KEY(`operationId`), FOREIGN KEY(`operationId`) REFERENCES `sync_operations`(`operationId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "operationId",
@@ -1322,6 +1328,12 @@
             "fieldPath": "problem",
             "columnName": "problem",
             "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "basisEpoch",
+            "columnName": "basisEpoch",
+            "affinity": "INTEGER",
             "notNull": false
           }
         ],
@@ -1594,7 +1606,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '22ca6499f7cec83efda58cfef9547344')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '75f5315085280bff214eefde18bdffb9')"
     ]
   }
 }

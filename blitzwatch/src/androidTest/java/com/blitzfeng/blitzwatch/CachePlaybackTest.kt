@@ -147,6 +147,33 @@ internal class CachePlaybackTest {
         android.util.Log.i("WatchP4", text)
     }
 
+    @Test fun isolationDropsOfflineDrafts() {
+        render(listOf(0, 16000, 17000), null, pictures = true)
+        network = Route.NONE
+        val lists = library.playlists(revision, library.state.value.session)
+        val key = runBlocking { lists.create("隔离来源", listOf("01")) }
+        val isolated = SyncPosition(revision.localId, "family", "g", 0, isolated = true, bindingRevision = 1)
+        compose.onNodeWithTag("navigation-Offline").performClick()
+        click("添加视频")
+        click("来源 · 全部短视频 ▾")
+        click("隔离来源")
+        click("全选")
+        compose.waitUntilExactlyOneExists(hasText("下载 1 条", substring = true), 5000)
+        runBlocking { fixture.db.sync().write(isolated) }
+        compose.waitUntilExactlyOneExists(hasText("来源 · 全部短视频 ▾"), 5000)
+        compose.onAllNodesWithText("隔离来源", substring = true).assertCountEquals(0)
+        compose.onNodeWithContentDescription("返回离线页").performClick()
+        runBlocking { fixture.db.sync().write(isolated.copy(isolated = false)) }
+        click("下载任务")
+        click("自动离线")
+        click("隔离来源")
+        runBlocking { fixture.db.sync().write(isolated.copy(bindingRevision = 2)) }
+        compose.waitUntilExactlyOneExists(hasText("下载任务"), 5000)
+        compose.onAllNodesWithText("隔离来源").assertCountEquals(0)
+        assertFalse(runBlocking { fixture.db.playlists().find(revision.localId, key)!!.autoOffline })
+        assertTrue(repository.state.value.tasks.isEmpty())
+    }
+
     @Test fun threePassesOfflineReopenClearAndRetry() {
         render(listOf(0))
         click("短片0")

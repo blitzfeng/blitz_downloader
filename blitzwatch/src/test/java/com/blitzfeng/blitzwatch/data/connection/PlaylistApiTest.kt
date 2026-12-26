@@ -98,4 +98,27 @@ internal class PlaylistApiTest : LocalSite() {
             assertTrue(runCatching { endpoint.changes(a, 8) }.exceptionOrNull() is SyncFailure)
         }
     }
+
+    @Test fun snapshotRejectsImpossibleDeletionCyclesWithoutOverflow() = runBlocking {
+        val access = PlaylistAccess("family", sample(0).string("generation"), 0, true, "")
+        suspend fun cycle(version: Long, epoch: Long, deleted: Long?): Boolean {
+            val data = sample(11).deepCopy()
+            data.getAsJsonArray("playlists").first().asJsonObject.apply {
+                addProperty("version", version)
+                addProperty("deletionEpoch", epoch)
+                addProperty("deletedAt", deleted)
+            }
+            server.enqueue(reply(data.toString()))
+            return runCatching { endpoint.snapshot(access) }.isSuccess
+        }
+        assertFalse(cycle(2, 1, null))
+        assertFalse(cycle(3, 2, 1))
+        assertFalse(cycle(3, 0, 1))
+        assertFalse(cycle(Long.MAX_VALUE, Long.MAX_VALUE, null))
+        assertFalse(cycle(Long.MAX_VALUE, Long.MAX_VALUE / 2 + 1, 1))
+        assertTrue(cycle(Long.MAX_VALUE, Long.MAX_VALUE / 2, null))
+        assertTrue(cycle(Long.MAX_VALUE, Long.MAX_VALUE / 2, 1))
+        assertTrue(cycle(2, 1, 1))
+        assertTrue(cycle(3, 1, null))
+    }
 }

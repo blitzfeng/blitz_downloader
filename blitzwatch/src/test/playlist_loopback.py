@@ -27,6 +27,10 @@ try:
         protocol_version = "HTTP/1.1"
 
         def dispatch(self):
+            if self.path in ("/rebind", "/original"):
+                space = "other" if self.path == "/rebind" else "family"
+                case.cfg.grants[10, "demo"] = ("demo/" + space, True)
+                return {"space": space}
             if self.path == "/advance":
                 case.now += DAY
                 return {"now": case.now}

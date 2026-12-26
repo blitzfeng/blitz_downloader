@@ -13,10 +13,10 @@ internal data class PlaylistStart(val origin: Origin, val name: String, val ids:
     val resume get() = point?.takeIf { it.intent != PlayIntent.ENDED && it.videoId == selected }
 }
 internal data class Removal(val localId: String, val list: String, val epoch: Long, val operation: String,
-    val positions: Map<String, Int>)
+    val positions: Map<String, Int>, val binding: Long)
 internal data class QuickAddition(val localId: String, val list: String, val name: String, val video: String,
-    val operation: String?)
-internal data class Assignment(val localId: String, val video: String, val relations: Map<String, String>)
+    val operation: String?, val binding: Long)
+internal data class Assignment(val localId: String, val video: String, val relations: Map<String, String>, val binding: Long)
 
 private fun uuid() = UUID.randomUUID().toString()
 
@@ -31,6 +31,9 @@ internal class PlaylistRepository(
     private fun valid() = state().let {
         !it.loginRequired && it.session == session && it.scope == revision.scope && it.revision == revision
     }
+
+    fun binding() = database().sync().binding(id)
+    private suspend fun bindingRevision() = database().sync().position(id)?.bindingRevision ?: 0L
 
     fun observe() = database().playlists().observe(id)
         .map { if (valid()) it else emptyList() }.distinctUntilChanged()
@@ -83,6 +86,29 @@ internal class PlaylistRepository(
 
     suspend fun create(name: String, videos: List<String> = emptyList(), auto: Boolean = false) =
         transaction { newList(name, videos, auto) }
+
+    // 只替换被拒绝的恢复请求，沿用队列位置。后继编辑仍依赖这次恢复的确认。
+    suspend fun correctRestore(list: String, revision: Long, input: String) = transaction {
+        val row = find(id, list)?.takeIf { it.revision == revision } ?: throw PlaylistConflict()
+        val chain = pending(id).filter { it.playlistId == list }
+        val op = chain.firstOrNull()?.takeIf { it.kind == "restore" } ?: throw PlaylistConflict()
+        val sync = database().sync()
+        val rejected = sync.frozen(op.operationId) ?: throw PlaylistConflict()
+        val base = sync.confirmed(id, list) ?: throw PlaylistConflict()
+        if (rejected.problem != "NAME" || rejected.generation != sync.position(id)?.generation ||
+            base.version != op.baseVersion || base.deletedAt == null || base.deletionEpoch != rejected.basisEpoch)
+            throw PlaylistConflict("删除周期已变化，请重新同步核对")
+        if (System.currentTimeMillis() >= base.deletedAt + 2592000000L)
+            throw PlaylistConflict("已到预计期限，请同步核对")
+        val name = checkedName(input, list)
+        if (name == op.name || sync.lists(id).any { it.deletedAt == null && it.name == name })
+            throw PlaylistConflict("名称已存在，请改名")
+        check(sync.acknowledge(id, op.operationId) == 1)
+        enqueue(op.copy(operationId = uuid(), name = name))
+        val display = if (chain.drop(1).any { it.name != null }) row.name else name
+        write(row.copy(name = display, activeName = row.activeName?.let { display }, revision = revision + 1))
+        SyncProjection(database(), id).project(emptySet())
+    }
 
     // 用户确认后，将当前草稿整体另存，原表回到最后一次服务状态。新身份不会复用失败请求。
     suspend fun preserve(list: String, version: Long, name: String) = transaction {
@@ -201,7 +227,7 @@ internal class PlaylistRepository(
         commit(row, kind, op, changes)
         if (removed.isEmpty()) return null
         writeItems(removed.values.map { it.copy(ordinal = null, relation = op) })
-        return Removal(id, row.playlistId, row.epoch, op, removed.mapValues { it.value.ordinal!! })
+        return Removal(id, row.playlistId, row.epoch, op, removed.mapValues { it.value.ordinal!! }, bindingRevision())
     }
 
     suspend fun save(list: String, version: Long, order: List<String>) = transaction {
@@ -209,7 +235,7 @@ internal class PlaylistRepository(
     }
 
     suspend fun undo(removal: Removal) = transaction {
-        if (removal.localId != id) throw PlaylistConflict()
+        if (removal.localId != id || removal.binding != bindingRevision()) throw PlaylistConflict()
         val row = current(removal.list)
         if (row.epoch != removal.epoch) throw PlaylistConflict()
         val all = items(id, removal.list)
@@ -241,7 +267,7 @@ internal class PlaylistRepository(
     }
 
     private suspend fun PlaylistDao.assignments(video: String) =
-        Assignment(id, video, memberships(id, video).associate { it.playlistId to it.relation })
+        Assignment(id, video, memberships(id, video).associate { it.playlistId to it.relation }, bindingRevision())
 
     suspend fun assignment(video: String) = transaction { assignments(video) }
 
@@ -258,12 +284,13 @@ internal class PlaylistRepository(
 
     suspend fun quick(video: String): QuickAddition? = transaction {
         val target = active(id).singleOrNull { it.recent } ?: return@transaction null
-        QuickAddition(id, target.playlistId, target.name, video, append(target, listOf(video)))
+        QuickAddition(id, target.playlistId, target.name, video, append(target, listOf(video)), bindingRevision())
     }
 
     // 目标为空表示撤销。更改和新建与撤回同事务，重复添加没有撤销资格。
     suspend fun change(receipt: QuickAddition, target: String? = null, create: String? = null, auto: Boolean = false) = transaction {
         if (receipt.localId != id || receipt.operation == null || target == receipt.list) return@transaction
+        if (receipt.binding != bindingRevision()) throw PlaylistConflict()
         val row = current(receipt.list)
         val members = items(id, receipt.list).filter { it.ordinal != null }
         if (members.none { it.videoId == receipt.video && it.relation == receipt.operation }) throw PlaylistConflict()

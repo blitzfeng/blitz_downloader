@@ -96,20 +96,23 @@ internal fun rememberPlaylistHome(
     media: MediaLibraryRepository, revision: HomeRevision, session: Long, covers: CoverLoader,
     filters: HomeFilters, onPlay: ((Selection) -> Unit)?,
 ): PlaylistHome = key(revision, session, filters) {
-    val scope = rememberCoroutineScope()
-    val latest by rememberUpdatedState(onPlay)
-    val home = remember {
-        PlaylistHome(media, media.playlists(revision, session), covers, filters, scope,
-            if (onPlay == null) null else { selection -> latest?.invoke(selection) })
-    }
-    LaunchedEffect(home) {
-        home.store.observe().catch { home.failure = "读取列表失败" }.collect { rows ->
-            home.rows = rows
-            val list = filters.applied.playlist
-            if (list != null && rows.none { it.playlistId == list && !it.deleted }) home.select(null)
+    val binding by remember { media.syncDao().binding(revision.localId) }.collectAsStateWithLifecycle(null)
+    key(binding ?: ListBinding()) {
+        val scope = rememberCoroutineScope()
+        val latest by rememberUpdatedState(onPlay)
+        val home = remember {
+            PlaylistHome(media, media.playlists(revision, session), covers, filters, scope,
+                if (onPlay == null) null else { selection -> latest?.invoke(selection) })
         }
+        LaunchedEffect(home) {
+            home.store.observe().catch { home.failure = "读取列表失败" }.collect { rows ->
+                home.rows = rows
+                val list = filters.applied.playlist
+                if (list != null && rows.none { it.playlistId == list && !it.deleted }) home.select(null)
+            }
+        }
+        home
     }
-    home
 }
 
 @Composable

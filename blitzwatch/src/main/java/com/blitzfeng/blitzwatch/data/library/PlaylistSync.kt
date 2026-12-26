@@ -39,7 +39,11 @@ internal class PlaylistSync(
         val old = sync.position(id)
         if (old != null && old.space != a.space) {
             // 改绑不改变本机数据归属。重开仍隐藏原空间，直到原绑定再次成功拉取。
-            commit { sync.write(old.copy(isolated = true)) }
+            if (!old.isolated) commit {
+                if (sync.position(id) != old) throw SyncFailure(SyncIssue.SPACE)
+                sync.invalidatePreviews(id)
+                sync.write(old.copy(isolated = true, bindingRevision = old.bindingRevision + 1))
+            }
             throw SyncFailure(SyncIssue.SPACE)
         }
         return a
@@ -80,7 +84,7 @@ internal class PlaylistSync(
                 projection.block(op, a, issue)
                 blocked = issue
             } else {
-                if (frozen == null) sync.write(Submission(op.operationId, a.generation))
+                if (frozen == null) sync.write(Submission(op.operationId, a.generation, basisEpoch = row?.deletionEpoch))
                 next = op
             }
         }
@@ -94,6 +98,10 @@ internal class PlaylistSync(
         if (confirmed == null || confirmed.version < receipt.version ||
             receipt.conflict?.let { sync.confirmed(id, it)?.conflictOf != key } == true)
             throw SyncFailure(SyncIssue.RESPONSE)
+        if (op.kind == "delete" && !receipt.applied && receipt.conflict == null &&
+            sync.frozen(op.operationId)?.basisEpoch == confirmed.deletionEpoch - 1) {
+            projection.resetDevice(key)
+        }
         check(sync.acknowledge(id, op.operationId) == 1)
         val chain = local.pending(id).filter { it.playlistId == key }
         var exact = confirmed.version == receipt.version && receipt.conflict == null &&
