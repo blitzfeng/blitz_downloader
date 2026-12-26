@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
@@ -98,6 +101,7 @@
             android:name=".download.DownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <activity android:name=".cloud.PairingActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".cloud.CloudActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".activity.MediaRecoveryActivity" android:exported="false" />
         <activity android:name=".activity.RecoveryAuthorPostsActivity" android:exported="false" />

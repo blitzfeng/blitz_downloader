@@ -7,6 +7,9 @@ import com.blitzfeng.blitzwatch.data.connection.LibraryScope
 import com.blitzfeng.blitzwatch.data.connection.Problem
 import com.blitzfeng.blitzwatch.data.connection.Publication
 import com.blitzfeng.blitzwatch.data.connection.VerifiedConnection
+import com.blitzfeng.core.pairing.Candidate
+import com.blitzfeng.core.pairing.Outcome
+import com.blitzfeng.core.pairing.PairingCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -151,6 +154,27 @@ internal class ConnectionEditor(
                 problem = problem, locked = before.locked || problem == Problem.UNLOCK)
         } else {
             current.value = before.copy(step = if (check == null) Step.IDLE else Step.CHOOSE, problem = problem)
+        }
+    }
+
+    suspend fun pairedLogin(input: Candidate, link: PairingCoordinator): ConnectionCheck =
+        repository.pairedLogin(input, link::beginCommit)
+
+    fun savePair(link: PairingCoordinator, verified: VerifiedConnection, permission: String?, before: ConnectionState) {
+        if (current.value !== before || !before.editable) return
+        current.value = before.copy(step = Step.SAVING)
+        scope.launch {
+            try {
+                verified.save()
+            } catch (e: ConnectionFailure) {
+                current.value = before
+                link.finish(Outcome.STORAGE, e.problem.hint)
+                return@launch
+            }
+            invalidate()
+            current.value = ConnectionState(Step.SAVED, verified.scope, permission = permission)
+            link.finish(Outcome.SAVED)
+            activate(verified.scope, true)
         }
     }
 

@@ -34,6 +34,8 @@ internal class VerifiedConnection(
 internal interface Connections {
     suspend fun restore(): LibraryScope?
     suspend fun login(site: String, username: String, password: String): ConnectionCheck
+    suspend fun pairedLogin(input: com.blitzfeng.core.pairing.Candidate, beginCommit: () -> Boolean): ConnectionCheck =
+        fail(Problem.UNLOCK)
     suspend fun recheck(saved: LibraryScope): ConnectionCheck
 }
 
@@ -116,7 +118,15 @@ internal class CloudConnectionRepository(
         checkSession(api.recheck(original.session))
     }
 
-    private fun checkSession(session: Session): ConnectionCheck = object : ConnectionCheck {
+    override suspend fun pairedLogin(input: com.blitzfeng.core.pairing.Candidate, beginCommit: () -> Boolean): ConnectionCheck {
+        val initial = writes.withLock { generation }
+        return withContext(Dispatchers.IO) {
+            val session = api.login(parseSite(input.site), input.username, input.password)
+            checkSession(session) { initial == generation && beginCommit() }
+        }
+    }
+
+    private fun checkSession(session: Session, canCommit: () -> Boolean = { true }): ConnectionCheck = object : ConnectionCheck {
         override val accountId = session.accountId
         private val resolver = CloudMediaResolver(api, session)
         private var candidates = emptyMap<String, Candidate>()
@@ -136,9 +146,12 @@ internal class CloudConnectionRepository(
                     // 写入成功和代次更替必须成对完成，即使页面此刻退出。
                     withContext(Dispatchers.IO + NonCancellable) {
                         try {
+                            if (!canCommit()) fail(Problem.UNLOCK)
                             store.write(connection)
                             generation++
                             handoff = catalog
+                        } catch (e: ConnectionFailure) {
+                            throw e
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
