@@ -85,6 +85,7 @@ internal fun HomeScreen(
     resumeBar: @Composable () -> Unit = {},
     recentId: String? = null,
     storage: () -> Unit = {},
+    orderUnavailable: Boolean = false,
     onSettings: () -> Unit,
 ) = key(library.session, library.revision?.localId) {
     val libraryId = library.revision?.localId
@@ -136,7 +137,7 @@ internal fun HomeScreen(
         } else if (!locating) key(watched.takeIf { query.watched != Watched.ANY }, selected?.revision) {
             LibraryContent(car, cloud, onConfigure, library, refresh, repository, covers, position,
                 filters, query, authors?.getOrNull().orEmpty(), tags?.getOrNull().orEmpty(), onOrder, highlighted, onPlay,
-                lists, selected)
+                lists, selected, orderUnavailable)
         }
     }
     val panelContent: @Composable () -> Unit = {
@@ -345,7 +346,7 @@ private fun LibraryContent(
     filters: HomeFilters, query: VideoQuery, authors: List<Candidate>, tags: List<Candidate>,
     onOrder: (VideoOrder) -> Unit,
     highlighted: String?, onPlay: ((Selection) -> Unit)?,
-    lists: PlaylistHome?, selected: PlaylistSummary?,
+    lists: PlaylistHome?, selected: PlaylistSummary?, orderUnavailable: Boolean,
 ) {
     val revision = library.revision
     val enabled = revision != null && revision.total > 0 && repository != null
@@ -380,7 +381,7 @@ private fun LibraryContent(
                         )
                     }
                 }
-                if (selected == null) OrderMenu(query.order, enabled, showSortLabel, onOrder)
+                if (selected == null) OrderMenu(query.order, enabled && !orderUnavailable, showSortLabel, onOrder)
                 else OrderMenu(query.order, enabled, showSortLabel, {
                     filters.apply(query.copy(order = it, manual = false), close = false)
                 }, query.manual) { filters.apply(query.copy(manual = true), close = false) }
@@ -389,6 +390,10 @@ private fun LibraryContent(
                         Icon(painterResource(R.drawable.ic_search), "搜索")
                     }
                 }
+            }
+            if (orderUnavailable && selected == null && enabled) {
+                Text("读取设置失败，首页排序暂不可用。请到设置中点「重新读取」。",
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
             if (lists != null && selected != null) PlaylistActions(lists, selected, query)
             if (enabled) Conditions(filters, authors, tags)

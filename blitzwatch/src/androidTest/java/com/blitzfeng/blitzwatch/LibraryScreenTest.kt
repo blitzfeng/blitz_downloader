@@ -83,6 +83,7 @@ internal class LibraryScreenTest {
                             WatchNavigation(
                                 WatchState(prefs, readFailed, temporary = readFailed, failed = failures),
                                 DisplayMode(size.width != 360.dp, dark), {}, {}, false, {}, {}, { readFailed = false },
+                                onOrder = { prefs = prefs.copy(order = it) },
                                 onCount = { prefs = prefs.copy(playCount = it) },
                                 connection = editor, library = repository, onCheckOnStart = { prefs = prefs.copy(checkOnStart = it) },
                             )
@@ -361,5 +362,38 @@ internal class LibraryScreenTest {
         compose.onNodeWithText("每条播放次数未保存，请重新选择。").performScrollTo().assertIsDisplayed()
         action("随机播放").assertIsOff()
         compose.onNodeWithText("随机播放未保存，请重新选择。").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun readFailureBlocksOnlyPersistentOrderAndRetryRestoresIt() {
+        render()
+        val local = repository.state.value
+        runBlocking { repository.playlists(local.revision!!, local.session).create("临时测试表", listOf("00", "01")) }
+        val order = compose.onNodeWithContentDescription("排序")
+        order.performClick()
+        compose.onNodeWithText("最近发布").assertIsDisplayed()
+        compose.runOnIdle { readFailed = true }
+        val hint = hasText("首页排序暂不可用", substring = true)
+        compose.waitUntilExactlyOneExists(hint, 5000)
+        compose.onNode(hint).assertIsDisplayed().assert(hasText("重新读取", substring = true))
+        order.assertIsNotEnabled()
+        compose.onNodeWithText("最近发布").assertDoesNotExist()
+        compose.onNodeWithText("播放列表").performClick()
+        waitFor("临时测试表")
+        compose.onNodeWithText("临时测试表").performClick()
+        compose.waitUntilDoesNotExist(hint, 5000)
+        order.assertIsEnabled().performClick()
+        compose.onNodeWithText("最近发布").performClick()
+        order.assert(hasText("最近发布"))
+        assertEquals(VideoOrder.DOWNLOADED, prefs.order)
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNode(hint).assertIsDisplayed()
+        compose.onNode(settings).performClick()
+        action("重新读取").performClick()
+        compose.onNodeWithContentDescription("返回首页").performClick()
+        compose.onNode(hint).assertDoesNotExist()
+        order.assertIsEnabled().performClick()
+        compose.onNodeWithText("点赞最多").performClick()
+        order.assert(hasText("点赞最多"))
+        assertEquals(VideoOrder.LIKES, prefs.order)
     }
 }

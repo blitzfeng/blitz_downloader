@@ -21,10 +21,14 @@ import com.blitzfeng.blitzwatch.data.library.CoverStorage
 import com.blitzfeng.blitzwatch.data.library.WatchDatabase
 import com.blitzfeng.blitzwatch.data.library.VideoOrder
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onStart
 
 internal class WatchViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = SettingsRepository(application.watchStore)
-    private val preferences = PreferenceState(viewModelScope, repository.settings, ::restoreLimits)
+    val storageActions = StorageActions(viewModelScope)
+    // 重读须等旧写入及运行时调整都结束，再读取落盘值恢复容量。
+    private val preferences = PreferenceState(viewModelScope,
+        repository.settings.onStart { storageActions.awaitIdle() }, ::restoreLimits)
     val state = preferences.state
     val orientation = OrientationPolicy()
     private val cloud = CloudConnectionRepository(KeystoreConnectionStore(application))

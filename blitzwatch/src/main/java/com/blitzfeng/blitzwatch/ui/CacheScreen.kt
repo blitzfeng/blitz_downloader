@@ -120,19 +120,59 @@ private fun Usage(space: Space, covers: Long?, car: Boolean, offline: OfflineUsa
     }
 }
 
+// 设备级设置由 WatchViewModel 持有。离开路由不解除写入占用，也不丢弃迟到结果。
+internal class StorageActions(private val owner: CoroutineScope) {
+    var busy by mutableStateOf(false)
+        private set
+    var quotaResult by mutableStateOf<String?>(null)
+        private set
+    var limitResult by mutableStateOf<String?>(null)
+        private set
+    private var pending: Job? = null
+
+    suspend fun awaitIdle() { pending?.join() }
+
+    private fun submit(report: (String) -> Unit, operation: suspend () -> String) {
+        if (busy) return
+        busy = true
+        report("正在保存…")
+        pending = owner.launch {
+            try {
+                report(withContext(Dispatchers.IO + NonCancellable) { operation() })
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun quota(bytes: Long, persist: suspend (Long) -> Unit) = submit({ quotaResult = it }) {
+        runCatching { persist(bytes); "配额已保存" }.getOrDefault("离线视频配额未保存，请重新选择。")
+    }
+
+    fun limit(limit: CacheLimit, persist: suspend (CacheLimit) -> Unit, cache: PlaybackCache) =
+        submit({ limitResult = it }) {
+            try {
+                persist(limit)
+            } catch (_: Exception) {
+                return@submit "播放缓存上限未保存，请重新选择。"
+            }
+            runCatching { cache.adjust(limit.bytes).summary() }
+                .getOrDefault("上限已保存，缓存清理失败，请重试清理。")
+        }
+}
+
 @Composable
 internal fun CacheScreen(
     cache: PlaybackCache, covers: CoverLoader, car: Boolean, enabled: Boolean,
-    persist: suspend (CacheLimit) -> Unit, persistQuota: suspend (Long) -> Unit,
+    actions: StorageActions, persist: suspend (CacheLimit) -> Unit, persistQuota: suspend (Long) -> Unit,
     backLabel: String, back: () -> Unit,
 ) {
     val owner = rememberCoroutineScope()
     var action by remember { mutableStateOf<Action?>(null) }
     var choosing by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
+    val busy = clearing || actions.busy
     var result by remember { mutableStateOf<String?>(null) }
-    var quotaResult by remember { mutableStateOf<String?>(null) }
-    var limitResult by remember { mutableStateOf<String?>(null) }
     var space by remember { mutableStateOf<Space?>(null) }
     val repo = LocalRepository.current
     var usage by remember { mutableStateOf<OfflineUsage?>(null) }
@@ -144,7 +184,7 @@ internal fun CacheScreen(
         space = snapshot
         cover = images
     }
-    LaunchedEffect(cache) {
+    LaunchedEffect(cache, actions.busy) {
         while (true) {
             refresh()
             delay(1000)
@@ -152,28 +192,20 @@ internal fun CacheScreen(
     }
     fun execute(change: Action) {
         action = null
-        busy = true
+        if (change.limit != null) {
+            actions.limit(change.limit, persist, cache)
+            return
+        }
+        clearing = true
         owner.launch {
-            val message = withContext(NonCancellable + Dispatchers.IO) {
+            result = withContext(NonCancellable + Dispatchers.IO) {
                 runCatching {
-                    when {
-                        change.covers -> "已释放 ${capacity(covers.clear())} · 封面缓存"
-                        change.limit != null -> {
-                            try {
-                                persist(change.limit)
-                            } catch (_: java.io.IOException) {
-                                return@withContext "播放缓存上限未保存，请重新选择。"
-                            }
-                            runCatching { cache.adjust(change.limit.bytes).summary() }
-                                .getOrDefault("上限已保存，缓存清理失败，请重试清理。")
-                        }
-                        else -> cache.adjust(clear = true).summary()
-                    }
+                    if (change.covers) "已释放 ${capacity(covers.clear())} · 封面缓存"
+                    else cache.adjust(clear = true).summary()
                 }.getOrDefault("操作失败，请重试")
             }
-            if (change.limit == null) result = message else limitResult = message
             refresh()
-            busy = false
+            clearing = false
         }
     }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -194,11 +226,11 @@ internal fun CacheScreen(
                     Column {
                         SettingsRow("离线视频配额", "${cache.offlineLimit() / GB} GB · 调低不会删除已有文件",
                             enabled = enabled && !busy) { editing = true }
-                        quotaResult?.let { Text(it, Modifier.padding(horizontal = BlitzSpacing.content)) }
-                        val label = CacheLimit.entries.firstOrNull { it.bytes == current.limit }?.label
-                        SettingsRow("播放缓存上限", "${label ?: capacity(current.limit)} · 超限时清理最久未用的片段",
+                        actions.quotaResult?.let { Text(it, Modifier.padding(horizontal = BlitzSpacing.content)) }
+                        val label = CacheLimit.entries.firstOrNull { it.bytes == cache.limit }?.label
+                        SettingsRow("播放缓存上限", "${label ?: capacity(cache.limit)} · 超限时清理最久未用的片段",
                             enabled = enabled && !busy) { choosing = true }
-                        limitResult?.let { Text(it, Modifier.padding(horizontal = BlitzSpacing.content)) }
+                        actions.limitResult?.let { Text(it, Modifier.padding(horizontal = BlitzSpacing.content)) }
                         SettingsRow("清理播放缓存", capacity(current.used), enabled = video > 0 && !busy) {
                             action = Action("清理播放缓存", video)
                         }
@@ -225,25 +257,18 @@ internal fun CacheScreen(
                     dismissButton = { TextButton({ editing = false }) { Text("取消") } },
                     confirmButton = { TextButton({
                         editing = false
-                        busy = true
-                        owner.launch {
-                            quotaResult = withContext(NonCancellable + Dispatchers.IO) {
-                                runCatching { persistQuota(requireNotNull(bytes)); "配额已保存" }.getOrDefault("离线视频配额未保存，请重新选择。")
-                            }
-                            refresh()
-                            busy = false
-                        }
+                        actions.quota(requireNotNull(bytes), persistQuota)
                     }, enabled = bytes != null) { Text("保存") } })
             }
             if (choosing && enabled) WatchSheet("播放缓存上限", { choosing = false }) {
                 Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
                     for (limit in CacheLimit.entries) {
-                        SettingsRow(limit.label, "", selected = limit.bytes == current.limit) {
+                        SettingsRow(limit.label, "", selected = limit.bytes == cache.limit) {
                             choosing = false
                             val change = Action(if (limit == CacheLimit.OFF) "关闭播放缓存" else "调整为${limit.label}",
                                 (video - limit.bytes).coerceAtLeast(0), limit)
-                            if (limit.bytes < current.limit) action = change
-                            else if (limit.bytes > current.limit) execute(change)
+                            if (limit.bytes < cache.limit) action = change
+                            else if (limit.bytes > cache.limit) execute(change)
                         }
                     }
                 }

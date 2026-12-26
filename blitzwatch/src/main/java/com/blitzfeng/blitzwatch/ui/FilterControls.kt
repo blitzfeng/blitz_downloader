@@ -36,7 +36,7 @@ internal val Watched.title get() = when (this) {
 internal fun OrderMenu(order: VideoOrder, enabled: Boolean, label: Boolean, select: (VideoOrder) -> Unit,
     manual: Boolean? = null, reset: () -> Unit = {}) {
     val title = if (manual == true) "列表顺序" else order.title
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(enabled) { mutableStateOf(false) }
     Box {
         Row(
             Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
