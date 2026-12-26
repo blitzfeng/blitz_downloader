@@ -46,12 +46,15 @@ internal class ConnectionRepositoryTest : LocalSite() {
         save(site.toString())
         val scope = requireNotNull(repository.restore())
         val pending = repository.begin(scope)
+        identity()
+        val lists = repository.playlistSession(scope)
         error(401)
         rejects(Problem.EXPIRED) { pending.load { true } }
         save("${site}other/")
         save(site.toString())
         assertEquals(scope, repository.restore())
         rejects(Problem.UNLOCK) { pending.commitIfCurrent { throw AssertionError() } }
+        rejects(Problem.UNLOCK) { lists.guard { throw AssertionError() } }
         var committed = false
         repository.begin(scope).commitIfCurrent { committed = true }
         assertTrue(committed)

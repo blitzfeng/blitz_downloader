@@ -461,7 +461,7 @@ internal class PlaybackTest {
         p5Click("山海来信 · 9")
         frame("09")
         canvas.performTouchInput { doubleClick() }
-        waitFor(hasText("已加入「春日」"))
+        waitFor(hasText("已加入「春日」 · 待同步"))
         val shown = SystemClock.elapsedRealtime()
         compose.waitUntilDoesNotExist(hasText("撤销"), 8000)
         assertTrue(SystemClock.elapsedRealtime() - shown in 3500L..6500L)
@@ -570,7 +570,7 @@ internal class PlaybackTest {
         frame("011")
         val queue = ui { round }
         canvas.performTouchInput { doubleClick() }
-        waitFor(hasText("已加入「周末出发」"))
+        waitFor(hasText("已加入「周末出发」 · 待同步"))
         p5("quick")
         ui { move(true) }
         await { frame && turn?.id != "011" }

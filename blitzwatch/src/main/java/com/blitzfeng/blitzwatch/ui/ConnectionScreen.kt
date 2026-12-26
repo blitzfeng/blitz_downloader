@@ -190,7 +190,7 @@ private fun ConnectionResults(state: ConnectionState, editor: ConnectionEditor, 
                     else -> "视频库待读取"
                 })
                 if (verified?.fallback == true) Text("较新发布损坏，已回退到上方旧版。", color = MaterialTheme.colorScheme.error)
-                Hint("播放列表服务尚未接入，读写权限未检测。")
+                Hint(state.permission ?: "播放列表读写权限未检测。")
                 state.problem?.let { Text(it.hint, color = MaterialTheme.colorScheme.error) }
                 if (state.step == Step.CONFIRM) {
                     Text("确认切换到 ${state.selected}（账号 ID ${state.accountId}）？\n${state.address}\n原库的本机数据会保留。待同步的列表编辑只保留在原账号和原库中。")

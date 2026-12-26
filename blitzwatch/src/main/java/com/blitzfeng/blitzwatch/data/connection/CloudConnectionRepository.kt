@@ -27,6 +27,7 @@ internal interface ConnectionCheck {
 internal class VerifiedConnection(
     val scope: LibraryScope,
     val publication: Publication,
+    val probe: suspend () -> String? = { null },
     val save: suspend () -> Unit,
 )
 
@@ -57,6 +58,19 @@ internal class CloudConnectionRepository(
             writes.withLock {
                 if (request != generation || read()?.scope != scope) fail(Problem.UNLOCK)
                 commit()
+            }
+        }
+    }
+
+    suspend fun playlistSession(scope: LibraryScope): PlaylistSession {
+        val (original, ticket) = writes.withLock {
+            (read()?.takeIf { it.scope == scope } ?: fail(Problem.UNLOCK)) to generation
+        }
+        val session = api.recheck(original.session)
+        return PlaylistSession(PlaylistApi(api.http, session, scope.libraryId)) { block ->
+            writes.withLock {
+                if (generation != ticket || read()?.scope != scope) fail(Problem.UNLOCK)
+                block()
             }
         }
     }
@@ -117,7 +131,7 @@ internal class CloudConnectionRepository(
             val chosen = candidates[libraryId] ?: fail(Problem.MISSING)
             val (result, catalog) = resolver.verifiedCatalog(chosen)
             val connection = SavedConnection(session, result.libraryId)
-            VerifiedConnection(connection.scope, result) {
+            VerifiedConnection(connection.scope, result, { PlaylistApi(api.http, session, libraryId).probe() }) {
                 writes.withLock {
                     // 写入成功和代次更替必须成对完成，即使页面此刻退出。
                     withContext(Dispatchers.IO + NonCancellable) {
@@ -150,3 +164,6 @@ internal class LibraryRequest(
         return if (needsCatalog(marker)) source.read(marker) else null
     }
 }
+
+
+internal class PlaylistSession(val api: PlaylistApi, val guard: suspend (suspend () -> Unit) -> Unit)

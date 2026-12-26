@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -97,7 +98,10 @@ internal fun rememberPlaylistHome(
 ): PlaylistHome = key(revision, session, filters) {
     val scope = rememberCoroutineScope()
     val latest by rememberUpdatedState(onPlay)
-    val home = remember { PlaylistHome(media, media.playlists(revision, session), covers, filters, scope) { latest?.invoke(it) } }
+    val home = remember {
+        PlaylistHome(media, media.playlists(revision, session), covers, filters, scope,
+            if (onPlay == null) null else { selection -> latest?.invoke(selection) })
+    }
     LaunchedEffect(home) {
         home.store.observe().catch { home.failure = "读取列表失败" }.collect { rows ->
             home.rows = rows
@@ -123,11 +127,16 @@ internal fun PlaylistRow(
             horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.inline)) {
             Thumbnail(row.cover, revision, covers)
             val suffix = when {
-                row.deleted -> " · 待同步"
+                row.deleted || row.pending > 0 || row.conflictOf != null -> " · ${row.syncLabel}"
                 row.recent -> " · 最近播放"
                 else -> ""
             }
-            ItemLabel(row.name, "${row.count} 条$suffix", Modifier.weight(1f))
+            if (row.deleted) {
+                Column(Modifier.weight(1f)) {
+                    Text(row.name, style = MaterialTheme.typography.titleMedium)
+                    Text("${row.count} 条$suffix", style = MaterialTheme.typography.bodySmall)
+                }
+            } else ItemLabel(row.name, "${row.count} 条$suffix", Modifier.weight(1f))
         }
         trailing()
     }
@@ -135,7 +144,15 @@ internal fun PlaylistRow(
 
 @Composable
 internal fun PlaylistPanel(home: PlaylistHome, car: Boolean, query: VideoQuery) {
+    LaunchedEffect(home) { home.media.sync?.trigger("进入列表") }
     val close = { home.filters.open(null) }
+    val position by remember(home) { home.media.syncDao().observe(home.revision.localId) }.collectAsStateWithLifecycle(null)
+    if (position?.isolated == true) {
+        WatchSheet("播放列表", close) {
+            Text("授权空间已更改，原列表已隔离。请核对原绑定后在设置中立即同步。")
+        }
+        return
+    }
     val rows = home.active
     val labels = listOf("最近播放", "最近创建", "手动排序")
     val sorted = when (home.sort) {
@@ -160,7 +177,7 @@ internal fun PlaylistPanel(home: PlaylistHome, car: Boolean, query: VideoQuery) 
                 }
                 if (home.sort == 2 && rows.size > 1) TextButton({ home.open(ListPage.ORDER) }) { Text("调整列表顺序") }
                 if (car) TextButton({ home.select(null, true) }) { Text("全部视频") }
-                Text(if (rows.isEmpty()) "还没有播放列表" else "我的列表 · ${rows.size} 张 · 待同步",
+                Text(if (rows.isEmpty()) "还没有播放列表" else "我的列表 · ${rows.size} 张 · ${home.rows.sumOf { it.pending }} 项待同步",
                     Modifier.padding(BlitzSpacing.inline), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 home.failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }

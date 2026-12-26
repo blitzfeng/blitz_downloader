@@ -53,7 +53,7 @@ internal class QuickSave(val store: PlaylistRepository, val viewing: ViewingStor
         if (result == null) {
             val rows = store.observe().first().filterNot { it.deleted }
             choice = SaveChoice(film, rows, store.assignment(video), receipt)
-        } else notice = if (result.operation != null) SaveNotice("已加入「${result.name}」", film, result)
+        } else notice = if (result.operation != null) SaveNotice("已加入「${result.name}」 · 待同步", film, result)
             else SaveNotice("已在「${result.name}」中", film)
     }
 

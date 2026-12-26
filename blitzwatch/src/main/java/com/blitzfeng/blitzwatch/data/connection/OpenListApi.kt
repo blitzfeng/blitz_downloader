@@ -27,7 +27,7 @@ private const val API_LIMIT = 1024L * 1024
 
 internal class Session(val site: HttpUrl, val accountId: Long, val token: String)
 
-internal class OpenListApi(private val http: OkHttpClient) {
+internal class OpenListApi(internal val http: OkHttpClient) {
     suspend fun login(site: HttpUrl, username: String, password: String): Session {
         if (username.isBlank() || password.isEmpty()) fail(Problem.LOGIN)
         val data = api(site, "auth/login", null, JsonObject().apply {
@@ -155,10 +155,10 @@ internal fun JsonObject.integer(key: String) =
 internal fun JsonObject.boolean(key: String) =
     (get(key) as? JsonPrimitive)?.takeIf { it.isBoolean }?.asBoolean
 
-private fun parseResponse(bytes: ByteArray): JsonObject = try {
+internal fun parseResponse(bytes: ByteArray, integersOnly: Boolean = false): JsonObject = try {
     JsonReader(InputStreamReader(bytes.inputStream(), Charsets.UTF_8.newDecoder())).use {
         it.strictness = Strictness.STRICT
-        val root = it.element(0) as JsonObject
+        val root = it.element(0, integersOnly) as JsonObject
         require(it.peek() == JsonToken.END_DOCUMENT)
         root
     }
@@ -167,7 +167,7 @@ private fun parseResponse(bytes: ByteArray): JsonObject = try {
 }
 
 // 拒绝重复字段、类型强转及过深嵌套，尤其避免权限位被覆盖或舍入。
-private fun JsonReader.element(depth: Int): JsonElement {
+private fun JsonReader.element(depth: Int, integersOnly: Boolean): JsonElement {
     require(depth < 32)
     return when (peek()) {
         JsonToken.BEGIN_OBJECT -> JsonObject().also {
@@ -175,17 +175,17 @@ private fun JsonReader.element(depth: Int): JsonElement {
             while (hasNext()) {
                 val key = nextName()
                 require(!it.has(key))
-                it.add(key, element(depth + 1))
+                it.add(key, element(depth + 1, integersOnly))
             }
             endObject()
         }
         JsonToken.BEGIN_ARRAY -> JsonArray().also {
             beginArray()
-            while (hasNext()) it.add(element(depth + 1))
+            while (hasNext()) it.add(element(depth + 1, integersOnly))
             endArray()
         }
         JsonToken.STRING -> JsonPrimitive(nextString())
-        JsonToken.NUMBER -> nextString().toLongOrNull()?.let(::JsonPrimitive) ?: JsonNull.INSTANCE
+        JsonToken.NUMBER -> nextString().toLongOrNull()?.let(::JsonPrimitive) ?: if (integersOnly) fail(Problem.RESPONSE) else JsonNull.INSTANCE
         JsonToken.BOOLEAN -> JsonPrimitive(nextBoolean())
         JsonToken.NULL -> JsonNull.INSTANCE.also { nextNull() }
         else -> fail(Problem.RESPONSE)

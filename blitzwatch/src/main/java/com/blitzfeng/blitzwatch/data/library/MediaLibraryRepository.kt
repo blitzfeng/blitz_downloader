@@ -38,6 +38,8 @@ internal class MediaLibraryRepository(
 ) {
     private val current = MutableStateFlow(LibraryState())
     val state = current.asStateFlow()
+    var sync: SyncCoordinator? = null
+    fun syncDao() = database().sync()
     val viewing = ViewingStore(database) { current.value }
     fun playlists(revision: HomeRevision, session: Long) =
         PlaylistRepository(database, revision, session) { current.value }
@@ -77,6 +79,7 @@ internal class MediaLibraryRepository(
         val session = if (previous.scope == scope) previous.session else previous.session + 1
         current.value = if (previous.scope == scope && scope != null) previous.copy(loading = true)
             else LibraryState(scope, loading = scope != null, session = session)
+        sync?.activate(saved)
         if (scope != null) runCheck(scope, startup = !saved)
     }
 

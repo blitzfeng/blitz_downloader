@@ -157,7 +157,7 @@ internal class ConnectionScreenTest {
         click("first")
         waitFor("视频库可读")
         assertNull(runBlocking { db.library().find("https://localhost:8044/proxy/", 3, "first") })
-        compose.onNodeWithText("权限未检测", substring = true).assertExists()
+        compose.onNodeWithText("列表响应异常", substring = true).assertExists()
         click("保存配置")
         waitFor("配置已保存到本机")
         compose.waitUntil(10000) { library.state.value.count == 0 }

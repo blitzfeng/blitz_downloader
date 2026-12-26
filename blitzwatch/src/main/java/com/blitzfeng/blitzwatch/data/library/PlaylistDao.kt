@@ -39,6 +39,7 @@ internal data class EditArgument(
 internal data class PlaylistSummary(
     val playlistId: String, val name: String, val created: Long, val manual: Long, val revision: Long,
     val played: Long?, val recent: Boolean, val deleted: Boolean, val count: Int, val autoOffline: Boolean,
+    val pending: Int, val deletedAt: Long?, val conflictOf: String?, val problem: String?,
     @Embedded(prefix = "cover_") val cover: Cover?,
 )
 
@@ -51,21 +52,27 @@ internal data class PlaylistVideo(
 internal interface PlaylistDao {
     @Query("""
         SELECT p.playlistId, p.name, p.created, p.manual, p.revision, p.played, p.recent, p.autoOffline,
+            (SELECT count(*) FROM sync_operations o WHERE o.localId=p.localId AND o.playlistId=p.playlistId) AS pending,
+            (SELECT s.problem FROM sync_operations o JOIN Submission s USING(operationId)
+                WHERE o.localId=p.localId AND o.playlistId=p.playlistId AND s.problem IS NOT NULL LIMIT 1) AS problem,
+            r.conflictOf, CASE WHEN EXISTS(SELECT 1 FROM sync_operations o WHERE o.localId=p.localId
+                AND o.playlistId=p.playlistId AND o.kind='delete') THEN NULL ELSE r.deletedAt END AS deletedAt,
             p.activeName IS NULL AS deleted, (SELECT count(*) FROM playlist_items i
             WHERE i.localId=p.localId AND i.playlistId=p.playlistId AND i.ordinal IS NOT NULL) AS count,
             c.path AS cover_path, c.sha256 AS cover_sha256, c.size AS cover_size
-        FROM playlists p LEFT JOIN media_assets c ON c.localId=p.localId AND c.role='cover' AND c.videoId=(
+        FROM playlists p LEFT JOIN ConfirmedList r USING(localId,playlistId) LEFT JOIN media_assets c ON c.localId=p.localId AND c.role='cover' AND c.videoId=(
             SELECT i.videoId FROM playlist_items i JOIN videos v USING(localId, videoId)
             WHERE i.localId=p.localId AND i.playlistId=p.playlistId AND i.ordinal IS NOT NULL AND v.available=1
             ORDER BY i.ordinal LIMIT 1)
-        WHERE p.localId=:id ORDER BY p.manual, p.created
+        WHERE p.localId=:id AND NOT EXISTS (SELECT 1 FROM SyncPosition WHERE localId=:id AND isolated=1)
+        ORDER BY p.manual, p.playlistId
     """)
     fun observe(id: String): Flow<List<PlaylistSummary>>
 
     @Query("SELECT * FROM playlists WHERE localId=:id AND playlistId=:list")
     suspend fun find(id: String, list: String): Playlist?
 
-    @Query("SELECT * FROM playlists WHERE localId=:id AND activeName IS NOT NULL ORDER BY manual, created")
+    @Query("SELECT * FROM playlists WHERE localId=:id AND activeName IS NOT NULL ORDER BY manual, playlistId")
     suspend fun active(id: String): List<Playlist>
 
     @Query("SELECT coalesce(max(created),0)+1 FROM playlists WHERE localId=:id")
@@ -92,7 +99,7 @@ internal interface PlaylistDao {
     suspend fun pending(id: String): List<PendingEdit>
 
     @Query("""SELECT a.* FROM sync_arguments a JOIN sync_operations o USING(operationId)
-        WHERE o.localId=:id AND a.operationId=:op ORDER BY a.ordinal""")
+        WHERE o.localId=:id AND a.operationId=:op ORDER BY a.ordinal, a.videoId""")
     suspend fun arguments(id: String, op: String): List<EditArgument>
 
     @Query("UPDATE playlists SET recent=0 WHERE localId=:id AND recent=1")
@@ -105,5 +112,7 @@ internal interface PlaylistDao {
     @Upsert suspend fun write(list: Playlist)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun writeItems(items: List<Membership>)
     @Insert suspend fun enqueue(edit: PendingEdit)
+    @Delete suspend fun dropArguments(rows: List<EditArgument>)
+    @Update suspend fun updateArguments(rows: List<EditArgument>)
     @Insert suspend fun arguments(rows: List<EditArgument>)
 }

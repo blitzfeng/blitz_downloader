@@ -65,6 +65,7 @@ internal fun SettingsScreen(
     onAutoResume: (Boolean) -> Unit,
     history: () -> Unit,
     storage: () -> Unit,
+    sync: () -> Unit = {},
 ) {
     val settings = state.settings ?: return
     val gap = BlitzSpacing.content
@@ -100,9 +101,10 @@ internal fun SettingsScreen(
             }
             Surface(shape = MaterialTheme.shapes.medium) {
                 Column {
-                    SettingsRow("网盘配置", cloud.summary + "\n播放列表服务尚未接入，权限未检测。",
+                    SettingsRow("网盘配置", cloud.summary + (cloud.permission?.let { "\n$it" } ?: if (cloud.saved == null) "\n列表权限未检测" else ""),
                         enabled = cloud.step != Step.RESTORE, onClick = onConfigure)
                     if (cloud.saved != null) {
+                        SettingsRow("数据同步", "视频资料、列表、回收站与同步记录", enabled = true, onClick = sync)
                         SettingsRow(library.action, library.description, enabled = !library.busy, onClick = refresh)
                     }
                     SettingsSwitchRow("启动时检查视频库", "关闭后仍可手动更新，首次保存会自动建库",
