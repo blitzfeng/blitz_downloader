@@ -2,7 +2,7 @@
 
 ## Context
 
-[设置稿 §5](../../../blitzwatch/docs/ui.md#settings)的总览突出库、同步与本机设置。[现有设置页](../../../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/SettingsScreen.kt)已接通大部分偏好，但列表入口使用静态说明，底部双路操作仅在[数据同步页](../../../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/SyncScreen.kt)。[WatchViewModel](../../../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/WatchViewModel.kt)只用一个布尔值标记写入失败，其他操作完成会清除它。既有业务规则以[需求 §6](../../../blitzwatch/docs/requirements.md)、[接口](../../../blitzwatch/docs/api-contract.md)和正式规范为准。
+[设置稿 §5](../../../../blitzwatch/docs/ui.md#settings)的总览突出库、同步与本机设置。[现有设置页](../../../../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/SettingsScreen.kt)已接通大部分偏好，但列表入口使用静态说明，底部双路操作仅在[数据同步页](../../../../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/SyncScreen.kt)。[WatchViewModel](../../../../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/WatchViewModel.kt)只用一个布尔值标记写入失败，其他操作完成会清除它。既有业务规则以[需求 §6](../../../../blitzwatch/docs/requirements.md)、[接口](../../../../blitzwatch/docs/api-contract.md)和正式规范为准。
 
 ## Goals / Non-Goals
 
@@ -14,9 +14,9 @@
 1. **两端一个总览。** 复用 WatchNavigation 与设置路由。按当前库和连接、数据同步、本机播放与历史、离线与缓存、外观与布局、车机控制分组。使用现有 Material 3、BlitzTheme、公共设置行和间距。保留既有可直接操作的开关，避免额外的多层菜单。长内容滚动，固定底部主操作独占可用高度，处理系统栏、键盘和大字。保留默认返回路径和 Debug 标题长按语义。
 2. **同源摘要。** 设置总览和同步详情共享一个只读状态映射和同一立即同步操作。以当前已保存的 LibraryScope、会话和有效本机库为边界，组合 ConnectionState、LibraryState、同步阶段、隔离状态、列表与待办统计和最近结果。未完成读取时区分未知与零。仅已保存连接可影响总览，不把手动测试、旧权限或扫码成功当作本轮同步成功。只取必要摘要，避免在总览构造完整成员、播放器、封面或第二个同步器。离开页面取消不必要的观察。
 3. **双路操作。** 复用 MediaLibraryRepository.refresh 和 SyncCoordinator.trigger，沿用防重入与合并规则。切换范围立即撤销旧摘要，旧结果不写入新范围。列表异常不阻止可读资料使用。展示实际忙碌、可恢复错误、最近成功及待办。失去授权提供重登或核对。资料启动开关与列表事件独立，明确同步内容、时机、记录和本机边界。
-4. **偏好真值。** 继续使用 [SettingsRepository](../../../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/data/SettingsRepository.kt) 的 DataStore 及原有键、默认值和合法域。读取失败提供重读，标明是否使用临时值。按设置项区分保存中及失败，按序处理同项请求或忽略过时完成。只展示已落盘的选择或明确标识待保存，失败后可重新选择。配额和缓存调整使用原有专门路径，区分持久化失败与文件释放延后。禁止弹原始异常。
+4. **偏好真值。** 继续使用 [SettingsRepository](../../../../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/data/SettingsRepository.kt) 的 DataStore 及原有键、默认值和合法域。读取失败提供重读，标明是否使用临时值。按设置项区分保存中及失败，按序处理同项请求或忽略过时完成。只展示已落盘的选择或明确标识待保存，失败后可重新选择。配额和缓存调整使用原有专门路径，区分持久化失败与文件释放延后。禁止弹原始异常。
 5. **保留已有行为。** 播放页与设置共享次数和顺序组件。复用历史与空间子页，以及 P8.1 网盘配置、P7.2 同步记录与冲突处理。旋转按设备策略，物理设备配额独立于布局。维持 Debug 和正式源集分离，本阶段只验证 Debug 和源集边界。
-6. **证据。** 用合成状态和可控的失败注入测读写、范围切换和迟到回调，真实接入点验证导航、持久化与操作次数。对照[验收清单](../../../blitzwatch/docs/decisions.md)和[项目 UI 规范](../../../docs/ui-design.md)，提供手机、车机横竖屏、320 dp 大字的日夜截图与语义断言。仅可用失效样例，不拍有效二维码和凭据。
+6. **证据。** 用合成状态和可控的失败注入测读写、范围切换和迟到回调，真实接入点验证导航、持久化与操作次数。对照[验收清单](../../../../blitzwatch/docs/decisions.md)和[项目 UI 规范](../../../../docs/ui-design.md)，提供手机、车机横竖屏、320 dp 大字的日夜截图与语义断言。仅可用失效样例，不拍有效二维码和凭据。
 
 ## Risks / Trade-offs
 

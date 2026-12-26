@@ -45,7 +45,7 @@ P7.2 已按[Android 同步任务](../../openspec/changes/archive/2026-12-26-blit
 
 P8.1 已按[扫码配置任务](../../openspec/changes/archive/2026-12-26-blitzwatch-device-pairing/tasks.md)和[配对 v1](api-contract.md)完成，见[双应用验收](verification/p8.1/README.md)。独占新增 `:core:pairing`、必要的模块注册与依赖、下载器浅色发送入口和可选相机权限、东看看接收和验证接入点、相关测试。两款应用均仅构建 Debug。仅用合成账号、不可用截图样例、临时回环 TLS、模拟网盘和指定专用模拟器。不得修改公共主题、媒体 v1、Room、备份格式或服务。分别说明图像解码、回环传递、实际应用接入、真机光学扫码和热点可达性的验证范围。
 
-P8.2 按[双端设置任务](../../openspec/changes/blitzwatch-settings/tasks.md)及[接口](api-contract.md)整合东看看设置。仅限东看看设置、导航、相关状态与测试接入点和本变更交接材料。复核当前库与两路同步、偏好读写异常、播放及空间一致性、日夜布局、返回与 Debug 隐藏检测。仅在专用 WatchP61 使用合成数据与本机回环，P8.1 只需回归入口和手动回退，不启动真实扫码或对外监听。
+P8.2 已按[双端设置任务](../../openspec/changes/archive/2026-12-27-blitzwatch-settings/tasks.md)及[接口](api-contract.md)完成设置整合，见[集成验收](verification/p8.2/README.md)。仅限东看看设置、导航、相关状态与测试接入点和本变更交接材料。复核当前库与两路同步、偏好读写异常、播放及空间一致性、日夜布局、返回与 Debug 隐藏检测。仅在专用 WatchP61 使用合成数据与本机回环，P8.1 只需回归入口和手动回退，不启动真实扫码或对外监听。
 
 P2.2 按[筛选任务](../../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/tasks.md)推进。对照车机作者侧栏和手机标签弹层，验证组合计数、离线排序、已看隔离、换库和完整 ID 序列。有 Room 变化时保留旧 schema，验证升级。仅用合成库和指定模拟器。
 

@@ -1,6 +1,6 @@
 # 东看看 P8.2 · 双端设置 Debug 验收
 
-[进度](../../progress.md) · [设置规范](../../../../openspec/changes/blitzwatch-settings/specs/blitzwatch-settings/spec.md) · [实施与定向复测](../../../../openspec/changes/blitzwatch-settings/verification.md) · [界面基准](../../ui.md#settings)
+[进度](../../progress.md) · [设置规范](../../../../openspec/changes/archive/2026-12-27-blitzwatch-settings/specs/blitzwatch-settings/spec.md) · [实施与定向复测](../../../../openspec/changes/archive/2026-12-27-blitzwatch-settings/verification.md) · [界面基准](../../ui.md#settings)
 
 ## 审查范围
 

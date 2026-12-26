@@ -181,7 +181,7 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 
 ## P8.2 设置总览与状态
 
-[设置规范](../../openspec/changes/blitzwatch-settings/specs/blitzwatch-settings/spec.md) · [接入设计](../../openspec/changes/blitzwatch-settings/design.md)
+[设置规范](../../openspec/changes/archive/2026-12-27-blitzwatch-settings/specs/blitzwatch-settings/spec.md) · [接入设计](../../openspec/changes/archive/2026-12-27-blitzwatch-settings/design.md)
 
 - 总览与数据同步页按当前保存的授权、会话和本机库观察同一组摘要。分别展示视频资料与列表的真实阶段、失败来源、最近成功及待办。未知值不填零，切换或隔离立即停止展示旧范围详情。
 - 已配置时两页底部共用“立即同步”，触发检查资料和列表含回收站。忙碌防重，授权失效提供核对入口。启动更新开关仅影响资料，未保存的候选不能启动同步。
