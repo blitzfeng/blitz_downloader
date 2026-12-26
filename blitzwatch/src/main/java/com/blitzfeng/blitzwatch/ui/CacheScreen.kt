@@ -120,6 +120,10 @@ private fun Usage(space: Space, covers: Long?, car: Boolean, offline: OfflineUsa
     }
 }
 
+internal data class StorageSnapshot(
+    val revision: Long, val space: Space, val cover: Long?, val usage: OfflineUsage?,
+)
+
 // 设备级设置由 WatchViewModel 持有。离开路由不解除写入占用，也不丢弃迟到结果。
 internal class StorageActions(private val owner: CoroutineScope) {
     var busy by mutableStateOf(false)
@@ -129,6 +133,13 @@ internal class StorageActions(private val owner: CoroutineScope) {
     var limitResult by mutableStateOf<String?>(null)
         private set
     private var pending: Job? = null
+    var revision by mutableLongStateOf(0L)
+        private set
+
+    // 即使一次保存快到界面从未看到 busy=true，旧快照也不能重新启用操作。
+    fun invalidate() { revision++ }
+
+    fun ready(snapshot: StorageSnapshot?) = !busy && snapshot?.revision == revision
 
     suspend fun awaitIdle() { pending?.join() }
 
@@ -140,6 +151,7 @@ internal class StorageActions(private val owner: CoroutineScope) {
             try {
                 report(withContext(Dispatchers.IO + NonCancellable) { operation() })
             } finally {
+                invalidate()
                 busy = false
             }
         }
@@ -171,22 +183,21 @@ internal fun CacheScreen(
     var action by remember { mutableStateOf<Action?>(null) }
     var choosing by remember { mutableStateOf(false) }
     var clearing by remember { mutableStateOf(false) }
-    val busy = clearing || actions.busy
     var result by remember { mutableStateOf<String?>(null) }
-    var space by remember { mutableStateOf<Space?>(null) }
-    val repo = LocalRepository.current
-    var usage by remember { mutableStateOf<OfflineUsage?>(null) }
     var editing by remember { mutableStateOf(false) }
-    var cover by remember { mutableStateOf<Long?>(null) }
-    suspend fun refresh() {
-        val (snapshot, images) = withContext(Dispatchers.IO) { cache.space() to runCatching { covers.diskBytes() }.getOrNull() }
-        usage = withContext(Dispatchers.IO) { runCatching { repo?.usage() }.getOrNull() }
-        space = snapshot
-        cover = images
-    }
-    LaunchedEffect(cache, actions.busy) {
+    val repo = LocalRepository.current
+    val revision = actions.revision
+    var snapshot by remember(cache, repo) { mutableStateOf<StorageSnapshot?>(null) }
+    val busy = clearing || !actions.ready(snapshot)
+    // 单一读取协程按代次发布完整快照，提交结束后立即换代，旧读取不可回写。
+    LaunchedEffect(cache, repo, revision) {
         while (true) {
-            refresh()
+            val next = withContext(Dispatchers.IO) {
+                StorageSnapshot(revision, cache.space(), runCatching { covers.diskBytes() }.getOrNull(),
+                    runCatching { repo?.usage() }.getOrNull())
+            }
+            if (revision != actions.revision) return@LaunchedEffect
+            snapshot = next
             delay(1000)
         }
     }
@@ -204,7 +215,7 @@ internal fun CacheScreen(
                     else cache.adjust(clear = true).summary()
                 }.getOrDefault("操作失败，请重试")
             }
-            refresh()
+            actions.invalidate()
             clearing = false
         }
     }
@@ -215,22 +226,24 @@ internal fun CacheScreen(
                 IconButton(back) { Icon(painterResource(R.drawable.ic_back), backLabel) }
                 Text("空间管理", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
-            val current = space ?: return@Column
+            val shown = snapshot ?: return@Column
+            val current = shown.space
+            val cover = shown.cover
             val video = ((current.used ?: 0) - current.pending).coerceAtLeast(0)
             val images = cover ?: 0L
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = BlitzSpacing.content),
                 verticalArrangement = Arrangement.spacedBy(BlitzSpacing.content)) {
                 if (!enabled) Text("设置读取失败，请返回设置重新读取。", color = MaterialTheme.colorScheme.error)
-                Usage(current, cover, car, usage, cache.offlineLimit(), cache.promised())
+                Usage(current, cover, car, shown.usage, cache.offlineLimit(), cache.promised())
                 Surface(shape = MaterialTheme.shapes.medium) {
                     Column {
                         SettingsRow("离线视频配额", "${cache.offlineLimit() / GB} GB · 调低不会删除已有文件",
                             enabled = enabled && !busy) { editing = true }
-                        actions.quotaResult?.let { Text(it, Modifier.padding(horizontal = BlitzSpacing.content)) }
+                        if (shown.revision == revision) actions.quotaResult?.let { Text(it, Modifier.padding(horizontal = BlitzSpacing.content)) }
                         val label = CacheLimit.entries.firstOrNull { it.bytes == cache.limit }?.label
                         SettingsRow("播放缓存上限", "${label ?: capacity(cache.limit)} · 超限时清理最久未用的片段",
                             enabled = enabled && !busy) { choosing = true }
-                        actions.limitResult?.let { Text(it, Modifier.padding(horizontal = BlitzSpacing.content)) }
+                        if (shown.revision == revision) actions.limitResult?.let { Text(it, Modifier.padding(horizontal = BlitzSpacing.content)) }
                         SettingsRow("清理播放缓存", capacity(current.used), enabled = video > 0 && !busy) {
                             action = Action("清理播放缓存", video)
                         }

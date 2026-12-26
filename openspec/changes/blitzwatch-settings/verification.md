@@ -131,3 +131,11 @@ watch_device emu kill
 watch_check
 watch_device shell am instrument -w -e class com.blitzfeng.blitzwatch.LibraryScreenTest#readFailureBlocksOnlyPersistentOrderAndRetryRestoresIt,com.blitzfeng.blitzwatch.CachePlaybackTest#lateStorageWritesAcrossBothEntrances,com.blitzfeng.blitzwatch.LibraryScreenTest#restartWithFailureUsesInlineStatusAndReadRetry,com.blitzfeng.blitzwatch.CachePlaybackTest#independentStorageFailuresAndRetry,com.blitzfeng.blitzwatch.CachePlaybackTest#storageBothLayouts,com.blitzfeng.blitzwatch.VideoHomeTest#coldStartOrder "$runner"
 ```
+
+## dc785d2 复核后的空间快照修正
+
+主会话集成全量设备第 22 例 `CachePlaybackTest.storageBothLayouts` 第 1131 行失败。仅核对了 `/private/tmp/bw82-full.log` 该用例片段。关闭缓存后底层用量为零，界面仍显示 14.2 KB 且清理按钮已启用。原因是原先只依赖 busy 布尔切换触发异步读取，解锁早于读取完成，快速切换也可能被合并。
+
+- StorageActions 每次提交结束先递增快照版本，再解除写入占用。页面仅在写入结束且持有同版本快照时才开放操作。播放、封面及离线用量在同一读取协程内完成并一起发布，旧版本返回时直接丢弃。清理完成也走同一个刷新入口。两个入口继续共用 ViewModel 内的写入任务与结果。
+- 新增 JVM 用例 `SettingsStateTest.storageRequiresFreshSnapshotEvenIfBusyWasNeverObserved`，对快速提交、门闩延迟、重复提交及 IO 失败检查新旧快照的启用条件。未修改设备测试或放宽断言，未增加等待。本轮不使用设备，由主会话复跑第 22 例和设备全集。
+- `./gradlew --offline --max-workers=3 :blitzwatch:assembleDebug :blitzwatch:assembleDebugAndroidTest :blitzwatch:testDebugUnitTest` 成功，JVM 104/104，零跳过。日志在 `/private/tmp/bw82/build-snapshot.log`。
