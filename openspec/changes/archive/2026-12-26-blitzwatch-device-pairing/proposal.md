@@ -23,4 +23,4 @@
 
 ## Impact
 
-按[实施计划](../../../blitzwatch/docs/implementation-plan.md)和[交互约定](../../../blitzwatch/docs/ui.md#settings)引入 `:core:pairing`、必要的构建依赖、下载器摄像头权限与发送页、东看看接收页和测试。两个应用保持独立安装与存储，下载器保持浅色。不改媒体 v1、Room、备份格式、列表服务或网页。按[验收清单](../../../blitzwatch/docs/decisions.md)用合成数据和本机回环做 Debug 验证，真实热点、真机和实车分别登记待测。
+按[实施计划](../../../../blitzwatch/docs/implementation-plan.md)和[交互约定](../../../../blitzwatch/docs/ui.md#settings)引入 `:core:pairing`、必要的构建依赖、下载器摄像头权限与发送页、东看看接收页和测试。两个应用保持独立安装与存储，下载器保持浅色。不改媒体 v1、Room、备份格式、列表服务或网页。按[验收清单](../../../../blitzwatch/docs/decisions.md)用合成数据和本机回环做 Debug 验证，真实热点、真机和实车分别登记待测。

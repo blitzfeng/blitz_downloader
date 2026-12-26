@@ -1,6 +1,6 @@
 # 东看看 P8.1 · 局域网扫码配置 Debug 验收
 
-[进度](../../progress.md) · [本次规范](../../../../openspec/changes/blitzwatch-device-pairing/specs/blitzwatch-device-pairing/spec.md) · [实施记录](../../../../openspec/changes/blitzwatch-device-pairing/verification.md) · [协议](../../api-contract.md) · [使用说明](../../sync.md)
+[进度](../../progress.md) · [本次规范](../../../../openspec/changes/archive/2026-12-26-blitzwatch-device-pairing/specs/blitzwatch-device-pairing/spec.md) · [实施记录](../../../../openspec/changes/archive/2026-12-26-blitzwatch-device-pairing/verification.md) · [协议](../../api-contract.md) · [使用说明](../../sync.md)
 
 2026-12-26。基线 `513ba73`，首交 `0a1f55a`，退修 `a8145aa`。主会话从 `ad7493c` 建立独立候选，集成到 `8fb0cf6`。本机 Debug 工程验收通过，下载器既有 Lint 错误单列。测试使用 1 台模拟器、2 个应用进程、0 台真实设备。
 

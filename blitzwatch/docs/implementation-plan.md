@@ -35,7 +35,7 @@
 | [P6.2](../../openspec/changes/archive/2026-12-26-blitzwatch-offline-management/proposal.md) | 离线页与空间管理，分项清理、更新、移除、批量重试 | P5、P6.1 | A08、A12、A13、A25、A33、A40，播放中清理、不同设备配额 |
 | [P7.1](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-server/proposal.md) | `server/blitzwatch-server/` 独立服务与 SQLite、授权、操作幂等、增量拉取、冲突、30 天回收站和备份 | P3.3，先与 P5 对齐列表契约 | A07、A17 服务部分，拒绝越权，丢响应重发、并发删除、恢复与过期 |
 | [P7.2](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-sync/proposal.md) | Android 列表同步，提交与拉取、断点续传、冲突副本、恢复与独立状态展示 | P5、P7.1 | A07、A16、A17、A30、A31、A35–A37、A40、A43，双设备交叉编辑 |
-| [P8.1](../../openspec/changes/blitzwatch-device-pairing/proposal.md) | `:core:pairing`、下载器扫码发送、东看看接收和独立验证，保留手动登录 | P1.1、P7.2 | 一次性配对、过期、取消、错误设备、热点隔离与重新配置 |
+| [P8.1](../../openspec/changes/archive/2026-12-26-blitzwatch-device-pairing/proposal.md) | `:core:pairing`、下载器扫码发送、东看看接收和独立验证，保留手动登录 | P1.1、P7.2 | 一次性配对、过期、取消、错误设备、热点隔离与重新配置 |
 | P8.2 | 汇总网盘、同步、播放、空间、外观、车机设置与诊断入口 | P6.2、P7.2、P8.1 | A04、A12、A20、A22、A24、A31、A34、A40 及失败反馈 |
 | P8.3 | 综合回归、弱网与规模测试、双端安装联调和实车复测 | P8.2 | 逐项复核 A01–A43、实车专表、两款应用回归与服务备份恢复 |
 

@@ -165,7 +165,7 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 
 ## P8.1 局域网配对 v1
 
-[设计](../../openspec/changes/blitzwatch-device-pairing/design.md) · [配对规范](../../openspec/changes/blitzwatch-device-pairing/specs/blitzwatch-device-pairing/spec.md)
+[设计](../../openspec/changes/archive/2026-12-26-blitzwatch-device-pairing/design.md) · [配对规范](../../openspec/changes/archive/2026-12-26-blitzwatch-device-pairing/specs/blitzwatch-device-pairing/spec.md)
 
 仅在两端前台使用一次。东看看负责短时监听并独立登录。下载器只发送核对过的候选配置。协议不依赖 OpenList 扩展、列表服务或云端中转。
 
