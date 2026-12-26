@@ -17,16 +17,45 @@ def day(ms):
 
 
 def snapshot(tx, site):
-    lists, purged = [], []
+    lists, purged, head = [], [], tx.head
     for row in tx.current():
         if row["body"]:
-            lists.append(decode(row["body"]))
+            state = decode(row["body"])
+            if state["deletedAt"] is not None and state["deletedAt"] <= tx.now - TTL:
+                # 手工导出使用只读连接，仅在快照中投影本次清除。
+                purged.append(dict(playlistId=row["id"], version=row["version"] + 1))
+                head += 1
+            else:
+                lists.append(state)
         else:
             purged.append(dict(playlistId=row["id"], version=row["version"]))
     receipts = [dict(hash=r["hash"], result=decode(r["result"])) for r in tx.sql(
         "SELECT hash,result FROM receipts WHERE scope=? ORDER BY op")]
-    return dict(format=1, siteHash=digest(site), scope=tx.s, exportedAt=tx.now, head=tx.head,
+    return dict(format=2, siteHash=digest(site), scope=tx.s, exportedAt=tx.now, head=head,
                 playlists=lists, purged=purged, receipts=receipts)
+
+
+def destination(root, scope):
+    # 挂载点缺失时禁止创建同名本地目录。
+    check(root.is_dir())
+    directory = root / scope
+    check(directory.resolve().is_relative_to(root.resolve())
+          and not directory.parent.is_symlink() and not directory.is_symlink())
+    return directory
+
+
+def initialize(cfg):
+    """只允许显式创建没有备份的新空间，防止把丢库误认为首次部署。"""
+    store = Store(cfg.path, cfg.site, set()) if cfg.path.exists() else None
+    missing = cfg.scopes.difference(store.generations if store else ())
+    check(missing)
+    for scope in missing:
+        directory = destination(cfg.root, scope)
+        check(not directory.exists() or not any(directory.iterdir()))
+    if store:
+        store.add_scopes(missing)
+    else:
+        Store.create(cfg.path, cfg.site, missing)
 
 
 def atomic(path, raw):
@@ -56,7 +85,7 @@ class Backup:
                 try:
                     with self.store.transaction(scope) as tx:
                         tx.db.execute("UPDATE spaces SET failed=1 WHERE scope=?", (scope,))
-                except sqlite3.Error:
+                except (sqlite3.Error, Error):
                     pass
         return success
 
@@ -64,6 +93,17 @@ class Backup:
         while True:
             self.tick()
             time.sleep(10)
+
+    def manual(self):
+        # 所有空间的源和目标都验证成功后才能动第一份备份。
+        check(self.store.readonly)
+        jobs = []
+        for scope in sorted(self.cfg.scopes):
+            with self.store.transaction(scope) as tx:
+                payload = snapshot(tx, self.cfg.site)
+            jobs.append(self.prepare(payload))
+        for job in jobs:
+            self.publish(*job)
 
     def export(self, scope, force):
         with self.store.transaction(scope) as tx:
@@ -74,19 +114,35 @@ class Backup:
                 return
             payload = snapshot(tx, self.cfg.site)
 
-        root = self.cfg.root
-        # 挂载点缺失时禁止创建同名本地目录。
-        check(root.is_dir())
-        directory = root / scope
-        check(directory.resolve().is_relative_to(root.resolve())
-              and not directory.parent.is_symlink() and not directory.is_symlink())
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        raw = encode(dict(data=payload, sha256=digest(payload)))
-        today = day(payload["exportedAt"])
+        self.publish(*self.prepare(payload))
+        with self.store.transaction(scope) as tx:
+            # 无变化回执也要导出。导出期间有新写入则保留待处理标记。
+            count = tx.sql("SELECT count(*) FROM receipts WHERE scope=?").fetchone()[0]
+            unchanged = tx.head == payload["head"] and count == len(payload["receipts"])
+            tx.db.execute("UPDATE spaces SET saved=?,failed=0,dirty=CASE WHEN ? THEN NULL ELSE dirty END "
+                          "WHERE scope=?", (payload["exportedAt"], unchanged, scope))
+
+    def prepare(self, payload):
+        scope = payload["scope"]
+        validate_data(payload, self.cfg, payload["exportedAt"])
+        directory = destination(self.cfg.root, scope)
         latest = directory / "latest.json"
+        # 即使误指向同站点、同空间的另一份已初始化库，也不能倒退或覆盖不同分支。
+        previous = latest if latest.exists() else max(directory.glob("????-??-??.json"), default=None)
+        if previous:
+            old = validate(previous.read_bytes(), self.cfg, payload["exportedAt"])
+            check(old["scope"] == scope and old["head"] <= payload["head"])
+            receipts = {r["result"]["operationId"]: r for r in payload["receipts"]}
+            check(all(receipts.get(r["result"]["operationId"]) == r for r in old["receipts"]))
+        return directory, day(payload["exportedAt"]), encode(dict(data=payload, sha256=digest(payload)))
+
+    @staticmethod
+    def publish(directory, today, raw):
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         history = directory / f"{today}.json"
         if not history.exists():
             atomic(history, raw)
+        atomic(directory / "latest.json", raw)
         for file in directory.glob("????-??-??.json"):
             try:
                 stamp = date.fromisoformat(file.stem)
@@ -94,13 +150,6 @@ class Backup:
                 continue
             if stamp <= today - timedelta(days=30):
                 file.unlink()
-        atomic(latest, raw)
-        with self.store.transaction(scope) as tx:
-            # 无变化回执也要导出。导出期间有新写入则保留待处理标记。
-            count = tx.sql("SELECT count(*) FROM receipts WHERE scope=?").fetchone()[0]
-            unchanged = tx.head == payload["head"] and count == len(payload["receipts"])
-            tx.db.execute("UPDATE spaces SET saved=?,failed=0,dirty=CASE WHEN ? THEN NULL ELSE dirty END "
-                          "WHERE scope=?", (payload["exportedAt"], unchanged, scope))
 
 
 def fields(obj, keys):
@@ -112,8 +161,12 @@ def validate(raw, cfg, now):
     fields(wrapper, "data sha256")
     data = wrapper["data"]
     check(digest(data) == wrapper["sha256"])
+    return validate_data(data, cfg, now)
+
+
+def validate_data(data, cfg, now):
     fields(data, "format siteHash scope exportedAt head playlists purged receipts")
-    check(number(data["format"]) and data["format"] == 1 and data["siteHash"] == digest(cfg.site))
+    check(number(data["format"]) and data["format"] == 2 and data["siteHash"] == digest(cfg.site))
     check(isinstance(data["scope"], str) and data["scope"] in cfg.scopes)
     check(number(data["exportedAt"]) and data["exportedAt"] <= now and number(data["head"]))
     check(all(isinstance(data[k], list) for k in ("playlists", "purged", "receipts")))
@@ -125,17 +178,20 @@ def validate(raw, cfg, now):
         versions[pid] = p["version"]
     for p in data["playlists"]:
         check(isinstance(p, dict))
-        fields(p, "playlistId version name manual deletedAt members" + (" conflictOf" if "conflictOf" in p else ""))
+        fields(p, "playlistId version name manual deletedAt deletionEpoch members"
+               + (" conflictOf" if "conflictOf" in p else ""))
         pid = p["playlistId"]
         check(uid(pid) and pid not in versions and number(p["version"], 1))
         versions[pid] = p["version"]
         check(number(p["manual"]) and label(p["name"]) and p["name"].strip() == p["name"])
+        epoch = p["deletionEpoch"]
+        check(number(epoch))
         if p["deletedAt"] is None:
-            check(p["name"] not in names)
+            check(p["name"] not in names and p["version"] >= 2 * epoch + 1)
             names.add(p["name"])
         else:
             check(number(p["deletedAt"]) and 0 <= data["exportedAt"] - p["deletedAt"] < TTL
-                  and p["version"] >= 2)
+                  and epoch >= 1 and p["version"] >= 2 * epoch)
         if "conflictOf" in p:
             check(uid(p["conflictOf"]) and p["conflictOf"] != pid)
             refs[pid] = p["conflictOf"]
@@ -195,7 +251,7 @@ def restore(cfg, paths, output, clock=now_ms):
     check(len(snapshots) == len(cfg.scopes) and {d["scope"] for d in snapshots} == cfg.scopes)
     with tempfile.TemporaryDirectory(dir=output.parent) as directory:
         staged = Path(directory) / "recovered.db"
-        store = Store(staged, cfg.site, cfg.scopes, lambda: now)
+        store = Store.create(staged, cfg.site, cfg.scopes, lambda: now)
         for data in snapshots:
             with store.transaction(data["scope"]) as tx:
                 tx.head = data["head"]

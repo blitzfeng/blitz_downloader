@@ -129,6 +129,7 @@
             "sequence": 1,
             "playlist": {
               "deletedAt": null,
+              "deletionEpoch": 0,
               "manual": 1,
               "members": [
                 {
@@ -146,6 +147,7 @@
             "sequence": 2,
             "playlist": {
               "deletedAt": null,
+              "deletionEpoch": 0,
               "manual": 1,
               "members": [
                 {
@@ -381,6 +383,7 @@
         "playlists": [
           {
             "deletedAt": 1800000000000,
+            "deletionEpoch": 1,
             "manual": 0,
             "members": [
               {
@@ -508,6 +511,7 @@
         "playlists": [
           {
             "deletedAt": null,
+            "deletionEpoch": 1,
             "manual": 0,
             "members": [
               {
@@ -528,6 +532,7 @@
           {
             "conflictOf": "00000000-0000-4000-8000-000000000001",
             "deletedAt": null,
+            "deletionEpoch": 0,
             "manual": 0,
             "members": [
               {

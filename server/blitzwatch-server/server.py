@@ -181,10 +181,11 @@ class Server(ThreadingHTTPServer):
 
 
 def main():
-    from backup import Backup, restore
+    from backup import Backup, initialize, restore
     parser = argparse.ArgumentParser()
     parser.add_argument("config", type=Path)
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("init")
     sub.add_parser("serve")
     sub.add_parser("export")
     recovery = sub.add_parser("restore")
@@ -194,13 +195,16 @@ def main():
     os.umask(0o077)
     cfg = Config(decode(args.config.read_bytes()))
     cfg.source = args.config
+    if args.command == "init":
+        initialize(cfg)
+        return
     if args.command == "restore":
         restore(cfg, args.snapshots, args.output)
         return
-    store = Store(cfg.path, cfg.site, cfg.scopes)
+    store = Store(cfg.path, cfg.site, cfg.scopes, readonly=args.command == "export")
     backup = Backup(cfg, store)
     if args.command == "export":
-        check(backup.tick(force=True))
+        backup.manual()
         return
     with Server(cfg, store) as server:
         threading.Thread(target=backup.run, daemon=True).start()

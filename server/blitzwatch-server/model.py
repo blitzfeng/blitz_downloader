@@ -143,9 +143,14 @@ def merge(base, live, draft):
     known = set(old)
     shared = known.intersection(left, right)
     original, a, b = ([x for x in seq if x in shared] for seq in (old, left, right))
-    if a != original and b != original and a != b:
+    # 以共同幸存项的原位置为准，合并互不相交的置换及两端相同的移动。
+    order = []
+    for before, current, incoming in zip(original, a, b):
+        if current != before and incoming != before and current != incoming:
+            return None
+        order.append(incoming if current == before else current)
+    if len(set(order)) != len(order):
         return None
-    order = b if a == original else a
     # 追加永远跟在重排之后。中间插回需要保留锚点，否则保留整份冲突稿。
     slots = {}
     used = {v for v, _ in order}

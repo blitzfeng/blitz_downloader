@@ -2,6 +2,8 @@
 import contextlib
 import io
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -70,7 +72,7 @@ class Suite(unittest.TestCase):
         self.cfg = Config(self.data)
         self.cfg.root.mkdir()
         self.clock = lambda: self.now
-        self.store = Store(self.cfg.path, self.cfg.site, self.cfg.scopes, self.clock)
+        self.store = Store.create(self.cfg.path, self.cfg.site, self.cfg.scopes, self.clock)
         self.server = start(self, Server(self.cfg, self.store, 0))
         self.gen = self.call("access")["generation"]
         self.pid, self.rel = fresh(), fresh()
@@ -126,7 +128,7 @@ class Suite(unittest.TestCase):
             self.assertRaises(Error, Config, dict(self.data, **patch))
         self.assertRaises(Error, Store, self.cfg.path, "other", self.cfg.scopes)
         with contextlib.closing(sqlite3.connect(self.cfg.path)) as db:
-            db.execute("PRAGMA user_version=2")
+            db.execute("PRAGMA user_version=3")
         self.assertRaises(Error, Store, self.cfg.path, self.cfg.site, self.cfg.scopes)
 
     def test_identity(self):
@@ -424,7 +426,7 @@ class Suite(unittest.TestCase):
             wrap = decode(first)
             data = wrap["data"]
             if mutation == "version":
-                data["format"] = 2
+                data["format"] = 1
             if mutation == "scope":
                 data["scope"] = "demo/other"
             if mutation == "relation":
@@ -471,15 +473,14 @@ class Suite(unittest.TestCase):
 
     def test_process(self):
         import socket
-        import subprocess
-        import sys
         config = self.dir/"test.json"
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         config.write_bytes(encode(dict(self.data, port=port, database=str(self.dir/"process"))))
         command = [sys.executable, "-B", "server.py", str(config)]
-        for _ in range(2):
+        subprocess.run(command+["init"], check=True)
+        for run in range(2):
             with subprocess.Popen(command+["serve"]) as proc:
                 try:
                     for attempt in range(100):
@@ -490,20 +491,31 @@ class Suite(unittest.TestCase):
                             except ConnectionRefusedError:
                                 time.sleep(.02)
                                 continue
-                            gen = decode(c.getresponse().read())["generation"]
+                            access = decode(c.getresponse().read())
                             break
                     else:
                         self.fail("进程未启动")
-                    if _ == 0:
-                        initial = gen
-                    self.assertEqual(initial, gen)
+                    self.assertEqual(access["head"], run)
+                    if run == 0:
+                        initial = access["generation"]
+                        with contextlib.closing(HTTPConnection("127.0.0.1", port, timeout=3)) as c:
+                            c.request("POST", "/files/watch-api/v1/libraries/demo/operations",
+                                      encode(dict(self.create(), generation=initial)),
+                                      {"Authorization": "car", "Content-Type": "application/json"})
+                            self.assertEqual(c.getresponse().status, 200)
+                    self.assertEqual(initial, access["generation"])
                 finally:
                     proc.terminate()
-        subprocess.run(command+["export"], check=True)
+            if run == 0:
+                subprocess.run(command+["export"], check=True)
+                snapshots = {p: p.read_bytes() for p in self.cfg.root.rglob("*.json")}
+            else:
+                self.assertEqual(snapshots, {p: p.read_bytes() for p in self.cfg.root.rglob("*.json")})
         out = self.dir/"restored.db"
         subprocess.run(command+["restore", "--output", out, *self.cfg.root.glob("*/*/latest.json")], check=True)
         with Store(out, self.cfg.site, self.cfg.scopes).transaction("demo/family") as tx:
             self.assertNotEqual(tx.gen, initial)
+            self.assertEqual(tx.head, 1)
 
     def test_readd_and_move(self):
         self.post(self.create("ABCD"))
@@ -553,3 +565,179 @@ class Suite(unittest.TestCase):
                 self.assertEqual(req["method"], "POST" if "body" in req else "GET")
                 actual = self.call(path, req.get("body"), res["status"], who=req["headers"]["Authorization"])
                 self.assertEqual(actual, res["body"])
+
+    def test_disjoint_moves(self):
+        for reverse in (False, True):
+            self.pid, self.rel = fresh(), fresh()
+            self.post(self.create("ABCD", str(reverse)))
+            a = self.op("edit", args=members("BA", self.rel))
+            b = self.op("edit", args=members("DC", self.rel, 2))
+            first, second = (b, a) if reverse else (a, b)
+            self.post(first)
+            result = self.post(second, who="car")
+            self.assertEqual(result["outcome"], "applied")
+            self.assertEqual(result["version"], 3)
+            self.assertEqual(self.post(second), result)
+            state = self.snap(who="car")
+            self.assertEqual(len(state), 1 + int(reverse))
+            for p in state:
+                self.assertEqual([m["videoId"] for m in p["members"]], list("BADC"))
+                self.assertNotIn("conflictOf", p)
+
+    def test_large_disjoint_moves(self):
+        ids = [str(i) for i in range(10000)]
+        self.post(self.create(ids))
+        first = members(ids[:5000][::-1], self.rel)
+        second = members(ids[5000:][::-1], self.rel, 5000)
+        self.post(self.op("edit", args=first))
+        self.post(self.op("edit", args=second), who="car")
+        self.assertEqual(self.snap()[0]["members"], first + second)
+
+    def test_invalid_epoch(self):
+        from backup import Backup, restore
+        from model import digest
+        self.post(self.create())
+        self.post(self.op("delete"))
+        self.assertTrue(Backup(self.cfg, self.store).tick(True))
+        paths = sorted(self.cfg.root.glob("*/*/latest.json"))
+        bad, out = self.dir/"bad.json", self.dir/"new.db"
+        for value in (None, False, 0, -1, 2, "1", 1.0):
+            wrapper = decode(paths[0].read_bytes())
+            state = wrapper["data"]["playlists"][0]
+            if value is None:
+                del state["deletionEpoch"]
+            else:
+                state["deletionEpoch"] = value
+            wrapper["sha256"] = digest(wrapper["data"])
+            bad.write_bytes(encode(wrapper))
+            self.assertRaises(Error, restore, self.cfg, [bad]+paths[1:], out, self.clock)
+            self.assertFalse(out.exists())
+
+    def test_epoch_snapshot(self):
+        from backup import Backup, restore
+        self.post(self.create())
+        initial = self.call("snapshot", who="car")
+        self.assertEqual(initial["playlists"][0]["deletionEpoch"], 0)
+        self.post(self.op("rename", 1, name="改"))
+        self.assertEqual(self.snap()[0]["deletionEpoch"], 0)
+        delete = self.op("delete", 2)
+        self.post(delete)
+        self.post(delete)
+        self.post(self.op("delete", 2))
+        self.post(self.op("restore", 3, name="改"))
+        self.post(self.append(base=4))
+        # 车机错过删除和恢复，直接取快照，仍可识别原表曾被删除。
+        current = self.call("snapshot", who="car")
+        p = current["playlists"][0]
+        self.assertEqual(p["playlistId"], self.pid)
+        self.assertIsNone(p["deletedAt"])
+        self.assertEqual(p["deletionEpoch"], 1)
+        self.assertEqual([e["playlist"]["deletionEpoch"] for e in self.page(0, 10)["changes"]],
+                         [0, 0, 1, 1, 1])
+        self.post(delete)
+        self.post(self.op("rename", 2, name="旧"), 409)
+        self.assertTrue(Backup(self.cfg, self.store).tick(True))
+        out = self.dir/"restored"
+        restore(self.cfg, self.cfg.root.glob("*/*/latest.json"), out, self.clock)
+        self.server.store = Store(out, self.cfg.site, self.cfg.scopes, self.clock)
+        recovered = self.call("snapshot", who="car")
+        self.assertNotEqual(recovered["generation"], self.gen)
+        self.assertEqual(recovered["playlists"], [p])
+        self.gen = recovered["generation"]
+        self.post(self.op("rename", 5, name="新"))
+        receipt = self.post(self.op("delete", 5))
+        by_id = {p["playlistId"]: p for p in self.snap()}
+        self.assertEqual(by_id[self.pid]["deletionEpoch"], 2)
+        self.assertEqual(by_id[receipt["conflictId"]]["deletionEpoch"], 0)
+        self.post(self.op("restore", 7, name="再次恢复"))
+        self.assertEqual(next(p for p in self.snap() if p["playlistId"] == self.pid)["deletionEpoch"], 2)
+
+    def test_cli_protect_backup(self):
+        import socket
+        config = self.dir/"test.json"
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            self.data["port"] = sock.getsockname()[1]
+        config.write_bytes(encode(self.data))
+        command = [sys.executable, "-B", "server.py", config]
+
+        def files():
+            return {p: p.read_bytes() for p in self.cfg.root.rglob("*.json")}
+
+        def refused(*commands):
+            for action in commands:
+                result = subprocess.run(command+[action], capture_output=True, timeout=4)
+                self.assertNotEqual(result.returncode, 0, action)
+                self.assertEqual(files(), originals)
+
+        self.post(self.create())
+        source = self.cfg.path.read_bytes()
+        subprocess.run(command+["export"], check=True)
+        self.assertEqual(self.cfg.path.read_bytes(), source)
+        originals = files()
+        self.assertEqual(len(originals), 2*len(self.cfg.scopes))
+        self.assertEqual(decode(originals[self.cfg.root/"demo/family/latest.json"])["data"]["head"], 1)
+        saved = self.cfg.path.rename(self.dir/"safe.db")
+        from backup import Backup
+        self.assertFalse(Backup(self.cfg, self.store).tick(True))
+        self.assertEqual(files(), originals)
+        refused("export", "serve", "init")
+        self.assertFalse(self.cfg.path.exists())
+        self.cfg.path.touch()
+        refused("export", "serve", "init")
+        self.assertEqual(self.cfg.path.read_bytes(), b"")
+        with contextlib.closing(sqlite3.connect(self.cfg.path)) as db:
+            db.execute("CREATE TABLE unrelated(id INTEGER)")
+        unknown = self.cfg.path.read_bytes()
+        refused("export", "serve", "init")
+        self.assertEqual(self.cfg.path.read_bytes(), unknown)
+
+        # 同一站点另一份库仅有部分空间，已有空间及缺少的空间都不能被初始化或覆盖。
+        other = self.dir/"other.db"
+        Store.create(other, self.cfg.site, {"demo/other"})
+        previous = other.read_bytes()
+        config.write_bytes(encode(dict(self.data, database=str(other))))
+        refused("export", "serve", "init")
+        self.assertEqual(other.read_bytes(), previous)
+        config.write_bytes(encode(dict(self.data, database=str(saved), upstream="http://127.0.0.1/other")))
+        refused("export", "serve", "init")
+        self.assertEqual(saved.read_bytes(), source)
+
+        # 即使站点、空间相同，错误的已初始化空库也不能倒退覆盖。
+        blank = self.dir/"blank.db"
+        wrong = Store.create(blank, self.cfg.site, self.cfg.scopes)
+        config.write_bytes(encode(dict(self.data, database=str(blank))))
+        refused("export")
+        self.assertFalse(Backup(self.cfg, wrong).tick(True))
+        self.assertEqual((self.cfg.root/"demo/family/latest.json").read_bytes(),
+                         originals[self.cfg.root/"demo/family/latest.json"])
+
+    def test_cli_add_space(self):
+        config = self.dir/"test.json"
+        command = [sys.executable, "-B", "server.py", config]
+        self.post(self.create())
+        self.data["bindings"].append(dict(account=9, libraryId="new", spaceId="room", canEdit=True))
+        config.write_bytes(encode(self.data))
+        self.assertNotEqual(subprocess.run(command+["export"], capture_output=True).returncode, 0)
+        self.assertEqual(list(self.cfg.root.iterdir()), [])
+        subprocess.run(command+["init"], check=True)
+        subprocess.run(command+["export"], check=True)
+        space = decode((self.cfg.root/"new/room/latest.json").read_bytes())["data"]
+        self.assertEqual(space["head"], 0)
+        self.assertEqual(self.call("access")["generation"], self.gen)
+        self.assertEqual(self.ids(), list("ABC"))
+
+    def test_cli_expiry(self):
+        from store import now_ms
+        self.now = now_ms() - TTL - 1
+        self.post(self.create())
+        self.post(self.op("delete"))
+        config = self.dir/"test.json"
+        config.write_bytes(encode(self.data))
+        before = self.cfg.path.read_bytes()
+        subprocess.run([sys.executable, "-B", "server.py", config, "export"], check=True)
+        self.assertEqual(self.cfg.path.read_bytes(), before)
+        data = decode((self.cfg.root/"demo/family/latest.json").read_bytes())["data"]
+        self.assertEqual(data["playlists"], [])
+        self.assertEqual(data["purged"], [dict(playlistId=self.pid, version=3)])
+        self.assertEqual(data["head"], 3)
