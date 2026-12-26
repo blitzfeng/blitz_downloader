@@ -22,4 +22,4 @@ P5 已把本机自建列表和待提交编辑一同保存。手机和车机离�
 
 ## Impact
 
-新增 `server/blitzwatch-server/` 和[服务契约](../../../blitzwatch/docs/api-contract.md)，执行[实施计划](../../../blitzwatch/docs/implementation-plan.md) A07、A17 服务部分并覆盖 A35、A40 相关失败路径。Android 同步与提示由 P7.2 负责。此次不改客户端、下载器、网页、扫码和媒体发布，不访问真实网盘或部署。
+新增 `server/blitzwatch-server/` 和[服务契约](../../../../blitzwatch/docs/api-contract.md)，执行[实施计划](../../../../blitzwatch/docs/implementation-plan.md) A07、A17 服务部分并覆盖 A35、A40 相关失败路径。Android 同步与提示由 P7.2 负责。此次不改客户端、下载器、网页、扫码和媒体发布，不访问真实网盘或部署。

@@ -2,7 +2,7 @@
 
 ## Context
 
-P5 的 [PendingEdit 与 EditArgument](../../../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/data/library/PlaylistDao.kt) 已按本机顺序保存，初始服务版本可空。[操作写入](../../../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/data/library/PlaylistRepository.kt)同时记录移动和删除，撤销插回使用新关系。遵循[同步方案](../../../blitzwatch/docs/sync.md)、[需求 §4](../../../blitzwatch/docs/requirements.md)和[服务 HTTP v1](../../../blitzwatch/docs/api-contract.md)。
+P5 的 [PendingEdit 与 EditArgument](../../../../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/data/library/PlaylistDao.kt) 已按本机顺序保存，初始服务版本可空。[操作写入](../../../../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/data/library/PlaylistRepository.kt)同时记录移动和删除，撤销插回使用新关系。遵循[同步方案](../../../../blitzwatch/docs/sync.md)、[需求 §4](../../../../blitzwatch/docs/requirements.md)和[服务 HTTP v1](../../../../blitzwatch/docs/api-contract.md)。
 
 ## Goals / Non-Goals
 

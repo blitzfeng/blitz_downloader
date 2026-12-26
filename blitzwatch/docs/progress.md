@@ -4,9 +4,9 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 至 P6.2 已通过工程验收并归档。见[复测与截图](verification/p6.2/README.md)。P7.1 已通过工程验收并集成，见[服务验收](verification/p7.1/README.md)。分期只构建 Debug，最终收尾时再构建 Release。
+- **阶段**　P0.1 至 P7.1 已通过工程验收并归档。见[服务验收](verification/p7.1/README.md)。分期只构建 Debug，最终收尾时再构建 Release。
 - **P7.1 基线**　`23222f2`。实施会话 `01a2ae88-d3c1-76a1-833b-c16a1ae9b407` 使用独立工作树 `b1c8/blitz_downloader` 和分支 `bw/p7-1-playlist-server`。
-- **P7.1**　[提案](../../openspec/changes/blitzwatch-playlist-server/proposal.md) · [服务规范](../../openspec/changes/blitzwatch-playlist-server/specs/blitzwatch-playlist-server/spec.md) · [设计](../../openspec/changes/blitzwatch-playlist-server/design.md) · [任务](../../openspec/changes/blitzwatch-playlist-server/tasks.md)。覆盖 A07、A17 的服务部分及 A35、A40 相关失败场景。
+- **P7.1**　[提案](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-server/proposal.md) · [服务规范](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-server/specs/blitzwatch-playlist-server/spec.md) · [设计](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-server/design.md) · [任务](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-server/tasks.md)。覆盖 A07、A17 的服务部分及 A35、A40 相关失败场景。
 - **P6.2 基线**　`8d5511f`。实施会话 `01a2ae09-9fc4-7dd3-ac78-dccf57bc08ca` 使用独立工作树 `739c/blitz_downloader` 和分支 `bw/p6-2-offline-management`。
 - **P6.2**　[提案](../../openspec/changes/archive/2026-12-26-blitzwatch-offline-management/proposal.md) · [离线管理规范](../../openspec/changes/archive/2026-12-26-blitzwatch-offline-management/specs/blitzwatch-offline-management/spec.md) · [设计](../../openspec/changes/archive/2026-12-26-blitzwatch-offline-management/design.md) · [任务](../../openspec/changes/archive/2026-12-26-blitzwatch-offline-management/tasks.md)。覆盖 A08、A12、A13、A25、A33、A40 的本机部分。
 - **P6.1 基线**　`858b96c`。实施会话 `01a2ade0-8cbc-7661-92e6-6e1bf631040a` 使用独立工作树 `68c0/blitz_downloader` 和分支 `bw/p6-1-offline-downloads`。
@@ -57,7 +57,7 @@
 | P5 | 本机自建列表 | 已归档 | `blitzwatch-local-playlists` | `01a2ac7c` / `bw/p5-local-playlists` | `59eacaf` · [工程验收](verification/p5/README.md) |
 | P6.1 | 离线任务 | 已归档 | `blitzwatch-offline-downloads` | `01a2ade0` / `bw/p6-1-offline-downloads` | `f2f5b0b` · [工程验收](verification/p6.1/README.md) |
 | P6.2 | 离线管理与空间 | 已归档 | `blitzwatch-offline-management` | `01a2ae09` / `bw/p6-2-offline-management` | `cb8df09` · [工程验收](verification/p6.2/README.md) |
-| P7.1 | 独立列表服务 | 已集成 | `blitzwatch-playlist-server` | `01a2ae88` / `bw/p7-1-playlist-server` | `a8e9154` · [工程验收](verification/p7.1/README.md) |
+| P7.1 | 独立列表服务 | 已归档 | `blitzwatch-playlist-server` | `01a2ae88` / `bw/p7-1-playlist-server` | `a8e9154` · [工程验收](verification/p7.1/README.md) |
 | P7.2 | Android 列表同步 | 待规划 | — | — | — |
 | P8.1 | 手机扫码配置 | 待规划 | — | — | — |
 | P8.2 | 完整设置 | 待规划 | — | — | — |
@@ -123,3 +123,4 @@
 | P6.2 归档 | 验收提交 `8606e05`，同步[离线管理正式规范](../../openspec/specs/blitzwatch-offline-management/spec.md)，5 条需求、14 个场景 | 本地验收包保存在 `build/blitzwatch-p6.2/BlitzWatch-P6.2-debug.apk`。P7.1 接续独立列表服务 |
 | P7.1 派发 | P6.2 归档 `38104ed`，从 `23222f2` 派发 19 项任务。仅独立列表服务、测试和变更交接材料 | 使用回环身份替身、合成双端和临时数据库，验证共享授权、重放、冲突、回收与备份恢复。只交付部署说明，不实际部署。Android 同步留给 P7.2 |
 | P7.1 验收 | 从 `3d6469b` 退修至 `a8e9154`，集成 `c5f7638`。保护已有备份、合并独立重排、持久化删除代次。19/19 项，[服务验收](verification/p7.1/README.md) | 服务 24/24、独立复测 3/3、Debug 基线 JVM 109/109。未接真实网盘、未部署，Android 同步留 P7.2 |
+| P7.1 归档 | 验收提交 `c3c2c95`，同步[列表服务正式规范](../../openspec/specs/blitzwatch-playlist-server/spec.md)，6 条需求、18 个场景 | 服务库与备份格式 2，HTTP v1、操作格式 1。P7.2 从已验收的接口和样例接入 |

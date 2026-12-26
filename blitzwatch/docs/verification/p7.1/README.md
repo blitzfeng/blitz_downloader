@@ -1,6 +1,6 @@
 # 东看看 P7.1 · 独立列表服务验收
 
-[进度](../../progress.md) · [本次规范](../../../../openspec/changes/blitzwatch-playlist-server/specs/blitzwatch-playlist-server/spec.md) · [实施验证](../../../../openspec/changes/blitzwatch-playlist-server/verification.md) · [运行及恢复手册](../../../../server/blitzwatch-server/README.md) · [HTTP 样例](../../../../server/blitzwatch-server/http-v1.json)
+[进度](../../progress.md) · [本次规范](../../../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-server/specs/blitzwatch-playlist-server/spec.md) · [实施验证](../../../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-server/verification.md) · [运行及恢复手册](../../../../server/blitzwatch-server/README.md) · [HTTP 样例](../../../../server/blitzwatch-server/http-v1.json)
 
 2026-12-26。基线 `23222f2`，首交 `3d6469b`，退修至 `a8e9154`。主会话在独立工作树补齐验收条件和服务契约 `a50ae2f`，集成到 `c5f7638`。本机隔离工程验收通过。
 
