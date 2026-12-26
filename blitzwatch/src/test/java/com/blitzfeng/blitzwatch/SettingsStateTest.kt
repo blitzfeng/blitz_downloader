@@ -4,6 +4,7 @@ import com.blitzfeng.blitzwatch.data.*
 import com.blitzfeng.blitzwatch.data.connection.*
 import com.blitzfeng.blitzwatch.data.library.*
 import com.blitzfeng.blitzwatch.ui.*
+import com.blitzfeng.blitzwatch.playback.Space
 import java.io.IOException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -95,5 +96,27 @@ class SettingsStateTest {
         } finally {
             owner.cancel()
         }
+    }
+
+    @Test fun storageRequiresFreshSnapshotEvenIfBusyWasNeverObserved() = runBlocking {
+        val actions = StorageActions(this)
+        val before = StorageSnapshot(actions.revision, Space(14541L, 0, null, 20000), null, null)
+        assertTrue(actions.ready(before))
+        actions.quota(1L) {}
+        actions.awaitIdle()
+        assertFalse(actions.busy)
+        assertFalse(actions.ready(before))
+        val after = before.copy(revision = actions.revision, space = Space(0, 0, null, 0))
+        assertTrue(actions.ready(after))
+        val gate = CompletableDeferred<Unit>()
+        actions.quota(2L) { gate.await(); throw IOException() }
+        assertFalse(actions.ready(after))
+        actions.quota(3L) { fail("在途写入不可重入") }
+        gate.complete(Unit)
+        actions.awaitIdle()
+        assertFalse(actions.ready(after))
+        assertFalse(actions.ready(before))
+        assertTrue(actions.ready(after.copy(revision = actions.revision)))
+        assertTrue(actions.quotaResult!!.contains("未保存"))
     }
 }
