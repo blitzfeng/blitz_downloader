@@ -84,6 +84,39 @@ internal class LibraryScreenTest {
         }
     }
 
+    @Test fun correctRejectedRestoreFromSettings() {
+        render()
+        val rev = repository.state.value.revision!!
+        val store = repository.playlists(rev, repository.state.value.session)
+        val key = UUID.randomUUID().toString()
+        val db = fixture.db
+        val rejected = runBlocking {
+            val row = RemoteList(key, 2, "原名", 1, 1, System.currentTimeMillis(), null, emptyList())
+            db.withTransaction {
+                SyncProjection(db, rev.localId).apply(PlaylistAccess("family", "g", 2, true, ""),
+                    Page(2, false, listOf(Event(key, 2, row))), true, null)
+            }
+            store.restore(key, db.playlists().find(rev.localId, key)!!.revision, "原名")
+            db.playlists().pending(rev.localId).single().also {
+                db.sync().write(Submission(it.operationId, "g", "NAME", 1))
+            }
+        }
+        compose.onNode(settings).performClick()
+        action("数据同步").performClick()
+        waitFor("核对「原名」")
+        compose.onNodeWithText("核对「原名」").performClick()
+        compose.waitUntilExactlyOneExists(hasTestTag("playlist-name"), 5000)
+        compose.onNodeWithTag("playlist-name").performTextReplacement("新名称")
+        compose.onNodeWithText("更名恢复").performClick()
+        compose.waitUntilDoesNotExist(hasTestTag("playlist-name"), 5000)
+        runBlocking {
+            val corrected = db.playlists().pending(rev.localId).single()
+            assertNotEquals(rejected.operationId, corrected.operationId)
+            assertEquals(key, corrected.playlistId)
+            assertEquals("新名称", db.playlists().find(rev.localId, key)!!.name)
+        }
+    }
+
     @Test fun dualLayoutsDayNightLargeTextAndReturn() {
         render()
         for ((w,h) in listOf(360 to 800, 720 to 1100, 1024 to 600, 320 to 640)) {
@@ -147,10 +180,12 @@ internal class LibraryScreenTest {
                     }
                 }
                 compose.onNodeWithContentDescription("返回设置").assertHeightIsAtLeast(48.dp)
+                val button = compose.onNodeWithText("立即同步")
+                val bounds = button.assertIsDisplayed().assertHeightIsAtLeast(48.dp).getUnclippedBoundsInRoot()
+                assertTrue(body.getUnclippedBoundsInRoot().bottom <= bounds.top)
                 save("summary")
-                reveal("立即同步")
-                compose.onNodeWithText("立即同步").assertHeightIsAtLeast(48.dp)
                 reveal("同步记录")
+                assertEquals(bounds, button.assertIsDisplayed().assertHeightIsAtLeast(48.dp).getUnclippedBoundsInRoot())
                 save("history")
                 reveal("晚风（冲突副本 1）")
                 compose.onNodeWithText("晚风（冲突副本 1）").performClick()

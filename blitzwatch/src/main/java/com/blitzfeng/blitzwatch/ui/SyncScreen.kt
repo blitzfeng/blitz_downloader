@@ -29,6 +29,7 @@ import java.util.Date
 internal fun syncTime(at: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(at))
 internal val PlaylistSummary.expired get() = problem == SyncIssue.EXPIRED.name || deletedAt?.let { System.currentTimeMillis() >= it + 2592000000L } == true
 internal val PlaylistSummary.syncLabel get() = when {
+    renameRestore -> "恢复重名，请更名恢复原列表"
     problem != null -> SyncIssue.valueOf(problem).hint
     deleted && deletedAt != null -> if (expired) "预计已到期，请同步核对" else "可恢复至 " + syncTime(deletedAt + 2592000000L)
     pending > 0 -> "待同步"
@@ -66,7 +67,7 @@ internal fun SyncScreen(car: Boolean, media: MediaLibraryRepository, local: Libr
     val dao = remember(rev) { rev?.let { media.syncDao() } }
     val position = remember(rev) { rev?.let { dao?.observe(it.localId) } }?.collectAsStateWithLifecycle(null)?.value
     val records = remember(rev) { rev?.let { dao?.history(it.localId) } }?.collectAsStateWithLifecycle(emptyList())?.value.orEmpty()
-    var correction by remember { mutableStateOf<PlaylistSummary?>(null) }
+    var correction by remember(home, position?.isolated == true) { mutableStateOf<PlaylistSummary?>(null) }
     val fix = correction
     val isolated = state?.issue == SyncIssue.SPACE || position?.isolated == true
     if (!isolated && home?.page != null) {
@@ -74,21 +75,24 @@ internal fun SyncScreen(car: Boolean, media: MediaLibraryRepository, local: Libr
     }
     if (!isolated && home != null && fix != null) {
         val back = { correction = null }
-        var name by remember { mutableStateOf(fix.name + "（另存）") }
-        WatchSheet("核对本机编辑", back) {
+        val restoring = fix.renameRestore
+        var name by remember(fix) { mutableStateOf(if (restoring) fix.name else fix.name + "（另存）") }
+        WatchSheet(if (restoring) "更名恢复原列表" else "核对本机编辑", back) {
             LazyColumn(Modifier.weight(1f, false)) {
                 item {
-                    Text("「${fix.name}」共 ${fix.count} 条 · ${fix.syncLabel}")
-                    Text("另存当前成员和顺序为新表，关闭自动离线。原表的待办将由新建操作替代，原表按服务结果显示。")
+                    Text("「${fix.name}」共 ${fix.count} 条")
+                    if (restoring) Text("原名称已被占用。换个名称恢复原列表，保留成员顺序和之后的编辑。")
+                    else Text("另存当前成员和顺序为新表，关闭自动离线。原表的待办将由新建操作替代，原表按服务结果显示。")
                     ListName(name) { name = it }
                     home.failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             }
-            ListButtons(back, "确认另存", !home.busy) {
+            ListButtons(back, if (restoring) "更名恢复" else "确认另存", !home.busy) {
                 home.submit {
-                    home.store.preserve(fix.playlistId, fix.revision, name)
+                    if (restoring) home.store.correctRestore(fix.playlistId, fix.revision, name)
+                    else home.store.preserve(fix.playlistId, fix.revision, name)
                     correction = null
-                    sync?.trigger("另存")
+                    sync?.trigger(if (restoring) "更名恢复" else "另存")
                 }
             }
         }
@@ -133,13 +137,8 @@ internal fun SyncScreen(car: Boolean, media: MediaLibraryRepository, local: Libr
                     }
                 }
             }
-            item {
-                if (local.loginRequired || state?.issue == SyncIssue.LOGIN || isolated)
-                    TextButton(configure, Modifier.heightIn(min = BlitzSpacing.touchTarget)) { Text(if (isolated) "核对网盘配置" else "重新登录") }
-                Button({ media.refresh(); sync?.trigger("立即同步") }, Modifier.heightIn(min = BlitzSpacing.touchTarget), enabled = !local.loginRequired &&
-                    local.scope != null && !local.busy && state?.stage.isNullOrEmpty()) {
-                    Text(if (local.problem != null || state?.issue != null) "重试 · 立即同步" else "立即同步")
-                }
+            if (local.loginRequired || state?.issue == SyncIssue.LOGIN || isolated) item {
+                TextButton(configure, Modifier.heightIn(min = BlitzSpacing.touchTarget)) { Text(if (isolated) "核对网盘配置" else "重新登录") }
             }
             if (!isolated && home != null) {
                 if (rows.any { it.deleted }) item {
@@ -167,6 +166,15 @@ internal fun SyncScreen(car: Boolean, media: MediaLibraryRepository, local: Libr
                     }
                 }
             }
+        }
+        Button(
+            { media.refresh(); sync?.trigger("立即同步") },
+            Modifier.widthIn(max = if (car) 960.dp else 560.dp).fillMaxWidth()
+                .padding(horizontal = BlitzSpacing.content, vertical = BlitzSpacing.inline)
+                .heightIn(min = BlitzSpacing.touchTarget),
+            enabled = !local.loginRequired && local.scope != null && !local.busy && state?.stage.isNullOrEmpty(),
+        ) {
+            Text(if (local.problem != null || state?.issue != null) "重试 · 立即同步" else "立即同步")
         }
     }
 }

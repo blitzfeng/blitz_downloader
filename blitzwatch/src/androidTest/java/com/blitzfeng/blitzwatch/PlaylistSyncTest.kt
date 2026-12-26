@@ -405,4 +405,152 @@ internal class PlaylistSyncTest {
         assertEquals(count, a.writes)
         assertEquals(listOf("00"), a.ids(key))
     }
+
+    @Test fun restoreNameCorrectionReplaysSameListAndKeepsTail() = scenario { a, b, prefix ->
+        val ids = listOf("03", "001", "00")
+        val key = a.repo.create(prefix, ids, true)
+        a.sync()
+        a.repo.delete(key, a.version(key))
+        a.sync()
+        b.sync()
+        a.repo.restore(key, a.version(key), prefix)
+        a.repo.add(key, a.version(key), listOf("04"))
+        val other = b.repo.create(prefix)
+        b.sync()
+        a.reject(SyncIssue.NAME)
+        val rejected = a.db.playlists().pending(a.id)
+        val summary = a.repo.observe().first().single { it.playlistId == key }
+        assertTrue(summary.renameRestore)
+        assertTrue(runCatching { a.repo.correctRestore(key, summary.revision, prefix) }.isFailure)
+        val renamed = "$prefix-恢复"
+        a.repo.correctRestore(key, summary.revision, renamed)
+        val fixed = a.db.playlists().pending(a.id)
+        assertEquals(rejected.drop(1), fixed.drop(1))
+        assertNotEquals(rejected.first().operationId, fixed.first().operationId)
+        assertEquals(rejected.first().copy(operationId = fixed.first().operationId, name = renamed), fixed.first())
+        a.fixture.reopen()
+        a.drop = true
+        a.reject(SyncIssue.NETWORK)
+        val frozen = a.lastBody
+        a.fixture.reopen()
+        a.afterWrite = { assertEquals(frozen, a.lastBody) }
+        a.sync()
+        b.sync()
+        for (d in listOf(a, b)) {
+            assertEquals(renamed, d.row(key).name)
+            assertEquals(ids + "04", d.ids(key))
+            assertFalse(d.row(key).autoOffline)
+            assertEquals(prefix, d.row(other).name)
+            assertTrue(d.db.playlists().pending(d.id).isEmpty())
+        }
+    }
+
+    @Test fun staleRestoreCorrectionCannotCrossDeletionCycle() = scenario { a, b, prefix ->
+        val key = a.repo.create(prefix, listOf("01"))
+        a.sync()
+        a.repo.delete(key, a.version(key))
+        a.sync()
+        b.sync()
+        a.repo.restore(key, a.version(key), prefix)
+        b.repo.create(prefix)
+        b.sync()
+        a.reject(SyncIssue.NAME)
+        val before = a.db.playlists().pending(a.id)
+        b.repo.restore(key, b.version(key), "$prefix-另一端")
+        b.repo.delete(key, b.version(key))
+        b.sync()
+        a.reject(SyncIssue.NAME)
+        assertTrue(runCatching { a.repo.correctRestore(key, a.version(key), "$prefix-迟到") }.isFailure)
+        assertFalse(a.repo.observe().first().single { it.playlistId == key }.renameRestore)
+        assertEquals(before, a.db.playlists().pending(a.id))
+    }
+
+    @Test fun lateLocalDeleteKeepsExplicitChoicesButRemoteCycleResets() = scenario { a, b, prefix ->
+        val key = a.repo.create(prefix, listOf("00", "01"), true)
+        a.sync()
+        a.watch(key, "00", 1)
+        repeat(2) { index ->
+            a.repo.delete(key, a.version(key))
+            a.repo.restore(key, a.version(key), prefix)
+            assertFalse(a.row(key).recent || a.row(key).autoOffline)
+            a.repo.automatic(key, a.version(key), true)
+            a.watch(key, "01", 2)
+            if (index == 1) {
+                a.drop = true
+                a.reject(SyncIssue.NETWORK)
+                a.fixture.reopen()
+            }
+            a.sync()
+            assertTrue(a.row(key).recent && a.row(key).autoOffline)
+            assertEquals(index + 1L, a.row(key).epoch)
+        }
+        b.sync()
+        b.repo.delete(key, b.version(key))
+        b.repo.restore(key, b.version(key), prefix)
+        b.sync()
+        a.sync()
+        assertFalse(a.row(key).recent || a.row(key).autoOffline)
+        assertNull(a.repo.quick("04"))
+    }
+
+    @Test fun realRebindRejectsOfflineDraftAndRestoresOriginalSources() = scenario { a, _, prefix ->
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = java.io.File(context.cacheDir, "p72-$prefix")
+        val cache = com.blitzfeng.blitzwatch.playback.PlaybackCache(context, java.io.File(root, "cache"), { 50000000000L })
+        val owner = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val state = MutableStateFlow(LibraryState(a.rev.scope, revision = a.rev, session = 1))
+        val access = Access(a.rev, 1)
+        val dao = a.db.offline()
+        val ready = CompletableDeferred<Unit>()
+        val offline = OfflineRepository(owner, { a.db }, state, cache, java.io.File(root, "copies"), { false },
+            { _, _ -> error("禁止取流") }, { ready.await() })
+        try {
+            val key = a.repo.create(prefix, listOf("00", "01"), true)
+            a.sync()
+            a.watch(key, "00", 1)
+            val receipt = a.repo.quick("02")!!
+            val assignment = a.repo.assignment("01")
+            val source = offline.lists(access).single { it.playlistId == key }
+            val draft = offline.preview(access, source).select(setOf("01"))
+            val all = offline.preview(access, null)
+            val assets = all.rows.associate { it.asset.videoId to it.asset }
+            dao.exclude(Exclusion(a.id, "01"))
+            dao.save(DownloadTask(assets.getValue("03"), true, status = DownloadStatus.PAUSED))
+            ready.complete(Unit)
+            withTimeout(10000) { offline.state.first { "00" in it.tasks } }
+            val writes = a.writes
+            control("rebind")
+            a.reject(SyncIssue.SPACE)
+            withTimeout(10000) { offline.state.first { it.tasks.keys == setOf("03") } }
+            assertTrue(offline.lists(access).isEmpty())
+            assertTrue(dao.automatic(a.id).isEmpty())
+            assertFalse(dao.requested(a.id, "00"))
+            assertTrue(dao.choices(a.id, key).isEmpty())
+            assertTrue(a.db.orderedIds(a.rev, VideoQuery(playlist = key)).orEmpty().isEmpty())
+            assertTrue(runCatching { offline.preview(access, source) }.isFailure)
+            assertTrue(runCatching { offline.submit(draft) }.isFailure)
+            assertTrue(runCatching { offline.automatic(access, listOf(source), emptySet()) }.isFailure)
+            assertTrue(runCatching { a.repo.quick("04") }.isFailure)
+            assertEquals(writes, a.writes)
+            offline.submit(offline.preview(access, null).select(setOf("04")))
+            assertTrue(dao.task(a.id, "04")!!.manual)
+            assertEquals(DownloadStatus.PAUSED, dao.task(a.id, "03")!!.status)
+            assertEquals(listOf("01"), dao.excluded(a.id))
+            control("original")
+            a.sync()
+            assertTrue(dao.requested(a.id, "00"))
+            assertTrue(offline.lists(access).any { it.playlistId == key && it.autoOffline })
+            assertTrue(runCatching { offline.submit(draft) }.isFailure)
+            assertTrue(runCatching { offline.automatic(access, listOf(source), emptySet()) }.isFailure)
+            assertTrue(runCatching { a.repo.change(receipt) }.isFailure)
+            assertTrue(runCatching { a.repo.assign(assignment, emptySet()) }.isFailure)
+            assertEquals(listOf("01"), dao.excluded(a.id))
+            assertTrue(dao.task(a.id, "04")!!.manual)
+        } finally {
+            control("original")
+            owner.coroutineContext.job.cancelAndJoin()
+            cache.release()
+            root.deleteRecursively()
+        }
+    }
 }

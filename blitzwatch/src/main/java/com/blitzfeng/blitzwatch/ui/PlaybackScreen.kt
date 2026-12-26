@@ -60,7 +60,11 @@ internal fun PlaybackScreen(
 ) {
     val scope = rememberCoroutineScope()
     val input = remember(session) { PlaybackInput(scope) }
-    val adding = remember(lists) { lists?.let { QuickSave(it, store, scope) } }
+    val binding = remember(lists) { lists?.binding() }?.collectAsState(initial = null)?.value ?: ListBinding()
+    val adding = key(lists, binding) {
+        val saveScope = rememberCoroutineScope()
+        remember { lists?.takeUnless { binding.isolated }?.let { QuickSave(it, store, saveScope) } }
+    }
     SideEffect { input.save = { quick -> session.film?.let { adding?.open(it, quick) } } }
     val activity = checkNotNull(LocalActivity.current)
     val media = session.mediaSession

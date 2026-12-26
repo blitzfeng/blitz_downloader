@@ -87,7 +87,7 @@ with TemporaryDirectory() as directory:
     path = Path(directory) / "offline.db"
     db = sqlite3.connect(path)
     db.execute("PRAGMA foreign_keys=ON")
-    populate(db, 5, include_pending=False)
+    populate(db, 7, include_pending=False)
 
     def member(playlist):
         db.execute("INSERT INTO playlists VALUES('old',?,?,1,1,?,1,NULL,0,NULL,0,1)", [playlist] * 3)

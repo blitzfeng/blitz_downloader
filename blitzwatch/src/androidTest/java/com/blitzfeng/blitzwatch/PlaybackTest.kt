@@ -144,6 +144,26 @@ internal class PlaybackTest {
         if (changed) fixture.dao.writeAssets(listOf(asset.copy(sha256 = "0".repeat(64))))
     }
 
+    @Test fun isolationClosesManagementDraft() {
+        val lists = p5Render()
+        val id = lists.revision.localId
+        val key = runBlocking { lists.create("隔离样片", listOf("01")) }
+        p5Click("播放列表")
+        p5Click("隔离样片")
+        p5Click("管理")
+        p5Click("重命名")
+        p5Name("未保存")
+        val isolated = SyncPosition(id, "family", "g", 0, isolated = true, bindingRevision = 1)
+        runBlocking { fixture.db.sync().write(isolated) }
+        compose.waitUntilDoesNotExist(hasTestTag("playlist-name"), 5000)
+        compose.waitUntilDoesNotExist(hasText("隔离样片"), 5000)
+        runBlocking { fixture.db.sync().write(isolated.copy(isolated = false)) }
+        p5Click("播放列表")
+        waitFor(hasText("隔离样片"))
+        compose.onAllNodesWithTag("playlist-name").assertCountEquals(0)
+        assertEquals("隔离样片", runBlocking { fixture.db.playlists().find(id, key)!!.name })
+    }
+
     @Test fun coldPlayingOnlyOnceAndPassiveBackground() {
         seedPoint(PlayIntent.PLAY)
         settings = WatchSettings(autoResume = true, resumePlayback = false)

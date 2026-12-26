@@ -48,6 +48,7 @@ internal class VideoSql(private val id: String, query: VideoQuery) {
         if (query.playlist != null) append(" JOIN playlist_items i USING(localId, videoId)")
         append(" WHERE v.localId = ? AND v.available = 1")
         query.playlist?.let {
+            append(" AND NOT EXISTS (SELECT 1 FROM SyncPosition s WHERE s.localId=i.localId AND s.isolated=1)")
             append(" AND i.playlistId = ? AND i.ordinal IS NOT NULL")
             append(" AND EXISTS (SELECT 1 FROM playlists p WHERE p.localId=i.localId AND p.playlistId=i.playlistId AND p.activeName IS NOT NULL)")
             args.add(it)

@@ -39,7 +39,7 @@ internal data class EditArgument(
 internal data class PlaylistSummary(
     val playlistId: String, val name: String, val created: Long, val manual: Long, val revision: Long,
     val played: Long?, val recent: Boolean, val deleted: Boolean, val count: Int, val autoOffline: Boolean,
-    val pending: Int, val deletedAt: Long?, val conflictOf: String?, val problem: String?,
+    val pending: Int, val deletedAt: Long?, val conflictOf: String?, val problem: String?, val renameRestore: Boolean,
     @Embedded(prefix = "cover_") val cover: Cover?,
 )
 
@@ -55,6 +55,9 @@ internal interface PlaylistDao {
             (SELECT count(*) FROM sync_operations o WHERE o.localId=p.localId AND o.playlistId=p.playlistId) AS pending,
             (SELECT s.problem FROM sync_operations o JOIN Submission s USING(operationId)
                 WHERE o.localId=p.localId AND o.playlistId=p.playlistId AND s.problem IS NOT NULL LIMIT 1) AS problem,
+            EXISTS(SELECT 1 FROM sync_operations o JOIN Submission s USING(operationId)
+                WHERE o.localId=p.localId AND o.playlistId=p.playlistId AND o.kind='restore' AND s.problem='NAME'
+                AND r.deletedAt IS NOT NULL AND o.baseVersion=r.version AND s.basisEpoch=r.deletionEpoch) AS renameRestore,
             r.conflictOf, CASE WHEN EXISTS(SELECT 1 FROM sync_operations o WHERE o.localId=p.localId
                 AND o.playlistId=p.playlistId AND o.kind='delete') THEN NULL ELSE r.deletedAt END AS deletedAt,
             p.activeName IS NULL AS deleted, (SELECT count(*) FROM playlist_items i

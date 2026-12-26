@@ -44,6 +44,11 @@ private fun JsonObject.fields(vararg keys: String) = require(keySet() == keys.to
 internal fun validLabel(s: String) = s.isNotBlank() && "://" !in s && s.none { it.isISOControl() } &&
     s.toByteArray().decodeToString() == s
 
+// 每次删除与恢复各占一个版本。用除法比较，避免对不可信的 Long 乘二溢出。
+internal fun validDeletionCycle(version: Long, epoch: Long, deleted: Long?): Boolean =
+    version >= 1 && if (deleted == null) epoch in 0..(version - 1) / 2
+    else epoch in 1..version / 2 && deleted in 0..Long.MAX_VALUE - 2592000000L
+
 private fun JsonObject.listEvent(): Event {
     val id = uuid("playlistId")
     val source = if (has("conflictOf")) uuid("conflictOf") else null
@@ -62,7 +67,7 @@ private fun JsonObject.listEvent(): Event {
     val deleted = optional("deletedAt")
     val epoch = number("deletionEpoch")
     val version = number("version", 1)
-    require(epoch < version && (deleted == null || epoch > 0 && deleted <= Long.MAX_VALUE - 2592000000L))
+    require(validDeletionCycle(version, epoch, deleted))
     return Event(id, version, RemoteList(id, version, name, number("manual"), epoch, deleted, source, members))
 }
 

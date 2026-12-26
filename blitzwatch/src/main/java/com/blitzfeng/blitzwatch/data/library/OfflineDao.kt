@@ -31,6 +31,7 @@ internal fun Asset.sameVersion(other: Asset?) = other != null && localId == othe
 private const val AUTO = """SELECT DISTINCT i.videoId FROM playlist_items i JOIN playlists p USING(localId,playlistId)
     JOIN videos v USING(localId,videoId)
     WHERE i.localId=:id AND p.activeName IS NOT NULL AND p.autoOffline=1 AND i.ordinal IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM SyncPosition s WHERE s.localId=i.localId AND s.isolated=1)
     AND v.available=1 AND NOT EXISTS (SELECT 1 FROM offline_exclusions e WHERE e.localId=i.localId AND e.videoId=i.videoId)"""
 
 @Dao
@@ -60,7 +61,9 @@ internal interface OfflineDao {
         LEFT JOIN offline_files f ON f.localId=m.localId AND f.videoId=m.videoId
         LEFT JOIN download_tasks d ON d.localId=m.localId AND d.videoId=m.videoId AND d.status!='CANCELLED'
         WHERE m.localId=:id AND m.role='video' AND v.available=1 AND m.size>0 AND f.token IS NULL AND d.token IS NULL
-        AND (:list IS NULL OR EXISTS(SELECT 1 FROM playlist_items i WHERE i.localId=m.localId AND i.videoId=m.videoId
+        AND (:list IS NULL OR EXISTS(SELECT 1 FROM playlist_items i JOIN playlists p USING(localId,playlistId)
+            WHERE i.localId=m.localId AND i.videoId=m.videoId AND p.activeName IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM SyncPosition s WHERE s.localId=i.localId AND s.isolated=1)
             AND i.playlistId=:list AND i.ordinal IS NOT NULL))
         ORDER BY v.downloadedAtMs DESC, m.videoId""")
     suspend fun choices(id: String, list: String?): List<DownloadChoice>

@@ -7,7 +7,55 @@ internal class SyncProjection(private val db: WatchDatabase, private val id: Str
     private val sync = db.sync()
     private val local = db.playlists()
 
+    private fun requireResponse(valid: Boolean) {
+        if (!valid) throw SyncFailure(SyncIssue.RESPONSE)
+    }
+
+    private suspend fun validateEvent(event: Event, old: ConfirmedList?, snapshot: Boolean, replacing: Boolean) {
+        val row = event.row
+        if (!snapshot) {
+            val previous = old?.version ?: 0L
+            requireResponse(previous < Long.MAX_VALUE && event.version == previous + 1)
+        }
+        if (row == null) {
+            requireResponse(!snapshot && old?.deletedAt != null)
+            return
+        }
+        requireResponse(row.id == event.id && row.version == event.version &&
+            validDeletionCycle(row.version, row.epoch, row.deleted))
+        if (replacing || old == null) return
+        requireResponse(old.conflictOf == row.source && row.version >= old.version && row.epoch >= old.deletionEpoch)
+        val delta = row.version - old.version
+        val cycles = row.epoch - old.deletionEpoch
+        if (delta == 0L) {
+            requireResponse(snapshot && row.deleted == old.deletedAt && row.name == old.name && row.manual == old.manual &&
+                sync.members(id, row.id).map { RemoteMember(it.videoId, it.relation) } == row.members)
+        } else if (delta == 1L) {
+            // 仅允许活动编辑、活动转删除、删除转恢复。服务不能直接修改回收站中的表。
+            when {
+                old.deletedAt != null -> requireResponse(row.deleted == null && cycles == 0L &&
+                    row.manual == old.manual && sync.members(id, row.id).map { RemoteMember(it.videoId, it.relation) } == row.members)
+                row.deleted != null -> requireResponse(cycles == 1L)
+                else -> requireResponse(cycles == 0L)
+            }
+        } else {
+            // 跨页快照可能漏掉完整周期，仍需容纳所有删除、恢复所需的最少版本数。
+            val available = delta - (if (old.deletedAt != null) 1 else 0) + (if (row.deleted != null) 1 else 0)
+            requireResponse(cycles <= available / 2 && (row.deleted == null || cycles > 0))
+        }
+    }
+
+    suspend fun resetDevice(key: String, purged: Boolean = false) {
+        val p = local.find(id, key) ?: return
+        local.write(p.copy(activeName = if (purged) null else p.activeName, epoch = p.epoch + 1,
+            recent = false, autoOffline = false, revision = p.revision + 1))
+    }
+
     suspend fun apply(access: PlaylistAccess, page: Page, snapshot: Boolean, before: SyncPosition?) {
+        requireResponse(before == sync.position(id) && (before == null || before.space == access.space))
+        if (!snapshot) requireResponse(before != null && before.generation == access.generation &&
+            page.cursor >= before.cursor && page.cursor - before.cursor == page.events.size.toLong() &&
+            (!page.more || page.events.isNotEmpty()))
         val changed = linkedSetOf<String>()
         val reset = hashSetOf<String>()
         val replacing = before != null && (before.generation != access.generation || page.cursor < before.cursor)
@@ -19,7 +67,14 @@ internal class SyncProjection(private val db: WatchDatabase, private val id: Str
         }
         if (snapshot) {
             val present = page.events.mapTo(hashSetOf()) { it.id }
-            for (row in sync.lists(id)) {
+            val prior = sync.lists(id)
+            if (!replacing && page.cursor == before?.cursor) {
+                // 同代同游标快照只能重放，不能凭空增加、升级或清除列表。
+                val versions = prior.associate { it.playlistId to it.version }
+                requireResponse(versions.size == page.events.size && present.size == versions.size &&
+                    page.events.all { versions[it.id] == it.version })
+            }
+            for (row in prior) {
                 if (row.playlistId !in present) {
                     changed.add(row.playlistId)
                     reset.add(row.playlistId)
@@ -32,13 +87,7 @@ internal class SyncProjection(private val db: WatchDatabase, private val id: Str
             val key = event.id
             val old = sync.confirmed(id, key)
             val row = event.row
-            if (!snapshot && event.version != (old?.version ?: 0) + 1 && row != null)
-                throw SyncFailure(SyncIssue.RESYNC)
-            if (!replacing && old != null && row != null &&
-                (old.deletionEpoch > row.epoch || old.version > row.version ||
-                    old.deletedAt == null && row.deleted != null && old.deletionEpoch == row.epoch))
-                throw SyncFailure(SyncIssue.RESPONSE)
-            if (row == null && old != null && event.version <= old.version) throw SyncFailure(SyncIssue.RESPONSE)
+            validateEvent(event, old, snapshot, replacing)
             changed.add(key)
             sync.clearConfirmed(id, key)
             if (row == null) {
@@ -46,28 +95,33 @@ internal class SyncProjection(private val db: WatchDatabase, private val id: Str
                 sync.forget(id, key)
                 continue
             }
-            if (replacing || row.epoch != (old?.deletionEpoch ?: 0L)) reset.add(key)
+            // 本机删除已在编辑事务内清过一次。只有同代已冻结、基于同一版本的删除
+            // 才可能是本机回声。若实际回执为 unchanged，确认事务会补做远端重置。
+            val delete = pending[key]?.firstOrNull()?.takeIf { it.kind == "delete" }
+            val frozen = delete?.let { sync.frozen(it.operationId) }
+            val ownCycle = old != null && old.deletedAt == null && row.deleted != null &&
+                delete?.baseVersion == old.version && frozen?.generation == access.generation &&
+                frozen.problem == null && frozen.basisEpoch == old.deletionEpoch && row.epoch == old.deletionEpoch + 1
+            val remoteRestore = old?.deletedAt != null && row.deleted == null && delete != null && frozen != null
+            if (replacing || remoteRestore || (!ownCycle && row.epoch != (old?.deletionEpoch ?: 0L))) reset.add(key)
             sync.write(ConfirmedList(id, key, row.version, row.name, row.manual, row.epoch, row.deleted, row.source))
             sync.write(row.members.mapIndexed { index, m -> ConfirmedItem(id, key, index, m.video, m.relation) })
             if (row.source != null && old == null) sync.log(SyncRecord(localId = id, at = System.currentTimeMillis(),
                 reason = "冲突副本", summary = "原表 ${row.source.take(8)} · 副本 ${key.take(8)}"))
         }
         for (key in reset) {
-            val p = local.find(id, key) ?: continue
-            // 本机删除已经使旧播放来源失效，回执不能再递增一次。
-            val counted = pending[key]?.any { it.kind == "delete" } == true
             val purged = sync.confirmed(id, key) == null
             if (purged) pending[key]?.firstOrNull()?.let { block(it, access, SyncIssue.EXPIRED) }
-            local.write(p.copy(activeName = if (purged) null else p.activeName, epoch = if (counted) p.epoch else p.epoch + 1, recent = false,
-                autoOffline = false, revision = p.revision + 1))
+            resetDevice(key, purged)
         }
         if (changed.isNotEmpty()) project(changed)
-        sync.write(SyncPosition(id, access.space, access.generation, page.cursor, before?.success, access.backup))
+        sync.write(SyncPosition(id, access.space, access.generation, page.cursor, before?.success, access.backup,
+            bindingRevision = before?.bindingRevision ?: 0))
     }
 
     suspend fun block(op: PendingEdit, access: PlaylistAccess, issue: SyncIssue) {
         val prior = sync.frozen(op.operationId)
-        sync.write(Submission(op.operationId, prior?.generation ?: access.generation, issue.name))
+        sync.write((prior ?: Submission(op.operationId, access.generation)).copy(problem = issue.name))
     }
 
     suspend fun project(changed: Set<String>) {

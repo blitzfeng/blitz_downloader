@@ -128,7 +128,7 @@ internal suspend fun WatchDatabase.saveViewing(point: PlaybackPoint, round: Roun
     round.origin?.let { origin ->
         val lists = playlists()
         val row = lists.find(id, origin.playlistId)
-        if (row?.activeName != null && row.epoch == origin.epoch) {
+        if (row?.activeName != null && row.epoch == origin.epoch && sync().position(id)?.isolated != true) {
             if (!row.recent) {
                 lists.resetRecent(id)
                 lists.markRecent(id, origin.playlistId)

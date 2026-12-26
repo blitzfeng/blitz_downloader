@@ -92,9 +92,14 @@ internal class OfflineRepository(
         ids.chunked(400).flatMap { dao.taskCards(access.id, it) }.associateBy { it.videoId }
     }
 
-    suspend fun lists(access: Access) = transaction(access) { db.playlists().active(access.id) }
+    fun binding(access: Access) = db.sync().binding(access.id)
+
+    suspend fun lists(access: Access) = transaction(access) {
+        if (db.sync().position(access.id)?.isolated == true) emptyList() else db.playlists().active(access.id)
+    }
 
     suspend fun automatic(access: Access, original: List<Playlist>, selected: Set<String>) = change(access) {
+        check(db.sync().position(access.id)?.isolated != true)
         val active = db.playlists().active(access.id).associateBy { it.playlistId }
         for (row in original) {
             val enabled = row.playlistId in selected
@@ -107,6 +112,7 @@ internal class OfflineRepository(
 
     private suspend fun choices(access: Access, source: Playlist?): List<DownloadChoice> {
         if (source != null) {
+            check(db.sync().position(access.id)?.isolated != true)
             val latest = db.playlists().find(access.id, source.playlistId)
             check(source.localId == access.id && latest?.activeName != null &&
                 latest.revision == source.revision && latest.epoch == source.epoch)
