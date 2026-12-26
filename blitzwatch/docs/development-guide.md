@@ -47,6 +47,8 @@ P8.1 已按[扫码配置任务](../../openspec/changes/archive/2026-12-26-blitzw
 
 P8.2 已按[双端设置任务](../../openspec/changes/archive/2026-12-27-blitzwatch-settings/tasks.md)及[接口](api-contract.md)完成设置整合，见[集成验收](verification/p8.2/README.md)。仅限东看看设置、导航、相关状态与测试接入点和本变更交接材料。复核当前库与两路同步、偏好读写异常、播放及空间一致性、日夜布局、返回与 Debug 隐藏检测。仅在专用 WatchP61 使用合成数据与本机回环，P8.1 只需回归入口和手动回退，不启动真实扫码或对外监听。
 
+P8.3 按[综合验收任务](../../openspec/changes/blitzwatch-integration-acceptance/tasks.md)逐项回填[验收矩阵](../../openspec/changes/blitzwatch-integration-acceptance/acceptance.md)。纯回归工作包沿用正式规范，OpenSpec 声明跳过规范增量。只允许本次变更内的交接材料和东看看测试源。两应用仅 Debug，普通下载器只构建，设备仅限专用 WatchP61 和隔离包。遇生产代码缺陷向主会话报告复现与影响，缺设备时交付实测清单。
+
 P2.2 按[筛选任务](../../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/tasks.md)推进。对照车机作者侧栏和手机标签弹层，验证组合计数、离线排序、已看隔离、换库和完整 ID 序列。有 Room 变化时保留旧 schema，验证升级。仅用合成库和指定模拟器。
 
 从 P2.1 起，每阶段仅构建 Debug，禁用会连带打 Release 包的聚合命令。Release 统一到最终收尾。两款应用的 Debug 和 Release 对应复用下载器现有签名。可用 `:app:signingReport :blitzwatch:signingReport` 核对证书，只记录指纹比对结果。P1.2 旧 Debug 包证书不同，不能直接覆盖安装，需先妥善保存重要本机数据。

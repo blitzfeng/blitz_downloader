@@ -5,6 +5,7 @@
 ## 当前交接点
 
 - **阶段**　P0.1 至 P8.2 已通过工程验收并归档。见[双端设置验收](verification/p8.2/README.md)。分期只构建 Debug，最终收尾时再构建 Release。
+- **P8.3**　[提案](../../openspec/changes/blitzwatch-integration-acceptance/proposal.md) · [矩阵](../../openspec/changes/blitzwatch-integration-acceptance/acceptance.md) · [设计](../../openspec/changes/blitzwatch-integration-acceptance/design.md) · [任务](../../openspec/changes/blitzwatch-integration-acceptance/tasks.md)。在同一 Debug 候选上复核 A01–A43、双应用、弱网、规模和恢复。实车与真机单列。
 - **P8.2 基线**　`609c678`。实施会话 `01a2b254-2851-7572-aa9c-bb08d2052f61` 使用独立工作树 `acc3/blitz_downloader` 和分支 `bw/p8-2-settings`。
 - **P8.2**　[提案](../../openspec/changes/archive/2026-12-27-blitzwatch-settings/proposal.md) · [设置规范](../../openspec/changes/archive/2026-12-27-blitzwatch-settings/specs/blitzwatch-settings/spec.md) · [设计](../../openspec/changes/archive/2026-12-27-blitzwatch-settings/design.md) · [任务](../../openspec/changes/archive/2026-12-27-blitzwatch-settings/tasks.md)。覆盖 A04、A12、A20、A22、A24、A31、A34、A40 和设置失败恢复。
 - **P8.1 基线**　`513ba73`。实施会话 `01a2b1c4-016f-7772-a8de-512021fd989f` 使用独立工作树 `209f/blitz_downloader` 和分支 `bw/p8-1-device-pairing`。
@@ -67,7 +68,7 @@
 | P7.2 | Android 列表同步 | 已归档 | `blitzwatch-playlist-sync` | `01a2b153` / `bw/p7-2-playlist-sync` | `f39f995` · [工程验收](verification/p7.2/README.md) |
 | P8.1 | 手机扫码配置 | 已归档 | `blitzwatch-device-pairing` | `01a2b1c4` / `bw/p8-1-device-pairing` | `a8145aa` · [工程验收](verification/p8.1/README.md) |
 | P8.2 | 完整设置 | 已归档 | `blitzwatch-settings` | `01a2b254` / `bw/p8-2-settings` | `22e5818` · [工程验收](verification/p8.2/README.md) |
-| P8.3 | 综合验收 | 待规划 | — | — | — |
+| P8.3 | 综合验收 | 待派发 | `blitzwatch-integration-acceptance` | — | — |
 
 ## 专项验证
 
