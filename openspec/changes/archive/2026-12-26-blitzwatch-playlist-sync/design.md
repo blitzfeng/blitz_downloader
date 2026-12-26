@@ -2,7 +2,7 @@
 
 ## Context
 
-依赖 [P5 操作格式](../../../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/data/library/PlaylistDao.kt)、[P6.2 本机离线](../../../blitzwatch/docs/verification/p6.2/README.md)和 [P7.1 服务手册](../../../server/blitzwatch-server/README.md)。Room v6 已保存本机序号、服务版本、删除代次、观看点和下载。当前列表界面仍固定显示待同步，连接表单未检查列表授权。对照[同步方案](../../../blitzwatch/docs/sync.md)、[接口](../../../blitzwatch/docs/api-contract.md)、[交互 §3–5](../../../blitzwatch/docs/ui.md)及[验收清单](../../../blitzwatch/docs/decisions.md)。
+依赖 [P5 操作格式](../../../../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/data/library/PlaylistDao.kt)、[P6.2 本机离线](../../../../blitzwatch/docs/verification/p6.2/README.md)和 [P7.1 服务手册](../../../../server/blitzwatch-server/README.md)。Room v6 已保存本机序号、服务版本、删除代次、观看点和下载。当前列表界面仍固定显示待同步，连接表单未检查列表授权。对照[同步方案](../../../../blitzwatch/docs/sync.md)、[接口](../../../../blitzwatch/docs/api-contract.md)、[交互 §3–5](../../../../blitzwatch/docs/ui.md)及[验收清单](../../../../blitzwatch/docs/decisions.md)。
 
 ## Goals / Non-Goals
 
@@ -16,7 +16,7 @@
 4. **提交链。** 以本机 sequence 升序处理，缺号允许。使用现有 UUID 和关系标识，首次发送前持久化冻结业务参数和服务基础。新建后继操作依据已确认的真实服务成员重算位置或核对关系，空基础只用于新建。旧移除不能删除重新加入的关系。确认核对原表 ID、操作 ID、版本及冲突来源，重发不改参数。遇到不可直接重放的分叉，保留待办与可恢复内容，允许明确改名、另存或重新核对。用户修改已发请求时分配新操作身份，避免同 ID 不同载荷。
 5. **拉取与恢复。** 首次取一致快照，后续只从上次完整应用位置拉取，校验 next、hasMore、每项 sequence 与请求一致，禁止无进展循环。按页在一个 Room 事务内应用已确认状态、待办覆盖和位置。先收写回执也不能跳过别人的编辑。用适合大表的小页，断线续拉。409 resync_required、换代、历史缺口触发有限次数的重验和全量校对，旧待办不可无条件换代重发。400、413、409 业务错误、410、401、403、503 分别按服务手册给出处理途径。
 6. **删除与播放。** 独立保存服务 deletionEpoch 和本机 epoch，避免未确认操作与回执重复递增。按 deletedAt 加 30×24 小时显示到期时间，等待服务确认时不启动计时。拉到删除、清除或发现漏掉的删除代次时，使旧快加目标及自动离线失效，复用本机调度、在读保护和排除记录。新副本用独立身份。保留原在播队列、整表观看点和筛选快照。未证实移除的引用保留，提示刷新资料。
-7. **触发与反馈。** 每授权范围串行合并触发，有新编辑时补跑，网络等待不占数据库事务。设置中“数据同步”按[双端规范](../../../blitzwatch/docs/ui.md#settings)展示两路状态、最近结果和触发原因、数量、待办、冲突定位、备份异常及重试。立即同步同时检查媒体和列表。列表页前台停留可按 30 秒间隔轻量检查，播放及后台停止轮询。使用 BlitzTheme 与公共组件，沿用手机和车机入口，覆盖返回、日夜和大字。
+7. **触发与反馈。** 每授权范围串行合并触发，有新编辑时补跑，网络等待不占数据库事务。设置中“数据同步”按[双端规范](../../../../blitzwatch/docs/ui.md#settings)展示两路状态、最近结果和触发原因、数量、待办、冲突定位、备份异常及重试。立即同步同时检查媒体和列表。列表页前台停留可按 30 秒间隔轻量检查，播放及后台停止轮询。使用 BlitzTheme 与公共组件，沿用手机和车机入口，覆盖返回、日夜和大字。
 
 ## Risks / Trade-offs
 

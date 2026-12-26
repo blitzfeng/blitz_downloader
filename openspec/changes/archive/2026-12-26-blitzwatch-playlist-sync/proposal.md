@@ -23,4 +23,4 @@
 
 ## Impact
 
-限 `blitzwatch/` 的连接、Room v7、同步、双端 Compose、列表及必要的播放和离线接入点与测试。遵循[实施计划](../../../blitzwatch/docs/implementation-plan.md)的 A07、A16、A17、A30、A31、A35–A37、A40、A43，回归 A09、A10、A25。复用 [P7.1 契约](../../../server/blitzwatch-server/README.md)，不改服务、媒体 v1、公共模块、下载器或网页。扫码和其余设置整合留给 P8。仅 Debug 和隔离数据。
+限 `blitzwatch/` 的连接、Room v7、同步、双端 Compose、列表及必要的播放和离线接入点与测试。遵循[实施计划](../../../../blitzwatch/docs/implementation-plan.md)的 A07、A16、A17、A30、A31、A35–A37、A40、A43，回归 A09、A10、A25。复用 [P7.1 契约](../../../../server/blitzwatch-server/README.md)，不改服务、媒体 v1、公共模块、下载器或网页。扫码和其余设置整合留给 P8。仅 Debug 和隔离数据。

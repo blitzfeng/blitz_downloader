@@ -1,6 +1,6 @@
 # 东看看 P7.2 · Android 列表同步 Debug 验收
 
-[进度](../../progress.md) · [同步规范](../../../../openspec/changes/blitzwatch-playlist-sync/specs/blitzwatch-playlist-sync/spec.md) · [定向复测步骤](../../../../openspec/changes/blitzwatch-playlist-sync/verification.md) · [服务验收](../p7.1/README.md) · [接口](../../api-contract.md)
+[进度](../../progress.md) · [同步规范](../../../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-sync/specs/blitzwatch-playlist-sync/spec.md) · [定向复测步骤](../../../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-sync/verification.md) · [服务验收](../p7.1/README.md) · [接口](../../api-contract.md)
 
 2026-12-26，实施基线 `ff4f139`，首交 `95e6905`，退修至 `f39f995`。主会话从 `a6248ac` 建立独立集成工作树，集成至 `16d465f`。工程验收通过。以下结果只统计最后一轮，不叠加初版与定向测试。
 
@@ -16,7 +16,7 @@
 
 ## 验收范围
 
-OpenSpec 完成 22/22 项，新增 6 条需求并修订手动连接和回收站 2 条，共 25 个场景。逐项证据见[实施记录](../../../../openspec/changes/blitzwatch-playlist-sync/verification.md)。
+OpenSpec 完成 22/22 项，新增 6 条需求并修订手动连接和回收站 2 条，共 25 个场景。逐项证据见[实施记录](../../../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-sync/verification.md)。
 
 - A07 回归筛选建表、批量编辑、删除确认与本机副本保留。A09、A10、A25 检查排除、多来源与换版保护，A40 检查失败重启、本地编辑及上次成功内容。另测配置探测、撤权恢复、改绑和两路独立结果。16 组 P7.1 HTTP 样例与 Android 客户端核对，配置测试只探测列表权限。
 - 两个逻辑客户端各用独立账号、Room 和本机观看状态。交换重连次序，比较交叉编辑、CBAD、BADC、冲突副本、万条成员和去重。复测丢回执、分页、服务换代、首次确认起 30 天、到期 410 及错过整个删除恢复周期。

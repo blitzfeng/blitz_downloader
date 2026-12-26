@@ -41,7 +41,7 @@ P6.1 已完成[离线任务](../../openspec/changes/archive/2026-12-26-blitzwatc
 
 P7.1 已按[独立列表服务任务](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-server/tasks.md)和[服务契约](api-contract.md)完成，见[服务验收](verification/p7.1/README.md)。仅限 `server/blitzwatch-server/` 与本变更的任务和验证记录。使用本机回环身份替身、合成双端、可控时钟、临时 SQLite 和临时备份目录。复核双向并发、权限隔离、丢响应重发、快照增量衔接、30 天回收与隔离恢复。交付部署说明，禁止实际部署或接触真实网盘。Android 联调留给 P7.2。
 
-P7.2 按[Android 同步任务](../../openspec/changes/blitzwatch-playlist-sync/tasks.md)接入[列表服务](../../server/blitzwatch-server/README.md)。独占东看看 Room v7 迁移、同步流程与双端接入点。使用两套独立客户端状态、合成数据、回环服务和专用模拟器，分别记录实际设备数、逻辑客户端数及回放证据。覆盖两种重连顺序、服务停止与恢复、备份换代、删除周期、重放和观看点隔离。无需改服务、扫码、下载器、公共模块或媒体 v1。
+P7.2 已按[Android 同步任务](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-sync/tasks.md)接入[列表服务](../../server/blitzwatch-server/README.md)，见[Debug 验收](verification/p7.2/README.md)。独占东看看 Room v7 迁移、同步流程与双端接入点。使用两套独立客户端状态、合成数据、回环服务和专用模拟器，分别记录实际设备数、逻辑客户端数及回放证据。覆盖两种重连顺序、服务停止与恢复、备份换代、删除周期、重放和观看点隔离。无需改服务、扫码、下载器、公共模块或媒体 v1。
 
 P2.2 按[筛选任务](../../openspec/changes/archive/2026-12-25-blitzwatch-video-filtering/tasks.md)推进。对照车机作者侧栏和手机标签弹层，验证组合计数、离线排序、已看隔离、换库和完整 ID 序列。有 Room 变化时保留旧 schema，验证升级。仅用合成库和指定模拟器。
 
