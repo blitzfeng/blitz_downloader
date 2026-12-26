@@ -45,14 +45,35 @@ internal class LibraryScreenTest {
 
     @After fun close() = fixture.close()
 
-    private fun render() {
-        runBlocking { fixture.apply(Sample(3, cover = false)) }
+    private val checks = java.util.concurrent.atomic.AtomicInteger()
+    private val requests = java.util.concurrent.atomic.AtomicInteger()
+    private val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    private var readFailed by mutableStateOf(false)
+    private var failures by mutableStateOf(emptySet<Preference>())
+
+    private fun render(withSync: Boolean = false, restart: Boolean = false) {
+        runBlocking {
+            val rev = fixture.apply(Sample(3, cover = false)).library.revision
+            if (restart) {
+                fixture.db.sync().log(SyncRecord(localId = rev.localId, at = 1000, reason = "启动",
+                    summary = SyncIssue.NETWORK.hint))
+                fixture.reopen()
+            }
+        }
         compose.runOnUiThread {
             val owner = compose.activity.lifecycleScope
             repository = MediaLibraryRepository(owner, { fixture.db }, {
+                checks.incrementAndGet()
                 failure?.let { fail(it) }
                 LibraryRequest(demo, Sample(28, 2, cover = false).decode(), { error("无外部连接") }) { it() }
             }) { false }
+            if (withSync) {
+                repository.sync = SyncCoordinator(owner, { fixture.db }, repository.state) {
+                    if (requests.incrementAndGet() == 2) gate.await()
+                    throw SyncFailure(SyncIssue.MISSING)
+                }
+            }
             val editor = ConnectionEditor(owner, connections, repository::activate)
             compose.activity.setContent {
                 DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size) then
@@ -60,7 +81,9 @@ internal class LibraryScreenTest {
                     WatchTheme(dark) {
                         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                             WatchNavigation(
-                                WatchState(prefs), DisplayMode(size.width != 360.dp, dark), {}, {}, false, {}, {}, {},
+                                WatchState(prefs, readFailed, temporary = readFailed, failed = failures),
+                                DisplayMode(size.width != 360.dp, dark), {}, {}, false, {}, {}, { readFailed = false },
+                                onCount = { prefs = prefs.copy(playCount = it) },
                                 connection = editor, library = repository, onCheckOnStart = { prefs = prefs.copy(checkOnStart = it) },
                             )
                         }
@@ -77,9 +100,14 @@ internal class LibraryScreenTest {
     }.assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
 
     private fun capture(name: String) {
-        if (InstrumentationRegistry.getArguments().getString("p12Screens") != "true") return
+        val args = InstrumentationRegistry.getArguments()
+        val prefix = when {
+            args.getString("p82Screens") == "true" -> "p82"
+            args.getString("p12Screens") == "true" -> "p12"
+            else -> return
+        }
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
-        File(compose.activity.cacheDir, "p12-$name.png").outputStream().use {
+        File(compose.activity.cacheDir, "$prefix-$name.png").outputStream().use {
             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
         }
     }
@@ -103,6 +131,7 @@ internal class LibraryScreenTest {
         }
         compose.onNode(settings).performClick()
         action("数据同步").performClick()
+        compose.onNodeWithTag("sync-content").performScrollToNode(hasText("核对「原名」"))
         waitFor("核对「原名」")
         compose.onNodeWithText("核对「原名」").performClick()
         compose.waitUntilExactlyOneExists(hasTestTag("playlist-name"), 5000)
@@ -129,8 +158,14 @@ internal class LibraryScreenTest {
                 capture("home-$label")
                 compose.onNode(settings).assertIsDisplayed().performClick()
                 action("网盘配置")
-                action("检查更新")
+                val update = compose.onNodeWithText("立即同步")
+                val bounds = update.assertIsEnabled().assertIsDisplayed().assertHeightIsAtLeast(48.dp).getUnclippedBoundsInRoot()
+                compose.onNodeWithText("上次成功检查", substring = true).assertExists()
                 capture("settings-$label")
+                val last = compose.onNodeWithText("当前为", substring = true).performScrollTo().assertIsDisplayed()
+                assertTrue(last.getBoundsInRoot().bottom <= bounds.top)
+                assertEquals(bounds, update.getUnclippedBoundsInRoot())
+                capture("last-$label")
                 action("启动时检查视频库").assertIsOn().performClick()
                 action("启动时检查视频库").assertIsOff().performClick()
                 compose.onNodeWithContentDescription("返回首页").assertIsDisplayed().performClick()
@@ -165,6 +200,7 @@ internal class LibraryScreenTest {
                 compose.runOnIdle { size = DpSize(w.dp, h.dp); dark = night }
                 compose.onNode(settings).performClick()
                 action("数据同步").performClick()
+                compose.onNodeWithTag("sync-content").performScrollToNode(hasText("服务备份失败"))
                 waitFor("服务备份失败")
                 val body = compose.onNodeWithTag("sync-content")
                 fun reveal(label: String) {
@@ -183,9 +219,12 @@ internal class LibraryScreenTest {
                 val button = compose.onNodeWithText("立即同步")
                 val bounds = button.assertIsDisplayed().assertHeightIsAtLeast(48.dp).getUnclippedBoundsInRoot()
                 assertTrue(body.getUnclippedBoundsInRoot().bottom <= bounds.top)
+                body.performScrollToIndex(0)
+                capture("sync-$w-$night")
                 save("summary")
                 reveal("同步记录")
                 assertEquals(bounds, button.assertIsDisplayed().assertHeightIsAtLeast(48.dp).getUnclippedBoundsInRoot())
+                capture("records-$w-$night")
                 save("history")
                 reveal("晚风（冲突副本 1）")
                 compose.onNodeWithText("晚风（冲突副本 1）").performClick()
@@ -226,5 +265,101 @@ internal class LibraryScreenTest {
         compose.waitUntil(10000) { !repository.state.value.busy }
         compose.onNodeWithText("已更新，新增", substring = true).assertDoesNotExist()
         assertEquals(0, repository.state.value.added)
+    }
+
+    @Test fun manualBothRoutesAndBack() {
+        render(withSync = true)
+        compose.onNode(settings).performClick()
+        waitFor("未部署列表服务")
+        action("启动时检查视频库").performClick()
+        action("启动时检查视频库").assertIsOff()
+        failure = Problem.NETWORK
+        val retry = compose.onNodeWithText("重试 · 立即同步")
+        retry.performTouchInput { doubleClick() }
+        compose.waitUntil(8000) { requests.get() == 2 && repository.state.value.problem == Problem.NETWORK }
+        compose.onNodeWithText("同步中…").assertIsNotEnabled()
+        action("数据同步").performClick()
+        compose.onNodeWithText("同步中…").assertIsNotEnabled()
+        gate.complete(Unit)
+        waitFor("重试 · 立即同步")
+        assertEquals(1, checks.get())
+        failure = null
+        retry.performClick()
+        compose.waitUntil(8000) { requests.get() == 3 && repository.state.value.checked }
+        waitFor("重试 · 立即同步")
+        assertEquals(2, checks.get())
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        action("启动时检查视频库").assertIsOff()
+        waitFor("28 条视频")
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("全部").assertIsSelected()
+    }
+
+    @Test fun isolationAndLateScopeOnBothPages() {
+        render()
+        val id = repository.state.value.revision!!.localId
+        val dao = fixture.db.sync()
+        val position = SyncPosition(id, "family", "g", 1)
+        runBlocking {
+            dao.write(position)
+            dao.log(SyncRecord(localId = id, at = 1000, reason = "测试", summary = "合成记录"))
+        }
+        compose.onNode(settings).performClick()
+        waitFor("合成记录")
+        runBlocking { dao.write(position.copy(isolated = true, bindingRevision = 1)) }
+        waitFor("授权空间已更改")
+        compose.onNodeWithText("合成记录", substring = true).assertDoesNotExist()
+        action("数据同步").performClick()
+        compose.onNodeWithText("同步记录").assertDoesNotExist()
+        runBlocking { dao.write(position.copy(bindingRevision = 2)) }
+        compose.onNodeWithTag("sync-content").performScrollToNode(hasText("合成记录"))
+        compose.runOnIdle { repository.activate(demo.copy(accountId = 99), false) }
+        compose.waitUntilDoesNotExist(hasText("合成记录", substring = true), 5000)
+        compose.onNodeWithText("3 条视频", substring = true).assertDoesNotExist()
+        compose.runOnIdle { repository.activate(demo, false) }
+        compose.waitUntil(5000) { repository.state.value.revision != null }
+        compose.onNodeWithContentDescription("返回设置").performClick()
+        waitFor("合成记录")
+    }
+
+    @Test fun customCountAndKeyboard() {
+        render()
+        compose.runOnIdle { size = DpSize(320.dp, 640.dp) }
+        compose.onNode(settings).performClick()
+        for (count in listOf(1, 2, 99)) {
+            action("每条播放次数").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("play-count-input"), 5000)
+            val input = compose.onNodeWithTag("play-count-input")
+            input.performScrollTo().performClick().performTextReplacement("0")
+            compose.onNodeWithText("确定").assertIsNotEnabled()
+            input.performTextReplacement(count.toString())
+            compose.onNodeWithText("确定").assertIsEnabled().assertIsDisplayed()
+            input.performImeAction()
+            compose.onNodeWithText("确定").performClick()
+            compose.waitUntilDoesNotExist(hasTestTag("play-count-input"), 5000)
+            assertEquals(count, prefs.playCount.times)
+        }
+    }
+
+    @Test fun restartWithFailureUsesInlineStatusAndReadRetry() {
+        render(restart = true)
+        repeat(2) {
+            compose.onAllNodes(isDialog()).assertCountEquals(0)
+            compose.onNode(settings).performClick()
+            waitFor("上次记录 · 列表服务暂不可用")
+            compose.onAllNodes(isDialog()).assertCountEquals(0)
+            compose.onNodeWithContentDescription("返回首页").performClick()
+        }
+        compose.runOnIdle { readFailed = true }
+        compose.onNode(settings).performClick()
+        waitFor("暂用默认值")
+        action("启动时检查视频库").assertIsNotEnabled()
+        action("重新读取").performClick()
+        action("启动时检查视频库").assertIsEnabled()
+        compose.runOnIdle { failures = setOf(Preference.SHUFFLE, Preference.COUNT) }
+        action("每条播放次数").assert(hasText("3 遍"))
+        compose.onNodeWithText("每条播放次数未保存，请重新选择。").performScrollTo().assertIsDisplayed()
+        action("随机播放").assertIsOff()
+        compose.onNodeWithText("随机播放未保存，请重新选择。").performScrollTo().assertIsDisplayed()
     }
 }

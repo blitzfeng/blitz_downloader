@@ -21,23 +21,11 @@ import com.blitzfeng.blitzwatch.data.library.CoverStorage
 import com.blitzfeng.blitzwatch.data.library.WatchDatabase
 import com.blitzfeng.blitzwatch.data.library.VideoOrder
 import kotlinx.coroutines.flow.first
-import java.io.IOException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.launch
-
-internal data class WatchState(
-    val settings: WatchSettings? = null,
-    val readFailed: Boolean = false,
-    val writeFailed: Boolean = false,
-)
 
 internal class WatchViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = SettingsRepository(application.watchStore)
-    private val current = MutableStateFlow(WatchState())
-    val state = current.asStateFlow()
+    private val preferences = PreferenceState(viewModelScope, repository.settings, ::restoreLimits)
+    val state = preferences.state
     val orientation = OrientationPolicy()
     private val cloud = CloudConnectionRepository(KeystoreConnectionStore(application))
     val covers = CoverLoader(viewModelScope, { CoverStorage.get(application) }, cloud::cover)
@@ -61,57 +49,42 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
             if (current.readFailed) settings.copy(steeringEnabled = false) else settings
         }, route = application::route, copies = offline)
 
+    // 读取成功后需将上限应用到已初始化的离线仓库和播放缓存。
+    init { preferences.start() }
+
     override fun onCleared() = playback.close()
 
-    private var observation: Job = observeSettings()
+    private suspend fun restoreLimits(settings: WatchSettings) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            offline.adjustQuota(settings.offlineQuota ?: com.blitzfeng.blitzwatch.playback.quota(cache.carDevice))
+            runCatching { playback.cache.adjust(settings.cacheLimit.bytes) }
+        }
+    }
 
     suspend fun persistQuota(bytes: Long) {
+        if (!state.value.writable) throw java.io.IOException()
         repository.setQuota(bytes)
         offline.adjustQuota(bytes)
     }
 
-    suspend fun persistLimit(limit: com.blitzfeng.blitzwatch.playback.CacheLimit) = repository.setCacheLimit(limit)
-
-    private fun observeSettings() = viewModelScope.launch {
-        repository.settings.catch { error ->
-            if (error !is IOException) throw error
-            current.value = WatchState(current.value.settings ?: WatchSettings(), readFailed = true)
-        }.collect {
-            if (current.value.settings == null || current.value.readFailed) {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    offline.adjustQuota(it.offlineQuota ?: com.blitzfeng.blitzwatch.playback.quota(cache.carDevice))
-                    runCatching { playback.cache.adjust(it.cacheLimit.bytes) }
-                }
-            }
-            current.value = WatchState(it)
-        }
+    suspend fun persistLimit(limit: com.blitzfeng.blitzwatch.playback.CacheLimit) {
+        if (!state.value.writable) throw java.io.IOException()
+        repository.setCacheLimit(limit)
     }
 
-    fun retryRead() {
-        if (current.value.readFailed && !observation.isActive) observation = observeSettings()
-    }
+    fun retryRead() = preferences.retryRead()
 
-    fun selectOrder(order: VideoOrder) = save { repository.setOrder(order) }
-    fun setPlayCount(count: PlayCount) = save { repository.setPlayCount(count) }
-    fun setShuffle(enabled: Boolean) = save { repository.setShuffle(enabled) }
-    fun setLoop(enabled: Boolean) = save { repository.setLoop(enabled) }
-    fun setAutoResume(enabled: Boolean) = save { repository.setAutoResume(enabled) }
-    fun setAutoHide(enabled: Boolean) = save { repository.setAutoHide(enabled) }
-    fun setResumePlayback(enabled: Boolean) = save { repository.setResumePlayback(enabled) }
-    fun selectLayout(mode: LayoutMode) = save { repository.setLayout(mode) }
-    fun selectAppearance(mode: Appearance) = save { repository.setAppearance(mode) }
-    fun setPortrait(enabled: Boolean) = save { repository.setStartupPortrait(enabled) }
-    fun setSteering(enabled: Boolean) = save { repository.setSteering(enabled) }
-    fun setCheckOnStart(enabled: Boolean) = save { repository.setCheckOnStart(enabled) }
+    fun selectOrder(order: VideoOrder) = preferences.save(Preference.ORDER) { repository.setOrder(order) }
+    fun setPlayCount(count: PlayCount) = preferences.save(Preference.COUNT) { repository.setPlayCount(count) }
+    fun setShuffle(enabled: Boolean) = preferences.save(Preference.SHUFFLE) { repository.setShuffle(enabled) }
+    fun setLoop(enabled: Boolean) = preferences.save(Preference.LOOP) { repository.setLoop(enabled) }
+    fun setAutoResume(enabled: Boolean) = preferences.save(Preference.AUTO_RESUME) { repository.setAutoResume(enabled) }
+    fun setAutoHide(enabled: Boolean) = preferences.save(Preference.HIDE) { repository.setAutoHide(enabled) }
+    fun setResumePlayback(enabled: Boolean) = preferences.save(Preference.RESUME) { repository.setResumePlayback(enabled) }
+    fun selectLayout(mode: LayoutMode) = preferences.save(Preference.LAYOUT) { repository.setLayout(mode) }
+    fun selectAppearance(mode: Appearance) = preferences.save(Preference.THEME) { repository.setAppearance(mode) }
+    fun setPortrait(enabled: Boolean) = preferences.save(Preference.PORTRAIT) { repository.setStartupPortrait(enabled) }
+    fun setSteering(enabled: Boolean) = preferences.save(Preference.STEERING) { repository.setSteering(enabled) }
+    fun setCheckOnStart(enabled: Boolean) = preferences.save(Preference.CHECK) { repository.setCheckOnStart(enabled) }
 
-    private fun save(write: suspend () -> Unit) {
-        viewModelScope.launch {
-            try {
-                write()
-                current.value = current.value.copy(writeFailed = false)
-            } catch (_: IOException) {
-                current.value = current.value.copy(writeFailed = true)
-            }
-        }
-    }
 }

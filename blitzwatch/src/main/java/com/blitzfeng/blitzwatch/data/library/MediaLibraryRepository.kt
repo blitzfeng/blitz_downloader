@@ -24,6 +24,7 @@ internal data class LibraryState(
     val added: Int = 0,
     val revision: HomeRevision? = null,
     val session: Long = 0,
+    val checked: Boolean = false,
 ) {
     val busy get() = loading || checking
     val loginRequired get() = problem == Problem.UNLOCK || problem == Problem.EXPIRED || problem == Problem.ACCOUNT
@@ -87,6 +88,7 @@ internal class MediaLibraryRepository(
     fun refresh() {
         val scope = current.value.scope ?: return
         if (pending?.isActive == true) return
+        current.value = current.value.copy(checking = true, checked = false)
         runCheck(scope, startup = false)
     }
 
@@ -126,7 +128,7 @@ internal class MediaLibraryRepository(
                 }
                 if (request == generation) {
                     current.value = LibraryState(scope, applied.counts.videos, applied.successMs, added = added,
-                        revision = applied.revision, session = current.value.session)
+                        revision = applied.revision, session = current.value.session, checked = true)
                 }
             } catch (e: CancellationException) {
                 throw e

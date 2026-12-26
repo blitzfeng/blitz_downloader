@@ -48,6 +48,7 @@ internal class CachePlaybackTest {
     private lateinit var keys: List<String>
     private var settings by mutableStateOf(WatchSettings(autoHide = false))
     private var size by mutableStateOf(DpSize(360.dp, 800.dp))
+    @Volatile private var rejectStorage = false
     private var carLayout by mutableStateOf(false)
     private var dark by mutableStateOf(true)
     @Volatile private var network = Route.OTHER
@@ -109,8 +110,14 @@ internal class CachePlaybackTest {
                             WatchNavigation(WatchState(settings), DisplayMode(carLayout, dark), {}, {}, false, {}, {}, {},
                                 modifier = if (copies == null && size.width <= 360.dp) Modifier.systemBarsPadding() else Modifier,
                                 connection = connection, library = library, covers = covers, playback = session,
-                                persistQuota = { repository.adjustQuota(it) },
-                                persistLimit = { settings = settings.copy(cacheLimit = it) })
+                                persistQuota = {
+                                    if (rejectStorage) throw java.io.IOException()
+                                    repository.adjustQuota(it)
+                                },
+                                persistLimit = {
+                                    if (rejectStorage) throw java.io.IOException()
+                                    settings = settings.copy(cacheLimit = it)
+                                })
                         }
                     }
                 }
@@ -956,6 +963,39 @@ internal class CachePlaybackTest {
         click("视频详情")
         compose.waitUntilExactlyOneExists(hasText("完整缓存"), 5000)
         screenshot("car-detail", true)
+    }
+
+    @Test fun independentStorageFailuresAndRetry() {
+        render(listOf(0), null)
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("离线与缓存").performScrollTo().performClick()
+        compose.waitUntilExactlyOneExists(hasText("播放缓存上限"), 8000)
+        fun quota() {
+            compose.onNodeWithText("离线视频配额").performScrollTo().performClick()
+            compose.onNode(hasSetTextAction()).performTextReplacement("2")
+            click("保存")
+        }
+        fun limit() {
+            compose.onNodeWithText("播放缓存上限").performScrollTo().performClick()
+            click("关闭")
+            click("确认调整")
+        }
+        rejectStorage = true
+        quota()
+        val failed = hasText("离线视频配额未保存", substring = true)
+        compose.waitUntilExactlyOneExists(failed, 5000)
+        assertEquals(10 * GB, cache.offlineLimit())
+        limit()
+        compose.waitUntilExactlyOneExists(hasText("播放缓存上限未保存", substring = true), 5000)
+        assertEquals(3 * GB, cache.limit)
+        rejectStorage = false
+        limit()
+        compose.waitUntil(5000) { cache.limit == 0L }
+        compose.onNode(failed).assertExists()
+        compose.waitUntilExactlyOneExists(hasText("离线视频配额") and isEnabled(), 5000)
+        quota()
+        compose.waitUntilDoesNotExist(failed, 5000)
+        assertEquals(2 * GB, cache.offlineLimit())
     }
 
     @Test fun storageBothLayouts() {

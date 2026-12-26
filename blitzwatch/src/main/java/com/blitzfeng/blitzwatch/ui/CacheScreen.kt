@@ -131,6 +131,8 @@ internal fun CacheScreen(
     var choosing by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
+    var quotaResult by remember { mutableStateOf<String?>(null) }
+    var limitResult by remember { mutableStateOf<String?>(null) }
     var space by remember { mutableStateOf<Space?>(null) }
     val repo = LocalRepository.current
     var usage by remember { mutableStateOf<OfflineUsage?>(null) }
@@ -152,18 +154,24 @@ internal fun CacheScreen(
         action = null
         busy = true
         owner.launch {
-            result = withContext(NonCancellable + Dispatchers.IO) {
+            val message = withContext(NonCancellable + Dispatchers.IO) {
                 runCatching {
                     when {
                         change.covers -> "已释放 ${capacity(covers.clear())} · 封面缓存"
                         change.limit != null -> {
-                            persist(change.limit)
-                            cache.adjust(change.limit.bytes).summary()
+                            try {
+                                persist(change.limit)
+                            } catch (_: java.io.IOException) {
+                                return@withContext "播放缓存上限未保存，请重新选择。"
+                            }
+                            runCatching { cache.adjust(change.limit.bytes).summary() }
+                                .getOrDefault("上限已保存，缓存清理失败，请重试清理。")
                         }
                         else -> cache.adjust(clear = true).summary()
                     }
                 }.getOrDefault("操作失败，请重试")
             }
+            if (change.limit == null) result = message else limitResult = message
             refresh()
             busy = false
         }
@@ -180,14 +188,17 @@ internal fun CacheScreen(
             val images = cover ?: 0L
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = BlitzSpacing.content),
                 verticalArrangement = Arrangement.spacedBy(BlitzSpacing.content)) {
+                if (!enabled) Text("设置读取失败，请返回设置重新读取。", color = MaterialTheme.colorScheme.error)
                 Usage(current, cover, car, usage, cache.offlineLimit(), cache.promised())
                 Surface(shape = MaterialTheme.shapes.medium) {
                     Column {
                         SettingsRow("离线视频配额", "${cache.offlineLimit() / GB} GB · 调低不会删除已有文件",
                             enabled = enabled && !busy) { editing = true }
+                        quotaResult?.let { Text(it, Modifier.padding(horizontal = BlitzSpacing.content)) }
                         val label = CacheLimit.entries.firstOrNull { it.bytes == current.limit }?.label
                         SettingsRow("播放缓存上限", "${label ?: capacity(current.limit)} · 超限时清理最久未用的片段",
                             enabled = enabled && !busy) { choosing = true }
+                        limitResult?.let { Text(it, Modifier.padding(horizontal = BlitzSpacing.content)) }
                         SettingsRow("清理播放缓存", capacity(current.used), enabled = video > 0 && !busy) {
                             action = Action("清理播放缓存", video)
                         }
@@ -198,7 +209,7 @@ internal fun CacheScreen(
                 }
                 result?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            if (editing) {
+            if (editing && enabled) {
                 var input by remember { mutableStateOf((cache.offlineLimit() / GB).toString()) }
                 val bytes = parseQuota(input)
                 AlertDialog(onDismissRequest = { editing = false }, title = { Text("调整离线视频配额") },
@@ -216,15 +227,15 @@ internal fun CacheScreen(
                         editing = false
                         busy = true
                         owner.launch {
-                            result = withContext(NonCancellable + Dispatchers.IO) {
-                                runCatching { persistQuota(requireNotNull(bytes)); "配额已保存" }.getOrDefault("保存配额失败")
+                            quotaResult = withContext(NonCancellable + Dispatchers.IO) {
+                                runCatching { persistQuota(requireNotNull(bytes)); "配额已保存" }.getOrDefault("离线视频配额未保存，请重新选择。")
                             }
                             refresh()
                             busy = false
                         }
                     }, enabled = bytes != null) { Text("保存") } })
             }
-            if (choosing) WatchSheet("播放缓存上限", { choosing = false }) {
+            if (choosing && enabled) WatchSheet("播放缓存上限", { choosing = false }) {
                 Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
                     for (limit in CacheLimit.entries) {
                         SettingsRow(limit.label, "", selected = limit.bytes == current.limit) {
@@ -237,7 +248,7 @@ internal fun CacheScreen(
                     }
                 }
             }
-            action?.let { change -> Confirm(change, { action = null }) { execute(change) } }
+            action?.takeIf { enabled || it.limit == null }?.let { change -> Confirm(change, { action = null }) { execute(change) } }
         }
     }
 }

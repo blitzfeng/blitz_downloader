@@ -29,8 +29,24 @@ internal data class Submission(@PrimaryKey val operationId: String, val generati
 internal data class SyncRecord(@PrimaryKey(autoGenerate = true) val sequence: Long = 0, val localId: String,
     val at: Long, val reason: String, val summary: String)
 
+internal data class ListTotals(
+    val isolated: Boolean, val binding: Long, val success: Long?, val backup: String?,
+    val total: Int, val pending: Int, val conflicts: Int, val latest: String?,
+)
+
 @Dao
 internal interface SyncDao {
+    // 同一条查询读取隔离标志和统计，不在设置总览加载成员、封面或整份日志。
+    @Query("""SELECT coalesce(p.isolated, 0) AS isolated, coalesce(p.bindingRevision, 0) AS binding,
+        p.success, p.backup,
+        (SELECT count(*) FROM playlists WHERE localId=:id) AS total,
+        (SELECT count(*) FROM sync_operations WHERE localId=:id) AS pending,
+        (SELECT count(*) FROM ConfirmedList WHERE localId=:id AND conflictOf IS NOT NULL) AS conflicts,
+        (SELECT summary FROM SyncRecord WHERE localId=:id ORDER BY sequence DESC LIMIT 1) AS latest
+        FROM (SELECT :id AS localId) l LEFT JOIN SyncPosition p ON l.localId=p.localId""")
+    fun totals(id: String): Flow<ListTotals>
+
+
     @Query("SELECT * FROM SyncPosition WHERE localId=:id") suspend fun position(id: String): SyncPosition?
     @Query("SELECT * FROM SyncPosition WHERE localId=:id") fun observe(id: String): Flow<SyncPosition?>
     @Query("SELECT isolated, bindingRevision FROM SyncPosition WHERE localId=:id")

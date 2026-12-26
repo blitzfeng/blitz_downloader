@@ -192,6 +192,23 @@ internal class PlaybackTest {
         assertEquals(1, history().size)
     }
 
+    @Test fun coldPausedKeepsManualPause() {
+        seedPoint(PlayIntent.PAUSED)
+        settings = WatchSettings(autoResume = true)
+        render(false, false)
+        await { frame && !playing && !wantsPlay }
+        assertEquals(PlayIntent.PAUSED, point()!!.intent)
+        assertEquals(500L, point()!!.positionMs)
+    }
+
+    @Test fun coldWithoutPointStaysHome() {
+        settings = WatchSettings(autoResume = true)
+        render()
+        await { startupDecided }
+        assertFalse(ui { active })
+        assertTrue(site.paths.isEmpty())
+    }
+
     @Test fun coldEndedDoesNotAutoplay() {
         seedPoint(PlayIntent.ENDED)
         settings = WatchSettings(autoResume = true)

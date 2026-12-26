@@ -60,9 +60,12 @@ internal fun WatchSheet(title: String, close: () -> Unit, content: @Composable C
 @Composable
 internal fun OrderSwitches(
     settings: WatchSettings, enabled: Boolean, shuffle: (Boolean) -> Unit, loop: (Boolean) -> Unit,
+    state: WatchState,
 ) {
     SettingsSwitchRow("随机播放", "打乱本轮剩余作品", settings.shuffle, enabled = enabled, onCheckedChange = shuffle)
+    state.Notice(Preference.SHUFFLE)
     SettingsSwitchRow("列表循环", "播完队列后开始新一轮", settings.loop, enabled = enabled, onCheckedChange = loop)
+    state.Notice(Preference.LOOP)
 }
 
 @Composable

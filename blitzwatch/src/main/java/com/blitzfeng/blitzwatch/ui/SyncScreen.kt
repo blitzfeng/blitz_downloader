@@ -61,15 +61,15 @@ internal fun SyncLifecycle(coordinator: SyncCoordinator) {
 internal fun SyncScreen(car: Boolean, media: MediaLibraryRepository, local: LibraryState, covers: CoverLoader,
     configure: () -> Unit, close: () -> Unit) {
     val sync = media.sync
-    val rev = local.revision?.takeUnless { local.loginRequired }
+    val summary = rememberSettingsSync(media, local)
+    val rev = local.revision?.takeIf { summary.totals != null }
+    val isolated = summary.isolated
     val home = rev?.let { rememberPlaylistHome(media, it, local.session, covers, remember { HomeFilters() }, null) }
-    val state = sync?.state?.collectAsStateWithLifecycle()?.value?.takeIf { it.id == rev?.localId }
-    val dao = remember(rev) { rev?.let { media.syncDao() } }
-    val position = remember(rev) { rev?.let { dao?.observe(it.localId) } }?.collectAsStateWithLifecycle(null)?.value
-    val records = remember(rev) { rev?.let { dao?.history(it.localId) } }?.collectAsStateWithLifecycle(emptyList())?.value.orEmpty()
-    var correction by remember(home, position?.isolated == true) { mutableStateOf<PlaylistSummary?>(null) }
+    val records = key(rev, summary.totals?.binding) {
+        rev?.let { remember { media.syncDao().history(it.localId) }.collectAsStateWithLifecycle(emptyList()).value }.orEmpty()
+    }
+    var correction by remember(home) { mutableStateOf<PlaylistSummary?>(null) }
     val fix = correction
-    val isolated = state?.issue == SyncIssue.SPACE || position?.isolated == true
     if (!isolated && home?.page != null) {
         PlaylistEditor(home, VideoQuery())
     }
@@ -106,13 +106,13 @@ internal fun SyncScreen(car: Boolean, media: MediaLibraryRepository, local: Libr
             Text("数据同步", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         }
         val rows = home?.rows.orEmpty()
-        val pending = rows.sumOf { it.pending }
+
         LazyColumn(Modifier.widthIn(max = if (car) 960.dp else 560.dp).fillMaxWidth().weight(1f)
             .testTag("sync-content"), contentPadding = PaddingValues(BlitzSpacing.content),
             verticalArrangement = Arrangement.spacedBy(BlitzSpacing.section)) {
             item {
                 SettingsGroup("视频资料", Modifier.fillMaxWidth(), singleChoice = false) {
-                    Text(local.description, Modifier.fillMaxWidth().padding(BlitzSpacing.content),
+                    Text(summary.mediaText, Modifier.fillMaxWidth().padding(BlitzSpacing.content),
                         style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -120,25 +120,26 @@ internal fun SyncScreen(car: Boolean, media: MediaLibraryRepository, local: Libr
                 SettingsGroup("自建列表与回收站", Modifier.fillMaxWidth(), singleChoice = false) {
                     Column(Modifier.fillMaxWidth().padding(BlitzSpacing.content),
                         verticalArrangement = Arrangement.spacedBy(BlitzSpacing.inline)) {
-                        Text(state?.stage?.takeIf { it.isNotEmpty() } ?: state?.issue?.hint ?: if (isolated) SyncIssue.SPACE.hint else records.firstOrNull()?.summary
-                            ?: if (rev == null) "等待可用视频库" else "等待检查",
-                            color = if (state?.issue != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        Text(summary.stage,
+                            color = if (summary.status?.issue != null || isolated) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.titleMedium)
-                        if (!isolated && rev != null) {
-                            Text("${rows.size} 张列表 · $pending 项待同步", style = MaterialTheme.typography.bodyMedium)
-                            position?.let {
-                                Text("上次成功 " + (it.success?.let(::syncTime) ?: "暂无"), style = MaterialTheme.typography.bodyMedium)
-                                Text(it.backup, style = MaterialTheme.typography.bodyMedium,
-                                    color = if (it.backup == "服务备份失败") MaterialTheme.colorScheme.error
-                                        else MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                        Text(summary.counts, style = MaterialTheme.typography.bodyMedium)
+                        Text(summary.last, style = MaterialTheme.typography.bodyMedium)
+                        summary.totals?.backup?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, style = MaterialTheme.typography.bodyMedium,
+                                color = if (it == "服务备份失败") MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text("观看点、历史和离线文件仅保存在本机。", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
-            if (local.loginRequired || state?.issue == SyncIssue.LOGIN || isolated) item {
+            if (summary.needsLogin || isolated) item {
                 TextButton(configure, Modifier.heightIn(min = BlitzSpacing.touchTarget)) { Text(if (isolated) "核对网盘配置" else "重新登录") }
+            }
+            item {
+                Text("启动检查只更新视频资料（作品、作者和标签）。列表名称、成员顺序与回收站在启动、回到前台、联网或编辑后自动同步。立即同步会检查两路。自动离线偏好仅保存在本机。",
+                    style = MaterialTheme.typography.bodySmall)
             }
             if (!isolated && home != null) {
                 if (rows.any { it.deleted }) item {
@@ -167,14 +168,6 @@ internal fun SyncScreen(car: Boolean, media: MediaLibraryRepository, local: Libr
                 }
             }
         }
-        Button(
-            { media.refresh(); sync?.trigger("立即同步") },
-            Modifier.widthIn(max = if (car) 960.dp else 560.dp).fillMaxWidth()
-                .padding(horizontal = BlitzSpacing.content, vertical = BlitzSpacing.inline)
-                .heightIn(min = BlitzSpacing.touchTarget),
-            enabled = !local.loginRequired && local.scope != null && !local.busy && state?.stage.isNullOrEmpty(),
-        ) {
-            Text(if (local.problem != null || state?.issue != null) "重试 · 立即同步" else "立即同步")
-        }
+        SyncButton(car, media, summary)
     }
 }
