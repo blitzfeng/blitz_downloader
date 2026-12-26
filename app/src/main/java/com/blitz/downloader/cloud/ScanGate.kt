@@ -1,5 +1,11 @@
 package com.blitz.downloader.cloud
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import com.blitzfeng.core.pairing.Invitation
 import com.blitzfeng.core.pairing.Outcome
 
@@ -33,5 +39,42 @@ internal class ScanGate(private val release: () -> Unit) : AutoCloseable {
         if (closed) return
         closed = true
         release()
+    }
+}
+
+/** 权限弹窗会暂停 Activity。结果与恢复事件都到达才消费，停止后旧结果失效。 */
+internal class CameraPermission(private val lifecycle: Lifecycle, private val consume: (Boolean) -> Unit) :
+    DefaultLifecycleObserver {
+    var requesting by mutableStateOf(false)
+        private set
+    private var result: Boolean? = null
+
+    fun begin(): Boolean {
+        if (requesting || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return false
+        requesting = true
+        lifecycle.addObserver(this)
+        return true
+    }
+
+    fun returned(granted: Boolean) {
+        if (!requesting || result != null) return
+        result = granted
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) deliver()
+    }
+
+    override fun onResume(owner: LifecycleOwner) = deliver()
+    override fun onStop(owner: LifecycleOwner) = cancel()
+    override fun onDestroy(owner: LifecycleOwner) = cancel()
+
+    private fun deliver() {
+        val granted = result ?: return
+        cancel()
+        consume(granted)
+    }
+
+    fun cancel() {
+        lifecycle.removeObserver(this)
+        requesting = false
+        result = null
     }
 }

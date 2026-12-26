@@ -86,9 +86,9 @@ tasks.configureEach {
 dependencies {
     implementation(project(":core:designsystem"))
     implementation(project(":core:pairing"))
-    implementation("androidx.camera:camera-camera2:1.4.2")
-    implementation("androidx.camera:camera-lifecycle:1.4.2")
-    implementation("androidx.camera:camera-view:1.4.2")
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
     implementation(project(":core:cloud-contract"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
@@ -116,7 +116,7 @@ dependencies {
     implementation("io.coil-kt:coil:2.7.0")
     // Compose 侧的 AsyncImage，版本必须与上面的 coil 保持一致
     implementation("io.coil-kt:coil-compose:2.7.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation(libs.coroutines.android)
     // Activity.setContent —— 页面级 Compose 的入口（弹窗走 ComposeView，不需要它）
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))

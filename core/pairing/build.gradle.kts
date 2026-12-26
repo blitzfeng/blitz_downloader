@@ -23,7 +23,7 @@ dependencies {
     implementation(libs.gson)
     implementation(libs.okhttp)
     implementation(libs.okhttp.tls)
-    implementation("com.google.zxing:core:3.3.3")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation(libs.zxing.core)
+    implementation(libs.coroutines.android)
     testImplementation(libs.junit)
 }

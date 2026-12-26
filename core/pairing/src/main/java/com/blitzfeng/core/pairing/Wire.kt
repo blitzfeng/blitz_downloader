@@ -98,6 +98,18 @@ private fun decode(bytes: ByteArray, limit: Int): Map<String, String> {
 
 private fun Map<String, String>.only(vararg keys: String) = require(this.keys == keys.toSet())
 
+class InvalidConfigFrame internal constructor() : IllegalArgumentException()
+
+internal class EncodedFrame(private val bytes: ByteArray) {
+    init { require(bytes.size in 1..LIMIT) }
+
+    fun write(out: DataOutputStream) {
+        out.writeInt(bytes.size)
+        out.write(bytes)
+        out.flush()
+    }
+}
+
 internal sealed class Frame(val type: String) {
     class Hello(val ticket: String) : Frame("hello")
     class Peer(val device: String, val code: String) : Frame("peer") {
@@ -112,7 +124,9 @@ internal sealed class Frame(val type: String) {
     class Config(val input: Candidate) : Frame("config")
     class Result(val status: Outcome) : Frame("result")
 
-    fun write(out: DataOutputStream) {
+    fun write(out: DataOutputStream) = encode().write(out)
+
+    fun encode(): EncodedFrame {
         val values = mutableMapOf<String, Any>("v" to 1, "type" to type)
         when (this) {
             is Hello -> values["ticket"] = token(ticket)
@@ -126,11 +140,7 @@ internal sealed class Frame(val type: String) {
             }
             is Result -> values["status"] = status.name.lowercase()
         }
-        val bytes = json.toJson(values).encodeToByteArray(throwOnInvalidSequence = true)
-        require(bytes.size in 1..LIMIT)
-        out.writeInt(bytes.size)
-        out.write(bytes)
-        out.flush()
+        return EncodedFrame(json.toJson(values).encodeToByteArray(throwOnInvalidSequence = true))
     }
 
     companion object {

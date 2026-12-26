@@ -88,14 +88,17 @@ internal fun ReceiveScreen(state: ConnectionState, editor: ConnectionEditor, onM
                     Text("剩余 $seconds 秒 · 请保持两端在前台")
                 }
                 when (stage) {
-                    PairState.Connecting -> Text("正在检查局域网…")
+                    PairState.Connecting, PairState.Sending -> Text("正在检查局域网…")
                     is PairState.Display -> QrPanel(stage)
                     is PairState.Check -> {
                         Text("${stage.device} · ${stage.code}", style = MaterialTheme.typography.titleLarge)
                         Text("请核对手机上的设备名和数字，只有两端一致才允许发送。")
                         Button(active::allow) { Text("允许这台手机发送") }
                     }
-                    PairState.Receiving -> Text("已允许，等待手机发送配置…")
+                    is PairState.Receiving -> {
+                        Text("${stage.device} · ${stage.code}", style = MaterialTheme.typography.titleLarge)
+                        Text("已允许，等待手机发送配置…")
+                    }
                     is PairState.Review -> {
                         val input = stage.candidate
                         Text("请核对登录目的地", style = MaterialTheme.typography.titleMedium)

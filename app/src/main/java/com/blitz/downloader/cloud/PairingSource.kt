@@ -3,6 +3,8 @@ package com.blitz.downloader.cloud
 import com.blitz.core.cloud.safeId
 import com.blitzfeng.core.pairing.Candidate
 import com.blitzfeng.core.pairing.siteRoot
+import com.blitzfeng.core.pairing.PairingCoordinator
+import kotlinx.coroutines.*
 
 internal class PairingSource(val site: String?, val library: String, private val generation: String) {
     fun prepare(latest: Config?, address: String, user: String, password: String): Candidate {
@@ -23,5 +25,62 @@ internal class PairingSource(val site: String?, val library: String, private val
                 siteRoot(raw.removeSuffix("dav")) else null
             return PairingSource(root, config.library, config.generation)
         }
+    }
+}
+
+internal sealed interface SourceRead {
+    class Available(val source: PairingSource) : SourceRead
+    object Missing : SourceRead
+    object Failed : SourceRead
+}
+
+/** 主线程串行启动或撤销读取。旧任务即使在等待存储锁时被取消，也不能再触发权限或相机。 */
+internal class ScanLoader(private val read: () -> Config?) {
+    constructor(app: com.blitz.downloader.BlitzApp) : this({ CloudStore(app).config() })
+
+    private var pending: Job? = null
+
+    fun start(scope: CoroutineScope, complete: (SourceRead) -> Unit) {
+        if (pending != null) return
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    PairingSource.project(read())?.let(SourceRead::Available) ?: SourceRead.Missing
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    SourceRead.Failed
+                }
+            }
+            if (isActive && pending === coroutineContext.job) {
+                pending = null
+                complete(result)
+            }
+        }
+        pending = job
+        job.start()
+    }
+
+    fun cancel() {
+        pending?.cancel()
+        pending = null
+    }
+
+    suspend fun submit(link: PairingCoordinator, original: PairingSource, site: String,
+        user: String, password: String) = withContext(Dispatchers.IO) {
+        synchronized(CloudStore.lock) {
+            ensureActive()
+            val latest = try {
+                read()
+            } catch (_: Exception) {
+                throw Problem(READ_FAILED)
+            }
+            ensureActive()
+            link.submit(original.prepare(latest, site, user, password))
+        }
+    }
+
+    companion object {
+        const val READ_FAILED = "无法读取或解密本机备份配置，请检查设备解锁和存储状态后重试"
     }
 }
