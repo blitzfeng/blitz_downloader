@@ -4,7 +4,8 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 至 P7.1 已通过工程验收并归档。见[服务验收](verification/p7.1/README.md)。分期只构建 Debug，最终收尾时再构建 Release。
+- **阶段**　P0.1 至 P7.1 已通过工程验收并归档。见[服务验收](verification/p7.1/README.md)。P7.2 已完成规划，待实施。分期只构建 Debug，最终收尾时再构建 Release。
+- **P7.2**　[提案](../../openspec/changes/blitzwatch-playlist-sync/proposal.md) · [同步规范](../../openspec/changes/blitzwatch-playlist-sync/specs/blitzwatch-playlist-sync/spec.md) · [连接调整](../../openspec/changes/blitzwatch-playlist-sync/specs/blitzwatch-openlist-connection/spec.md) · [回收站调整](../../openspec/changes/blitzwatch-playlist-sync/specs/blitzwatch-local-playlists/spec.md) · [设计](../../openspec/changes/blitzwatch-playlist-sync/design.md) · [任务](../../openspec/changes/blitzwatch-playlist-sync/tasks.md)。覆盖 A07、A16、A17、A30、A31、A35–A37、A40、A43。
 - **P7.1 基线**　`23222f2`。实施会话 `01a2ae88-d3c1-76a1-833b-c16a1ae9b407` 使用独立工作树 `b1c8/blitz_downloader` 和分支 `bw/p7-1-playlist-server`。
 - **P7.1**　[提案](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-server/proposal.md) · [服务规范](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-server/specs/blitzwatch-playlist-server/spec.md) · [设计](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-server/design.md) · [任务](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-server/tasks.md)。覆盖 A07、A17 的服务部分及 A35、A40 相关失败场景。
 - **P6.2 基线**　`8d5511f`。实施会话 `01a2ae09-9fc4-7dd3-ac78-dccf57bc08ca` 使用独立工作树 `739c/blitz_downloader` 和分支 `bw/p6-2-offline-management`。
@@ -58,7 +59,7 @@
 | P6.1 | 离线任务 | 已归档 | `blitzwatch-offline-downloads` | `01a2ade0` / `bw/p6-1-offline-downloads` | `f2f5b0b` · [工程验收](verification/p6.1/README.md) |
 | P6.2 | 离线管理与空间 | 已归档 | `blitzwatch-offline-management` | `01a2ae09` / `bw/p6-2-offline-management` | `cb8df09` · [工程验收](verification/p6.2/README.md) |
 | P7.1 | 独立列表服务 | 已归档 | `blitzwatch-playlist-server` | `01a2ae88` / `bw/p7-1-playlist-server` | `a8e9154` · [工程验收](verification/p7.1/README.md) |
-| P7.2 | Android 列表同步 | 待规划 | — | — | — |
+| P7.2 | Android 列表同步 | 待实施 | `blitzwatch-playlist-sync` | — | — |
 | P8.1 | 手机扫码配置 | 待规划 | — | — | — |
 | P8.2 | 完整设置 | 待规划 | — | — | — |
 | P8.3 | 综合验收 | 待规划 | — | — | — |
