@@ -1,6 +1,10 @@
 package com.blitzfeng.blitzwatch
 
 import android.util.Base64
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.blitzfeng.blitzwatch.data.PlayCount
+import com.blitzfeng.blitzwatch.data.SettingsRepository
+import java.io.File
 import androidx.room.withTransaction
 import androidx.test.platform.app.InstrumentationRegistry
 import com.blitzfeng.blitzwatch.data.connection.*
@@ -20,10 +24,10 @@ import java.security.cert.X509Certificate
 import java.util.UUID
 
 // 仅在显式给出本机回环端口和临时证书时运行。每个客户端各用一份真实、可重开的 Room。
-internal class PlaylistSyncTest {
+internal class PlaylistLoopback {
     private val params = InstrumentationRegistry.getArguments()
-    private val site by lazy { parseSite("https://localhost:${params.getString("p72Port")}/files") }
-    private val client by lazy {
+    val site by lazy { parseSite("https://localhost:${params.getString("p72Port")}/files") }
+    val client by lazy {
         val der = Base64.decode(params.getString("p72Cert"), Base64.DEFAULT)
         val cert = CertificateFactory.getInstance("X.509").generateCertificate(der.inputStream()) as X509Certificate
         val trust = HandshakeCertificates.Builder().addTrustedCertificate(cert).build()
@@ -31,11 +35,20 @@ internal class PlaylistSyncTest {
             .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager).build()
     }
 
-    private fun control(path: String) = client.newCall(Request.Builder().url(site.resolve("/$path")!!).build())
+    fun control(path: String) = client.newCall(Request.Builder().url(site.resolve("/$path")!!).build())
         .execute().use {
             check(it.isSuccessful)
             com.google.gson.JsonParser.parseString(it.body!!.string()).asJsonObject
         }
+
+    fun requireServer() = assumeTrue(params.containsKey("p72Port"))
+}
+
+internal class PlaylistSyncTest {
+    private val endpoint = PlaylistLoopback()
+    private val site get() = endpoint.site
+    private val client get() = endpoint.client
+    private fun control(path: String) = endpoint.control(path)
 
     private inner class Device(val fixture: LibraryFixture, val rev: HomeRevision, var who: String) {
         val db get() = fixture.db
@@ -96,13 +109,60 @@ internal class PlaylistSyncTest {
     }
 
     private fun scenario(block: suspend (Device, Device, String) -> Unit) = runBlocking {
-        assumeTrue(params.containsKey("p72Port"))
+        endpoint.requireServer()
         LibraryFixture().use { first ->
             LibraryFixture().use { second ->
                 suspend fun device(f: LibraryFixture, who: String, account: Long) = Device(f,
                     f.apply(Sample(5), LibraryScope(site.toString(), account, "demo")).library.revision, who)
                 block(device(first, "phone", 10), device(second, "car", 11), UUID.randomUUID().toString().take(8))
             }
+        }
+    }
+
+    @Test fun earlierBackupKeepsPendingAndLocalState() = scenario { a, b, prefix ->
+        val root = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "p83-$prefix")
+        val owner = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        fun preferences(name: String) = SettingsRepository(PreferenceDataStoreFactory.create(scope = owner) {
+            File(root, "$name.preferences_pb")
+        })
+        try {
+            val phone = preferences("phone")
+            val car = preferences("car")
+            phone.setPlayCount(PlayCount(2))
+            car.setPlayCount(PlayCount(5))
+            val key = a.repo.create(prefix, listOf("00", "02"))
+            a.sync()
+            b.sync()
+            val left = a.watch(key, "00", 2)
+            val right = b.watch(key, "02", 1)
+            control("checkpoint")
+            b.repo.rename(key, b.version(key), "$prefix-较新")
+            b.sync()
+            a.sync()
+            assertEquals("$prefix-较新", a.row(key).name)
+            val before = a.db.sync().position(a.id)!!
+            val draft = a.repo.create("$prefix-待办", listOf("04"))
+            val pending = a.db.playlists().pending(a.id).single()
+            control("rollback")
+            a.reject(SyncIssue.REVIEW)
+            b.sync()
+            val after = a.db.sync().position(a.id)!!
+            assertNotEquals(before.generation, after.generation)
+            assertEquals(before.cursor - 1, after.cursor)
+            assertEquals(pending.operationId, a.db.playlists().pending(a.id).single().operationId)
+            assertEquals(listOf("04"), a.ids(draft))
+            for ((device, point) in listOf(a to left, b to right)) {
+                assertEquals(prefix, device.row(key).name)
+                assertEquals(point, device.db.viewing().point(device.id, point.purpose))
+                assertEquals(point.videoId, device.db.viewing().history(device.id).first().single().videoId)
+                val query = VideoQuery(author = "0", watched = Watched.SEEN).toggle("0")
+                assertEquals(listOf(point.videoId), device.db.orderedIds(device.rev, query))
+            }
+            assertEquals(PlayCount(2), phone.settings.first().playCount)
+            assertEquals(PlayCount(5), car.settings.first().playCount)
+        } finally {
+            owner.coroutineContext.job.cancelAndJoin()
+            root.deleteRecursively()
         }
     }
 

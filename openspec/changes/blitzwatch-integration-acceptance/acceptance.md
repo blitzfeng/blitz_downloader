@@ -1,49 +1,49 @@
 # P8.3 综合验收矩阵
 
-条件来自[验收清单](../../../blitzwatch/docs/decisions.md)。按[方案](design.md)记录本轮的环境、结果及证据。状态使用待测、本机通过、部分覆盖、失败或未测。部分覆盖需写明缺口与接续步骤。原件、真实网络和硬件专项另表。
+条件来自[验收清单](../../../blitzwatch/docs/decisions.md)。按[方案](design.md)记录本轮的环境、结果及证据。本机通过允许分层验证同一条件，不能替代实体环境。共 37 项本机通过、6 项部分覆盖。单列的下载器兼容失败见[异常记录](verification.md)，不抵消、不并入东看看 43 项。方法名对应[设备清单](methods.md)或 JVM 同名测试。另见[测量表](measurements.md)、[实测待办](field-checks.md)。
 
 | 编号 | 操作 | 通过条件 | 状态 | 用例、实测结果与缺口 |
 | --- | --- | --- | --- | --- |
-| A01 | 手机窄屏、车机竖屏和横屏窗口切换，打开输入法、放大字体 | 关键操作可达，内容不重叠，弹层正文可滚动，按钮避让系统栏 | 待测 | — |
-| A02 | 选择作者，叠加两枚标签，切换同时满足与满足任一，再搜索 | 结果计数正确，二级侧栏更新右侧内容，手机确认后回到网格，单独清除条件有效 | 待测 | — |
-| A03 | 点击筛选后的第二条、返回、点继续播放、再点右下列表 | 前两次播放均不弹队列，仅最后一次展示，来源与位置正确 | 待测 | — |
-| A04 | 首次安装后从播放页和设置页分别选择快捷次数、自定义 2 遍及无限 | 默认每条共 3 遍。只有 1、3、5 三个数字快捷值。两入口值一致，重启保留。无限不自行换片，手动切换跳过剩余遍数 | 待测 | — |
-| A05 | 正在播放和手动暂停两种状态分别切到后台再回来 | 后台无播放，恢复时尊重原状态和恢复开关 | 待测 | — |
-| A06 | 先播放甲列表，仅浏览乙，再双击某视频并更改或撤销 | 默认仍是甲，不重复添加，已有的其他归属不变，当前队列未被覆盖 | 待测 | — |
-| A07 | 用筛选结果建表，批量添加、排序、移除，删除列表 | 顺序正确，删除前明确范围，原件与本机离线副本保留 | 待测 | — |
-| A08 | 完成下载后断网，清播放缓存、取消另一条任务，播放已离线视频 | 离线作品仍可播，空间分项更新正确，未完成任务不冒充离线视频 | 待测 | — |
-| A09 | 手动移除自动离线作品后重启、同步，再手动下载 | 重启和同步均不会回补，重新手动下载后解除排除。其他设备不受影响 | 待测 | — |
-| A10 | 同一作品属于两个自动离线列表，断开所有网络后重连 | 只下载一份，无需再次确认。因断网中断的任务继续，手动暂停的任务不恢复 | 待测 | — |
-| A11 | 随机队列中途暂停，结束进程后点继续播放 | 恢复本机作品、顺序、片内位置及剩余遍数，避免重复从首遍开始 | 待测 | — |
-| A12 | 两端首次打开空间管理，播放缓存超出默认上限 | 初始上限均为 3 GB。优先淘汰最久未使用的片段，离线视频和观看点不变 | 待测 | — |
-| A13 | 车机离线占用达 30 GB，或新任务会令可用空间低于 10 GB | 任一条件触发即限制新增写入，提示清理，保留现有离线视频 | 待测 | — |
-| A14 | 横屏和超宽视频切换完整与填充模式 | 默认保留完整画面，填充时等比裁切，无拉伸 | 待测 | — |
-| A15 | 发送标准媒体键和会话上、下项命令，测试长按、快速短按两次、已播过半、无限播放 | 单按只切一次，两次短按切两次，上一条直接切作品。后台、关闭开关后不切换 | 待测 | — |
-| A16 | 用已确认移除、有副本、无副本、只有缓存和整队失效的样本连播 | 有完整副本继续播放，无副本自动跳过，无可播项停止并提示。手动清理仅移除所选列表关系 | 待测 | — |
-| A17 | 分别模拟断网、索引损坏、登录过期、临时链接失效、列表先于视频资料更新 | 不把暂时无法读取或尚未拉取的作品当作失效项清理 | 待测 | — |
-| A18 | 第 3 遍中途从 5 遍调为 1 遍，另测第 1 遍从 3 遍调为 5 遍 | 前者播完当前遍才切，下一条只播 1 遍。后者共播 5 遍，修改时均不重置片内进度 | 待测 | — |
-| A19 | 用三个视频从队首验证随机、列表循环的四种组合和每条 3 遍 | 两种非循环模式播完一轮停止。顺序循环回队首，随机循环重新打乱。每轮各作品只占一项，每项完整播放 3 遍 | 待测 | — |
-| A20 | 留下播放中的观看点，分别开关启动自动续播和前台恢复，测试冷启动与切后台返回 | 冷启动默认回首页，开启时自动接续有记录的队列。前台恢复默认开，两开关互不影响。无记录时冷启动回首页 | 待测 | — |
-| A21 | 用长短不同的视频横滑、松手、取消，再做上下滑动 | 锁定方向，横滑显示偏移、目标时间和总时长。松手仅定位一次，取消不跳转，不改遍数和暂停状态 | 待测 | — |
-| A22 | 开启启动自动续播，分别以手动暂停和非循环播放结束的状态冷启动 | 前者停在原位置，后者回首页可重新播放 | 待测 | — |
-| A23 | 随机点入中间作品，中途切换随机，完成两轮 | 点选优先，只重排未播部分，有至少两条可播时相邻两轮首尾不同 | 待测 | — |
-| A24 | 在手机切换三种布局，测试 1、99、越界次数，观察播放提示 | 布局切换不改变手机 10 GB 离线配额和 5 GB 预留。次数只接受 1–99 的整数。控件默认 5 秒隐藏，更改或撤销在 5 秒内针对原作品有效 | 待测 | — |
-| A25 | 同一作品替换文件，模拟更新失败、空间不足、成功和切换库 | 手动离线提示选择，自动离线自动更新。新版可用前保留旧版。原库离线文件和观看点仍在，未提交编辑不串库 | 待测 | — |
-| A26 | 准备 8 MB、24 MB 两种下一条，当前视频连播三遍 | 时间、空间、网络充足时下一条均预取至完整文件，不因每遍重播而重复下载，不提前取第三条 | 待测 | — |
-| A27 | 断网时 A、D 完整缓存，B、E 已离线，C 无本地内容，F 仅部分缓存 | 原队列 A 至 F 播放 A → B → D → E，双份不重复。随机模式按本轮随机顺序跳过不可播项。恢复网络后不回跳 | 待测 | — |
-| A28 | 弱网下快切，提前进入预加载中的作品，分别测试手动和自动离线 | 原任务及时取消或转为当前播放，已保存数据复用。离线副本校验成功后独立于播放缓存 | 待测 | — |
-| A29 | 当前列表全部不可播，其他列表有离线文件，另测本库无离线文件 | 只提示，不自动跨列表。点击“播放已离线视频”才进入本库离线队列。无离线文件时入口禁用，循环模式不空转 | 待测 | — |
-| A30 | 自建甲、乙含同一作品，分别停在不同位置、遍数，再播放作者和标签筛选结果 | 首页恢复最后一次播放，甲乙各自续播互不覆盖。筛选只保留最近一次临时队列，重启后仍正确 | 待测 | — |
-| A31 | 查看和清除播放历史，查看有、无分辨率的详情，切换设备再同步 | 历史仅在本机可见，清除不删列表及文件。详情显示可用字段和实际缓存状态，缺失字段不编造 | 待测 | — |
-| A32 | 在线连续请求失败、签名过期、完全断网 | 可恢复错误首次失败后最多自动重试 2 次，仍失败提示并可跳过。完全断网直接按本机顺序选片 | 待测 | — |
-| A33 | 播放中清缓存，随后换片。安排三条自动离线任务并模拟缓冲不足 | 正在读取的片段不被立即清除，释放占用后再清理。自动离线最多并发 2 条，缓冲不足时减少并发 | 待测 | — |
-| A34 | 改首页排序后重启，模拟横屏和日夜切换，播放后暂停 | 记住排序，车机横屏保留左侧导航。三种主题可用。播放常亮，暂停后交回系统，无倍速或双指缩放控件 | 待测 | — |
-| A35 | 列表 A、B、C、D 停在 B，另一端移除 B、C 并重新排序 | 首页保留原快照。从列表内续播选 D 的开头。若 D 也移除，留在列表页 | 待测 | — |
-| A36 | 在甲列表按作者筛选后播放，双击加入，随后回到未筛选的甲列表 | 最近列表仍为甲。首页接续筛选队列，整表恢复筛选前的进度 | 待测 | — |
-| A37 | 第 2 遍第 8 秒切换列表，把 3 遍改为 1 遍后返回 | 从原位置播完当前遍才切换，不重播、不立即跳走 | 待测 | — |
-| A38 | 连播 3 遍，切走再看，分别用默认选项和勾选清续播清理历史 | 同一作品产生两次观看记录，日期分组互斥。默认保留续播，勾选后本机当前库所有续播点清除，列表、文件和另一端记录保留 | 待测 | — |
-| A39 | 筛选后下拉刷新，进入播放页换片后返回，再切换日夜主题 | 刷新和换主题不重置筛选、排序或滚动位置。返回标记当前卡片，若不在结果中则保留原视图 | 待测 | — |
-| A40 | 单独清理封面，批量重试失败下载，模拟同步失败并重启 | 视频和下载进度不受清封面影响。只重试失败项。同步保留上次成功内容和本地编辑，不重复弹窗 | 待测 | — |
-| A41 | 分别用 3,000、5,000 和 10,000 条视频建库，断网重启并筛选、排序、点播 | 有索引就能浏览，查询结果完整，队列包含未加载页面的作品。记录首屏耗时、索引体积与峰值内存 | 待测 | — |
-| A42 | 检查同版、只改标签、新增 25 条、索引损坏、更新中断 | 同版不重取索引。资料变化不重新下载视频。成功新增只在首页轻提示，播放不中断。失败不推进版本或清空旧数据 | 待测 | — |
-| A43 | 在两个设备使用同一库，分别叠加作者、标签与已看状态 | 各端已看结果独立，默认封面没有已看角标。预加载和离线下载不算观看 | 待测 | — |
+| A01 | 手机窄屏、车机竖屏和横屏窗口切换，打开输入法、放大字体 | 关键操作可达，内容不重叠，弹层正文可滚动，按钮避让系统栏 | 本机通过 | VideoHomeTest.carFiltersAndWindows、LibraryScreenTest.dualLayoutsDayNightLargeTextAndReturn、customCountAndKeyboard。三尺寸及 320 dp 大字滚动到底，确认键位于键盘上方，见截图。实机栏位接 M1。 |
+| A02 | 选择作者，叠加两枚标签，切换同时满足与满足任一，再搜索 | 结果计数正确，二级侧栏更新右侧内容，手机确认后回到网格，单独清除条件有效 | 本机通过 | VideoHomeTest.phoneDraftSearchCancelAndNoMatches、carFiltersAndWindows。12 条选作者剩 3，双标签交集 1、任一 3，搜索 11 命中 1，退出草稿及移除条件回到网格。 |
+| A03 | 点击筛选后的第二条、返回、点继续播放、再点右下列表 | 前两次播放均不弹队列，仅最后一次展示，来源与位置正确 | 部分覆盖 | PlaybackTest.filteredNaturalPlaybackControlsAndReturn 从 11、3、7 点 3 直接出帧。randomResumeAcrossProcesses 从首页直接续播，queueDetailsBothLayoutsAndHistoryClearing 点击列表后可跳播。分段验证。补用同一条筛选路径依次断言首次、继续时队列不存在，点击右下列表后只出现一次。 |
+| A04 | 首次安装后从播放页和设置页分别选择快捷次数、自定义 2 遍及无限 | 默认每条共 3 遍。只有 1、3、5 三个数字快捷值。两入口值一致，重启保留。无限不自行换片，手动切换跳过剩余遍数 | 本机通过 | PlaybackTest.carAndPhoneCountEditorAndManualChanges、LibraryScreenTest.customCountAndKeyboard、SettingsRepositoryTest.playbackPreferencesSurviveRestartAndInvalidValues。默认三遍，1/3/5、无限、自定义 2 与设置互通，100 不可确认。PlaybackQueueTest 无限推进 105 遍后手动切。 |
+| A05 | 正在播放和手动暂停两种状态分别切到后台再回来 | 后台无播放，恢复时尊重原状态和恢复开关 | 本机通过 | PlaybackTest.foregroundAndPausedReturns。播放退后台暂停，回前台从原位置继续；手动暂停和关闭恢复均不自播。 |
+| A06 | 先播放甲列表，仅浏览乙，再双击某视频并更改或撤销 | 默认仍是甲，不重复添加，已有的其他归属不变，当前队列未被覆盖 | 本机通过 | PlaybackTest.p5QuickChangeAfterCutAndRecycle、PlaylistTest.quickReceiptsRecycleAndLaterRelationships。浏览乙后仍按原目标快加，去重、撤销及更改只影响原关系，队列对象未换。 |
+| A07 | 用筛选结果建表，批量添加、排序、移除，删除列表 | 顺序正确，删除前明确范围，原件与本机离线副本保留 | 部分覆盖 | PlaybackTest.p5LayoutsAndFilteredCreation、p5ManageAndOrder、PlaylistTest.completeResultsTransactionsIsolationAndReplay。建表、追加、重排、移除、删除范围和撤销可核；仅列表写入，离线文件隔离见 OfflineRepositoryTest。未在删表前后对同一离线文件做字节比对，按 M11 增加删表校验。 |
+| A08 | 完成下载后断网，清播放缓存、取消另一条任务，播放已离线视频 | 离线作品仍可播，空间分项更新正确，未完成任务不冒充离线视频 | 本机通过 | CachePlaybackTest.realCopyAfterClearAndOfflinePlayback、pauseClearContinueCancel。缓存转完整副本，清缓存后断网出帧，未取址；另一任务续写从断点起，取消后任务与部分文件消失。 |
+| A09 | 手动移除自动离线作品后重启、同步，再手动下载 | 重启和同步均不会回补，重新手动下载后解除排除。其他设备不受影响 | 本机通过 | OfflineRepositoryTest.membershipsReopenPauseAndExclusion、PlaylistSyncTest.automaticSourcesAfterMissedCycle。移除、重开及同步保留排除，重复手动请求解除，另一端自动来源独立。 |
+| A10 | 同一作品属于两个自动离线列表，断开所有网络后重连 | 只下载一份，无需再次确认。因断网中断的任务继续，手动暂停的任务不恢复 | 本机通过 | OfflineRepositoryTest.membershipsReopenPauseAndExclusion。两表共享 00，断网等待，恢复只取址一次，01 保持 PAUSED 至主动继续。 |
+| A11 | 随机队列中途暂停，结束进程后点继续播放 | 恢复本机作品、顺序、片内位置及剩余遍数，避免重复从首遍开始 | 本机通过 | PlaybackTest.randomResumeAcrossProcesses。写读 PID 不同，03、011、07 顺序不变，第 2 遍 326 ms 仍暂停；独立首页继续路径保留本轮。 |
+| A12 | 两端首次打开空间管理，播放缓存超出默认上限 | 初始上限均为 3 GB。优先淘汰最久未使用的片段，离线视频和观看点不变 | 本机通过 | CachePlaybackTest.storageBothLayouts、SegmentCacheTest.quotaBoundariesAndDeferredEviction。默认 3 GB，缩比 2000 B，三段先回读第一再淘汰第二。独立副本和观看点另由 realCopyAfterClearAndOfflinePlayback 核对。 |
+| A13 | 车机离线占用达 30 GB，或新任务会令可用空间低于 10 GB | 任一条件触发即限制新增写入，提示清理，保留现有离线视频 | 本机通过 | OfflineTest.spacePeakAndConcurrentCommitments、OfflineManagementTest.statusesAutomaticAndQuotaAtStartup。30 GB 边界再加 1 B 被拒，低于预留不写，已有文件保留。数值模拟，实盘 M12。 |
+| A14 | 横屏和超宽视频切换完整与填充模式 | 默认保留完整画面，填充时等比裁切，无拉伸 | 部分覆盖 | PlaybackGesturesTest.fillScalesFittedVideoUniformly、PlaybackTest.modeGeometryThemeAndPreference。等比计算与切换前后位置、播放器不变。未对两种真实宽高比逐帧量裁切，按 V8 补测。 |
+| A15 | 发送标准媒体键和会话上、下项命令，测试长按、快速短按两次、已播过半、无限播放 | 单按只切一次，两次短按切两次，上一条直接切作品。后台、关闭开关后不切换 | 本机通过 | PlaybackTest.rawMediaButtonsAndDisabledOrBackgroundSessions、directControllerUsesQueueFromSecondHalfAndNeverReplacesIt、ProbePlaybackTest.rawButtonRepeatsAndRapidPressesUseOnlyOneCommandPerCycle。注入长按去重、两短按、过半和无限；后台与关闭不切。实体路由 V3。 |
+| A16 | 用已确认移除、有副本、无副本、只有缓存和整队失效的样本连播 | 有完整副本继续播放，无副本自动跳过，无可播项停止并提示。手动清理仅移除所选列表关系 | 本机通过 | CachePlaybackTest.p5RemovedWithCacheCopyAndOnlineExhaustion、removedCopyAndPlaylistPoint、PlaylistTest.invalidOnlyAfterCommitAndCleanupRechecksRelation。完整副本续播，仅缓存跳过，耗尽停止。定向清 1 项，另一表保留。 |
+| A17 | 分别模拟断网、索引损坏、登录过期、临时链接失效、列表先于视频资料更新 | 不把暂时无法读取或尚未拉取的作品当作失效项清理 | 本机通过 | LibraryWorkflowTest.upgradeRetryCoalescingOfflineAndLateResponse、PlaylistTest.invalidOnlyAfterCommitAndCleanupRechecksRelation、PlaybackTest.expiryRetriesAndDisconnectedManualRecovery。未提交或未知引用不清，临时失败重试保留原条目。 |
+| A18 | 第 3 遍中途从 5 遍调为 1 遍，另测第 1 遍从 3 遍调为 5 遍 | 前者播完当前遍才切，下一条只播 1 遍。后者共播 5 遍，修改时均不重置片内进度 | 本机通过 | CachePlaybackTest.countChangesAndNewItemsKeepActiveQueue。第 3 遍和末项第 1 遍均在 800 ms 暂停改值，位置不变。5→1 播完再切，后继一遍，3→5 逐遍出帧到结束。 |
+| A19 | 用三个视频从队首验证随机、列表循环的四种组合和每条 3 遍 | 两种非循环模式播完一轮停止。顺序循环回队首，随机循环重新打乱。每轮各作品只占一项，每项完整播放 3 遍 | 本机通过 | PlaybackQueueTest.fourModesThreePassesAndRoundBoundary。3 项四种组合逐遍核对，非循环结束，循环各跑十轮，轮内唯一、跨轮边界不同。 |
+| A20 | 留下播放中的观看点，分别开关启动自动续播和前台恢复，测试冷启动与切后台返回 | 冷启动默认回首页，开启时自动接续有记录的队列。前台恢复默认开，两开关互不影响。无记录时冷启动回首页 | 本机通过 | PlaybackTest.coldPlayingOnlyOnceAndPassiveBackground、coldWithoutPointStaysHome、foregroundAndPausedReturns、SettingsRepositoryTest.orderAndColdStartAreIndependent。默认首页，开启后仅接续一次，无记录留首页，前台开关独立。 |
+| A21 | 用长短不同的视频横滑、松手、取消，再做上下滑动 | 锁定方向，横滑显示偏移、目标时间和总时长。松手仅定位一次，取消不跳转，不改遍数和暂停状态 | 本机通过 | PlaybackTest.previewCommitCancelAndLock、staleSeekAfterLoopReplacementAndBackground、PlaybackGesturesTest.shortLongUnknownAndEdges。长短时长换算、方向锁、预览和单次提交，取消与过期手势定位数不增，暂停保留。 |
+| A22 | 开启启动自动续播，分别以手动暂停和非循环播放结束的状态冷启动 | 前者停在原位置，后者回首页可重新播放 | 本机通过 | PlaybackTest.coldPausedKeepsManualPause、coldEndedDoesNotAutoplay。自动续播下手动暂停不出声，已结束从首页重播。 |
+| A23 | 随机点入中间作品，中途切换随机，完成两轮 | 点选优先，只重排未播部分，有至少两条可播时相邻两轮首尾不同 | 本机通过 | PlaybackQueueTest.reorderOnlyTailAndRestoreSamePassUnderLowerLimit、fourModesThreePassesAndRoundBoundary。从 08 开始，切换时已播前缀和当前遍不变，循环边界不连播同一项。 |
+| A24 | 在手机切换三种布局，测试 1、99、越界次数，观察播放提示 | 布局切换不改变手机 10 GB 离线配额和 5 GB 预留。次数只接受 1–99 的整数。控件默认 5 秒隐藏，更改或撤销在 5 秒内针对原作品有效 | 本机通过 | WatchShellTest.realPreferencesSurviveRecreationAndBothBackActions、OfflineTest.spacePeakAndConcurrentCommitments、PlaybackQueueTest.strictCustomInput、PlaybackTest.tapDelayHideAndSheet、p5ManageAndOrder。布局与 10/5 GB 分离，1–99 整数、5 秒隐藏及原作品提示通过。 |
+| A25 | 同一作品替换文件，模拟更新失败、空间不足、成功和切换库 | 手动离线提示选择，自动离线自动更新。新版可用前保留旧版。原库离线文件和观看点仍在，未提交编辑不串库 | 本机通过 | CachePlaybackTest.oldReaderFailedUpdateThenSwapAndCorruption、narrowOfflineAnchorAndNewVersion、automaticReplacementInvalidatesSelectionAndOpenConfirmation。换版失败保旧、成功切换且旧读取延迟释放。空间拒写、换库隔离分别见 OfflineTest、ViewingTest、PlaylistTest。 |
+| A26 | 准备 8 MB、24 MB 两种下一条，当前视频连播三遍 | 时间、空间、网络充足时下一条均预取至完整文件，不因每遍重播而重复下载，不提前取第三条 | 本机通过 | CachePlaybackTest.prefetch8、prefetch24。A 为 14584/0/0 B，B 完整 8388608、25165824 B，C 为 0。切入只读缓存。 |
+| A27 | 断网时 A、D 完整缓存，B、E 已离线，C 无本地内容，F 仅部分缓存 | 原队列 A 至 F 播放 A → B → D → E，双份不重复。随机模式按本轮随机顺序跳过不可播项。恢复网络后不回跳 | 本机通过 | CachePlaybackTest.realMixedQueueAndExplicitFallback、shuffledMixedRound。A→B→D→E，双份只播一次，部分项跳过；随机按原轮序，联网停在 E。 |
+| A28 | 弱网下快切，提前进入预加载中的作品，分别测试手动和自动离线 | 原任务及时取消或转为当前播放，已保存数据复用。离线副本校验成功后独立于播放缓存 | 本机通过 | CachePlaybackTest.throttledHandoffAndCancellation、stopSlowNextOnBackgroundSeekClearOrScopeChange、sparseDownloadsAndBufferPressure。限速前缀 262144 B，切入补尾部 1903 B；手动自动各只补 200 B，副本独立。 |
+| A29 | 当前列表全部不可播，其他列表有离线文件，另测本库无离线文件 | 只提示，不自动跨列表。点击“播放已离线视频”才进入本库离线队列。无离线文件时入口禁用，循环模式不空转 | 本机通过 | CachePlaybackTest.realMixedQueueAndExplicitFallback、loopWithoutCandidatesAndMobileNotice。不可播列表等待用户切到本库副本，无候选禁用入口，循环不发请求。 |
+| A30 | 自建甲、乙含同一作品，分别停在不同位置、遍数，再播放作者和标签筛选结果 | 首页恢复最后一次播放，甲乙各自续播互不覆盖。筛选只保留最近一次临时队列，重启后仍正确 | 本机通过 | PlaybackTest.p5ResumeAndFilteredSources、PlaylistTest.actualRoundsFilteredPlaybackRemovalAndClear。甲乙同作分别第 2 遍 700 ms 和第 1 遍 350 ms；作者、标签、搜索更新临时队列，Room 重开仍分离。 |
+| A31 | 查看和清除播放历史，查看有、无分辨率的详情，切换设备再同步 | 历史仅在本机可见，清除不删列表及文件。详情显示可用字段和实际缓存状态，缺失字段不编造 | 本机通过 | PlaybackTest.queueDetailsBothLayoutsAndHistoryClearing、immediateExitAndMissingDetails、CachePlaybackTest.threePassesOfflineReopenClearAndRetry。分辨率与未知占位、实际缓存和清历史分离。跨端历史见 earlierBackupKeepsPendingAndLocalState。 |
+| A32 | 在线连续请求失败、签名过期、完全断网 | 可恢复错误首次失败后最多自动重试 2 次，仍失败提示并可跳过。完全断网直接按本机顺序选片 | 本机通过 | PlaybackTest.expiryRetriesAndDisconnectedManualRecovery、loginExpiryAndSkipWhenAvailable。403/503/503 后停止，重签 1 次，断网不再取址，恢复重试仍首遍，可跳过。 |
+| A33 | 播放中清缓存，随后换片。安排三条自动离线任务并模拟缓冲不足 | 正在读取的片段不被立即清除，释放占用后再清理。自动离线最多并发 2 条，缓冲不足时减少并发 | 本机通过 | CachePlaybackTest.stopSlowNextOnBackgroundSeekClearOrScopeChange、sparseDownloadsAndBufferPressure、OfflineTest.threeTasksAndWatermarks。读中待释放 14584 B，切片归零。三任务正常上限 2，缓冲不足降载。 |
+| A34 | 改首页排序后重启，模拟横屏和日夜切换，播放后暂停 | 记住排序，车机横屏保留左侧导航。三种主题可用。播放常亮，暂停后交回系统，无倍速或双指缩放控件 | 本机通过 | VideoHomeTest.coldStartOrder、WatchShellTest.realPreferencesSurviveRecreationAndBothBackActions、PlaybackTest.modeGeometryThemeAndPreference。排序重开、三主题、横屏左栏、播放常亮及暂停释放通过，控件无倍速或缩放。 |
+| A35 | 列表 A、B、C、D 停在 B，另一端移除 B、C 并重新排序 | 首页保留原快照。从列表内续播选 D 的开头。若 D 也移除，留在列表页 | 本机通过 | PlaylistSyncTest.failureReplayRecoveryAndIsolation、PlaybackTest.p5ResumeAndFilteredSources。ABCD 停 B，远端改 DA，首页原序、表内从 D 开始；仅余 A 时不自动换片。 |
+| A36 | 在甲列表按作者筛选后播放，双击加入，随后回到未筛选的甲列表 | 最近列表仍为甲。首页接续筛选队列，整表恢复筛选前的进度 | 部分覆盖 | PlaybackTest.p5ResumeAndFilteredSources、p5QuickChangeAfterCutAndRecycle。筛选后来源仍甲，最近目标未改，返回整表保留原进度，快加及撤销另测。需在甲内按作者筛选的同一轮双击并核对新增目标。 |
+| A37 | 第 2 遍第 8 秒切换列表，把 3 遍改为 1 遍后返回 | 从原位置播完当前遍才切换，不重播、不立即跳走 | 部分覆盖 | PlaylistTest.actualRoundsFilteredPlaybackRemovalAndClear 保存第 2 遍 8000 ms 并重开，PlaybackTest.p5ResumeAndFilteredSources 在 700 ms 实播调低后续完本遍。PlaybackQueueTest 复核不会立即跳走。需用长于 8 秒的样片重做同一条端到端路径。 |
+| A38 | 连播 3 遍，切走再看，分别用默认选项和勾选清续播清理历史 | 同一作品产生两次观看记录，日期分组互斥。默认保留续播，勾选后本机当前库所有续播点清除，列表、文件和另一端记录保留 | 本机通过 | PlaybackTest.queueDetailsBothLayoutsAndHistoryClearing 记录 11、10、11，randomResumeAcrossProcesses 连播只一条；HistoryDatesTest 复核日期边界。ViewingTest 与 PlaylistTest 验默认留点、勾选清本库及保留已看与其他库。 |
+| A39 | 筛选后下拉刷新，进入播放页换片后返回，再切换日夜主题 | 刷新和换主题不重置筛选、排序或滚动位置。返回标记当前卡片，若不在结果中则保留原视图 | 部分覆盖 | VideoHomeTest.filteredNonZeroAnchorAndStaleDraftOnRefresh、pullRefreshFailureAndAnchorAcrossColumnsAndSettings、PlaybackTest.pausedPreviewHighlightsOnlyThisReturn、filteredNaturalPlaybackControlsAndReturn。刷新、跨列、日夜与返回保持锚点，当前项有标记。未直接断言换片后目标已不在结果中的返回位置，需先刷新移除目标再返回对比偏移。 |
+| A40 | 单独清理封面，批量重试失败下载，模拟同步失败并重启 | 视频和下载进度不受清封面影响。只重试失败项。同步保留上次成功内容和本地编辑，不重复弹窗 | 本机通过 | CachePlaybackTest.storageBothLayouts、OfflineManagementTest.statusesAutomaticAndQuotaAtStartup、LibraryScreenTest.restartWithFailureUsesInlineStatusAndReadRetry、PlaylistSyncTest.coordinatorCoalescesAndRetainsFailure。清封面仍有完整视频，只 FAILED 入队，重启留上次结果和待办。 |
+| A41 | 分别用 3,000、5,000 和 10,000 条视频建库，断网重启并筛选、排序、点播 | 有索引就能浏览，查询结果完整，队列包含未加载页面的作品。记录首屏耗时、索引体积与峰值内存 | 本机通过 | WatchDatabaseTest.measureFullImportReopenAndPages、HomeWindowTest、VideoQueryTest 及 CachePlaybackTest.offlineGrid 三档。万条 6180727 B，两轮无封面首卡 202/239 ms，跳到末项出帧 233/271 ms，取址 0。详见测量表。 |
+| A42 | 检查同版、只改标签、新增 25 条、索引损坏、更新中断 | 同版不重取索引。资料变化不重新下载视频。成功新增只在首页轻提示，播放不中断。失败不推进版本或清空旧数据 | 本机通过 | WatchDatabaseTest.auditActualWritesRepairAndSoftRemoval、LibraryWorkflowTest.cancellationInsideTransactionRollsBackRowsAndRevision、LibraryScreenTest.failuresKeepSnapshotAndNoticeOnlyOnceOnHome、CachePlaybackTest.countChangesAndNewItemsKeepActiveQueue。同版跳过，标签仅写标签表与关联，3→28 播放不中断，回首页提示。中断、损坏保旧。 |
+| A43 | 在两个设备使用同一库，分别叠加作者、标签与已看状态 | 各端已看结果独立，默认封面没有已看角标。预加载和离线下载不算观看 | 本机通过 | PlaylistSyncTest.earlierBackupKeepsPendingAndLocalState、PlaybackTest.watchedQueriesAfterRealFrame、CachePlaybackTest.prefetch24、OfflineRepositoryTest。两套 Room 同一作者与标签分别只查到 00 和 02。下载和预取不计，封面无已看角标。实体双机 M6。 |
