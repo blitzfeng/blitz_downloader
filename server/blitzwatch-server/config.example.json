@@ -1,0 +1,12 @@
+{
+  "port": 8765,
+  "prefix": "/files",
+  "upstream": "http://127.0.0.1:5244/files",
+  "database": "/var/lib/blitzwatch/watch.db",
+  "backup": "/mnt/watch-backup",
+  "bindings": [
+    {"account": 10, "libraryId": "demo", "spaceId": "family", "canEdit": true},
+    {"account": 11, "libraryId": "demo", "spaceId": "family", "canEdit": true},
+    {"account": 12, "libraryId": "demo", "spaceId": "family", "canEdit": false}
+  ]
+}
