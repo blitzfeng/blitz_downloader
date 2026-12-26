@@ -2,7 +2,7 @@
 
 [模块概览](../README.md) · [产品需求](requirements.md) · [双端 UI](ui.md) · [网盘与同步](sync.md) · [播放与缓存](playback-cache.md) · [验收场景](decisions.md)
 
-当前[工程配置](../../settings.gradle.kts)包含两个应用 `:app` 与 `:blitzwatch`，以及两个公共模块 `:core:designsystem` 与 `:core:cloud-contract`。P0.2 已覆盖本地 v1 字节读取。P1.1 在东看看内部接入 OpenList 授权和只读验证，沿用公共 v1 校验器，凭据与下载器分开。P1.2 起使用东看看独立的 Room 数据库保存已核验的视频资料。P7.1 的[列表服务](../../server/blitzwatch-server/README.md)使用独立 Python 进程和 SQLite，未加入 Android 构建。P7.2 在东看看内部接入列表 HTTP v1，Room 维护本地编辑和服务确认状态。每个库独立拉取和补交，播放和离线状态留在设备。扫码配对按[实施计划](implementation-plan.md)接入。视频库采用本机优先、检查版本、下载完整索引后差量写入 Room 的方案，详见[数据模型和更新流程](data-model.md)。
+当前[工程配置](../../settings.gradle.kts)包含两个应用 `:app` 与 `:blitzwatch`，以及三个公共模块 `:core:designsystem`、`:core:cloud-contract` 与 `:core:pairing`。P0.2 已覆盖本地 v1 字节读取。P1.1 在东看看内部接入 OpenList 授权和只读验证，沿用公共 v1 校验器，凭据与下载器分开。P1.2 起使用东看看独立的 Room 数据库保存已核验的视频资料。P7.1 的[列表服务](../../server/blitzwatch-server/README.md)使用独立 Python 进程和 SQLite，未加入 Android 构建。P7.2 在东看看内部接入列表 HTTP v1，Room 维护本地编辑和服务确认状态。每个库独立拉取和补交，播放和离线状态留在设备。P8.1 通过[配对 v1](api-contract.md)传递临时配置，东看看独立核验并保存。视频库采用本机优先、检查版本、下载完整索引后差量写入 Room 的方案，详见[数据模型和更新流程](data-model.md)。
 
 ## 1. 四项架构决定
 
@@ -23,11 +23,13 @@
 | --- | --- | --- |
 | `:core:designsystem` · Android Library | 主题、颜色角色、字阶、圆角、间距、通用按钮、输入框、设置行和纯 Compose 弹窗。按页面需求逐步抽取 | 原应用的 XML、Fragment 和业务操作。东看看的车机侧栏、视频卡片、播放控件、列表及离线管理页面 |
 | `:core:cloud-contract` · Kotlin Library | v1 展示索引的 `Catalog`、`Item`、`Label`、`Member`、`Ref`、`Digest`，公开完成标记的读取字段和通用校验 | 发布与恢复、私有备份加解密、备份增量依赖留在下载器。东看看自行处理只读连接、索引落库、媒体取址 |
-| `:core:pairing` · 配对阶段再引入 | 二维码格式、协议版本、临时会话约定、配置消息、校验和错误定义 | 下载器负责扫码、确认和发送。东看看负责展示、接收、验证和保存。手动登录独立可用 |
+| [`:core:pairing`](../../core/pairing/) · Android Library | 二维码格式、协议版本、临时会话约定、配置消息、校验和错误定义 | 下载器负责扫码、确认和发送。东看看负责展示、接收、验证和保存。手动登录独立可用 |
 
 **抽取主题。** 从 [BlitzTheme](../../app/src/main/java/com/blitz/downloader/ui/theme/BlitzTheme.kt)、[通用弹窗](../../app/src/main/java/com/blitz/downloader/dialog/ComposeDialogFragment.kt)和[设置行](../../app/src/main/java/com/blitz/downloader/ui/SettingsRow.kt)中提取无业务依赖的部分。保留原应用主题入口和默认配色，避免原有 XML 页面与弹窗出现明暗差异。开发公共组件时同步维护[项目 UI 规范](../../docs/ui-design.md)。
 
 **共享媒体库协议。** [公共协议库](../../core/cloud-contract/README.md)提供展示模型和 `CloudV1` 读取入口。`PublicCommit` 仅包含展示所需的发布信息。下载器在 [Protocol.kt](../../app/src/main/java/com/blitz/downloader/cloud/Protocol.kt) 保留完整发布和恢复模型、密钥与私有依赖校验。东看看在整版校验后按原序选取视频。使用同一组[完成标记](../../docs/cloud-v1/commit.json)和[索引样例](../../docs/cloud-v1/catalog.json)验证下载器、东看看与网页的兼容性，既有有效视频库无需重新备份。
+
+**局域网配对。** [下载器](../../app/src/main/java/com/blitz/downloader/cloud/PairingActivity.kt)仅在扫码时使用相机，保留备份存储边界。[东看看](../src/main/java/com/blitzfeng/blitzwatch/ui/ReceiveScreen.kt)仅在接收页前台开启局域网临时会话。每次刷新更换凭据与证书，两端核对后单次传递。本机既有身份校验、建库和列表授权逻辑继续生效，手动配置可独立使用。
 
 **沿用规则，分别实现客户端。** 下载器保留 [WebDAV](../../app/src/main/java/com/blitz/downloader/cloud/WebDav.kt) 写入和恢复能力。东看看参考网页的 [OpenList 登录与取址](../../web/src/openlist.ts)和[筛选排序](../../web/src/catalog.ts)，使用 Kotlin 实现只读客户端。抽取公共模型时不把上传、恢复或文件管理权限带入东看看。依赖版本集中管理，暂不额外拆出网络、数据库或播放器公共模块。
 

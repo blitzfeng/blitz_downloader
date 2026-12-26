@@ -1,0 +1,8 @@
+// 只在复测时将本目录的独立验收用例加入配对单测，不改变应用或常规测试源。
+gradle.beforeProject { p ->
+    if (p.path == ':core:pairing') {
+        p.pluginManager.withPlugin('com.android.library') {
+            p.android.sourceSets.test.java.srcDir(p.rootProject.file('blitzwatch/docs/verification/p8.1'))
+        }
+    }
+}
