@@ -38,6 +38,9 @@ class CloudActivity : ComponentActivity() {
                             Text("网盘备份与恢复",Modifier.weight(1f),style = MaterialTheme.typography.titleLarge)
                             TextButton(onClick = { finish() }) { Text("关闭") }
                         }
+                        com.blitzfeng.core.designsystem.SettingsRow("配置东看看设备", "扫码发送站点与视频库，需独立只读账号") {
+                            startActivity(Intent(this@CloudActivity, PairingActivity::class.java))
+                        }
                         CloudPanel(application as BlitzApp) {
                             val launch = packageManager.getLaunchIntentForPackage(packageName)!!
                             startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))

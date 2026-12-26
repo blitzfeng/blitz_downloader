@@ -1,6 +1,13 @@
 package com.blitzfeng.blitzwatch
 
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import com.blitzfeng.core.pairing.*
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
+import java.net.ServerSocket
+import java.net.InetAddress
+import java.io.DataOutputStream
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
@@ -47,6 +54,7 @@ internal class ConnectionScreenTest {
     private val name = "p11-ui-test"
     private val secret = UUID.randomUUID().toString()
     private val catalogs = AtomicInteger()
+    @Volatile private var single = false
     @Volatile private var empty = false
     @Volatile private var expired = false
     private var keepForRestart = false
@@ -63,7 +71,7 @@ internal class ConnectionScreenTest {
     }
 
     // 所有请求在进程内终止。重建编辑器和仓库后从 Keystore 恢复，不依赖测试对象的内存。
-    private fun render() {
+    private fun render(receiver: PairingCoordinator? = null) {
         val client = openListClient().newBuilder().addInterceptor { chain ->
             val request = chain.request()
             val url = request.url.encodedPath.removePrefix("/proxy/")
@@ -75,7 +83,7 @@ internal class ConnectionScreenTest {
                 "api/fs/list" -> {
                     val rows = when (path) {
                         "/" -> if (empty) emptyList() else listOf("v1")
-                        "/v1" -> listOf("first", "second")
+                        "/v1" -> if (single) listOf("second") else listOf("first", "second")
                         "/v1/first", "/v1/second" -> listOf("commits")
                         else -> listOf("1-v1.json")
                     }
@@ -111,11 +119,13 @@ internal class ConnectionScreenTest {
             activity.setContent {
                 WatchTheme(false) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        key(editor) {
-                            WatchNavigation(
-                                WatchState(WatchSettings()), DisplayMode(false, false), {}, {}, false, {}, {}, {},
-                                Modifier.windowInsetsPadding(WindowInsets.systemBars).imePadding(), editor, library,
-                            )
+                        CompositionLocalProvider(LocalReceiver provides { receiver }) {
+                            key(editor) {
+                                WatchNavigation(
+                                    WatchState(WatchSettings()), DisplayMode(false, false), {}, {}, false, {}, {}, {},
+                                    Modifier.windowInsetsPadding(WindowInsets.systemBars).imePadding(), editor, library,
+                                )
+                            }
                         }
                     }
                 }
@@ -232,5 +242,82 @@ internal class ConnectionScreenTest {
                 }
             }
         }
+    }
+
+    @Test fun twoProcessesPairOverLoopback() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("p81") == "true")
+        LoopbackFixture.receiver().use { receiver ->
+            render(receiver)
+            waitFor("尚未配置媒体库")
+            click("网盘配置")
+            click("手机扫码配置")
+            val display = runBlocking { withTimeout(8000) {
+                receiver.state.first { it is PairState.Display || it is PairState.End } as PairState.Display
+            } }
+            // 仅模拟拍摄，把合成像素经本机回环交给另一个测试进程，不落盘。
+            ServerSocket(48581, 1, InetAddress.getByName("127.0.0.1")).use { bridge ->
+                bridge.soTimeout = 30000
+                bridge.accept().use { socket ->
+                    DataOutputStream(socket.getOutputStream().buffered()).use { out ->
+                        LoopbackFixture.image(display).forEach(out::writeInt)
+                    }
+                }
+            }
+            waitFor("允许这台手机发送")
+            click("允许这台手机发送")
+            waitFor("登录验证")
+            assertEquals(0, catalogs.get())
+            click("核对无误，登录验证")
+            waitFor("请选择手机指定")
+            compose.onNodeWithText("first").assertIsNotEnabled()
+            click("second")
+            waitFor("保存配置")
+            assertNull(KeystoreConnectionStore(compose.activity, name).read())
+            click("保存配置")
+            waitFor("配置已保存")
+            assertEquals("second", KeystoreConnectionStore(compose.activity, name).read()?.scope?.libraryId)
+            compose.waitUntil(10000) { library.state.value.count == 0 }
+            assertEquals(1, catalogs.get())
+        }
+    }
+
+    private fun pairedTarget(target: String, checkResult: (KeystoreConnectionStore) -> Unit) {
+        val store = KeystoreConnectionStore(compose.activity, name)
+        store.write(SavedConnection(Session(parseSite("https://example.invalid:8044/proxy"), 3, secret), "first"))
+        single = true
+        LoopbackFixture.receiver().use { receiver ->
+            render(receiver)
+            waitFor("已配置视频库 · first")
+            click("网盘配置")
+            click("手机扫码配置")
+            val display = runBlocking { withTimeout(8000) {
+                receiver.state.first { it is PairState.Display } as PairState.Display
+            } }
+            LoopbackFixture.sender(LoopbackFixture.image(display)).use { sender ->
+                waitFor("允许这台手机发送")
+                click("允许这台手机发送")
+                runBlocking { withTimeout(8000) {
+                    sender.state.first { it is PairState.Check && it.ready }
+                } }
+                sender.submit(com.blitzfeng.core.pairing.Candidate("https://example.invalid:8044/proxy/",
+                    target, "reader", "fake-read"))
+                waitFor("登录验证")
+                click("核对无误，登录验证")
+                checkResult(store)
+            }
+        }
+        assertEquals("first", store.read()?.scope?.libraryId)
+    }
+
+    @Test fun cancelPairedSwitchPreservesEncryptedConnection() = pairedTarget("second") {
+        waitFor("确认切换并保存")
+        compose.onNodeWithText("待同步的列表编辑", substring = true).assertExists()
+        click("拒绝或取消配对")
+        waitFor("已配置视频库 · first")
+    }
+
+    @Test fun missingPairedTargetNeverSelectsOtherPublication() = pairedTarget("absent") {
+        waitFor("找不到指定库")
+        compose.onNodeWithText("确认切换并保存").assertDoesNotExist()
     }
 }

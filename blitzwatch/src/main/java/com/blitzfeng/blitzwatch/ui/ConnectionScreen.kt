@@ -23,6 +23,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -58,11 +62,19 @@ internal val ConnectionState.summary get() = when {
     else -> "尚未配置媒体库"
 }
 
-private val Publication.description get() =
+internal val Publication.description get() =
     "第 $sequence 版 · " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(completedAt))
 
 @Composable
 internal fun ConnectionScreen(state: ConnectionState, editor: ConnectionEditor, car: Boolean, onBack: () -> Unit) {
+    var pairing by remember(state.step == Step.RESTORE) {
+        mutableStateOf(car && state.saved == null && !state.locked && state.step == Step.IDLE &&
+            state.username.isEmpty() && state.address.isEmpty())
+    }
+    if (pairing) {
+        ReceiveScreen(state, editor, onManual = { pairing = false }, onBack = onBack)
+        return
+    }
     val focus = LocalFocusManager.current
     val back = {
         focus.clearFocus()
@@ -99,6 +111,12 @@ internal fun ConnectionScreen(state: ConnectionState, editor: ConnectionEditor, 
                     }
                     Text("网盘配置", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold)
+                }
+                SettingsRow("手机扫码配置", "使用手机下载器发送站点和视频库",
+                    enabled = state.editable && !state.checking) {
+                    focus.clearFocus()
+                    editor.leave()
+                    pairing = true
                 }
                 if (state.locked) {
                     Text(Problem.UNLOCK.hint, color = MaterialTheme.colorScheme.error)

@@ -102,4 +102,30 @@ internal class ConnectionRepositoryTest : LocalSite() {
         second.save()
         assertEquals(second.scope, repo().restore())
     }
+
+    @Test fun pairedCommitRechecksCancellationAndGenerationUnderLock() = runBlocking {
+        val repository = repo()
+        val input = com.blitzfeng.core.pairing.Candidate(site.toString(), "demo", "reader", secret)
+        var allowed = false
+        suspend fun prepare(): VerifiedConnection {
+            token()
+            identity()
+            publish()
+            val check = repository.pairedLogin(input) { allowed }
+            return check.verify(check.discover().single { it.libraryId == input.libraryId }.libraryId)
+        }
+        val stale = prepare()
+        rejects(Problem.UNLOCK) { stale.save() }
+        assertNull(stored)
+        allowed = true
+        val current = prepare()
+        current.save()
+        rejects(Problem.UNLOCK) { stale.save() }
+        val first = stored
+        val replace = prepare()
+        failWrite = true
+        rejects(Problem.STORAGE) { replace.save() }
+        assertSame(first, stored)
+        assertEquals(current.scope, repo().restore())
+    }
 }
