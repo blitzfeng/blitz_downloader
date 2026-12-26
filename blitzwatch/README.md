@@ -38,6 +38,8 @@
 
 [P8.1 扫码配置验收](docs/verification/p8.1/README.md)记录一次性配对、两应用跨进程回环、手动回退和未测设备条件。
 
+[P8.2 双端设置](docs/verification/p8.2/README.md)汇总当前库、资料更新、列表同步与本机设置。关闭启动时检查后仍可在设置或数据同步页点“立即同步”。列表继续自动同步，观看记录、离线偏好和播放进度留在本机。
+
 [P7.2 Android 列表同步验收](docs/verification/p7.2/README.md)记录断线重放、冲突与恢复、授权隔离和手机及车机布局。
 
 [P7.1 列表服务验收](docs/verification/p7.1/README.md)记录双端合并、授权隔离、备份保护与恢复演练。
