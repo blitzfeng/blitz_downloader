@@ -4,7 +4,8 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 至 P8.2 已通过工程验收并归档。见[双端设置验收](verification/p8.2/README.md)。分期只构建 Debug，最终收尾时再构建 Release。
+- **阶段**　P0.1 至 P8.2 已通过工程验收并归档。见[双端设置验收](verification/p8.2/README.md)。P8.3 综合验收正在独立工作树实施。分期只构建 Debug，最终收尾时再构建 Release。
+- **P8.3 基线**　`fe5d5fb`。实施会话 `01a2b353-7dec-7c12-8390-1adbe56ff007` 使用独立工作树 `6d18/blitz_downloader` 和分支 `bw/p8-3-integration-acceptance`。
 - **P8.3**　[提案](../../openspec/changes/blitzwatch-integration-acceptance/proposal.md) · [矩阵](../../openspec/changes/blitzwatch-integration-acceptance/acceptance.md) · [设计](../../openspec/changes/blitzwatch-integration-acceptance/design.md) · [任务](../../openspec/changes/blitzwatch-integration-acceptance/tasks.md)。在同一 Debug 候选上复核 A01–A43、双应用、弱网、规模和恢复。实车与真机单列。
 - **P8.2 基线**　`609c678`。实施会话 `01a2b254-2851-7572-aa9c-bb08d2052f61` 使用独立工作树 `acc3/blitz_downloader` 和分支 `bw/p8-2-settings`。
 - **P8.2**　[提案](../../openspec/changes/archive/2026-12-27-blitzwatch-settings/proposal.md) · [设置规范](../../openspec/changes/archive/2026-12-27-blitzwatch-settings/specs/blitzwatch-settings/spec.md) · [设计](../../openspec/changes/archive/2026-12-27-blitzwatch-settings/design.md) · [任务](../../openspec/changes/archive/2026-12-27-blitzwatch-settings/tasks.md)。覆盖 A04、A12、A20、A22、A24、A31、A34、A40 和设置失败恢复。
@@ -68,7 +69,7 @@
 | P7.2 | Android 列表同步 | 已归档 | `blitzwatch-playlist-sync` | `01a2b153` / `bw/p7-2-playlist-sync` | `f39f995` · [工程验收](verification/p7.2/README.md) |
 | P8.1 | 手机扫码配置 | 已归档 | `blitzwatch-device-pairing` | `01a2b1c4` / `bw/p8-1-device-pairing` | `a8145aa` · [工程验收](verification/p8.1/README.md) |
 | P8.2 | 完整设置 | 已归档 | `blitzwatch-settings` | `01a2b254` / `bw/p8-2-settings` | `22e5818` · [工程验收](verification/p8.2/README.md) |
-| P8.3 | 综合验收 | 待派发 | `blitzwatch-integration-acceptance` | — | — |
+| P8.3 | 综合验收 | 实施中 | `blitzwatch-integration-acceptance` | `01a2b353` / `bw/p8-3-integration-acceptance` | — |
 
 ## 专项验证
 
@@ -140,3 +141,4 @@
 | P8.2 派发 | P8.1 归档 `a814a37`，从 `609c678` 派发 17 项任务。东看看设置总览、导航、偏好和两路同步状态整合 | 主会话复核分项失败恢复、授权隔离、播放与空间一致性、双端日夜和隐藏诊断。仅 Debug、合成数据、本机回环和指定 WatchP61 |
 | P8.2 验收 | 初交 `5545efc`，两轮退修 `dc785d2`、`22e5818`，最终集成 `4ca464a`。修正排序静默失败、空间跨页写入和旧用量提前解锁。17/17 项，[Debug 回归与截图](verification/p8.2/README.md) | JVM 136/136，设备 157/157。缓存关闭与更名恢复各另测三轮通过，零跳过。真机、热点和实车待测 |
 | P8.2 归档 | 验收提交 `9bc296e`，新增[设置正式规范](../../openspec/specs/blitzwatch-settings/spec.md)，5 条需求、15 个场景 | 本机包 `build/blitzwatch-p8.2/BlitzWatch-P8.2-debug.apk`。P8.3 接续综合 Debug 验收 |
+| P8.3 派发 | P8.2 归档 `f2e1b2d`，从 `fe5d5fb` 派发 15 项任务。按 A01–A43 原条件记录同一候选上的结果和证据 | 仅 Debug、合成数据、专用模拟器与本机回环。复核两应用兼容、弱网、三档规模和服务恢复。实体双机与停车实车单列待测 |
