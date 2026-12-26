@@ -150,7 +150,7 @@ P0.2 在[公共协议库](../../core/cloud-contract/README.md)提供 `CloudV1.re
 | `GET /changes?generation=…&after=…&limit=…` | 从已应用序号之后升序返回 `generation, changes, next, hasMore`。每项含连续 `sequence` 和可直接应用的列表状态或清除标记。空页不跳号，同一项不拆页。首次或历史缺口改取快照 |
 | `POST /operations` | 每次提交一个操作，携带 `generation`。确认含 `operationId, playlistId, version, outcome`，有冲突时给出 `conflictId`。操作确认只用于处理待提交记录，不能推进增量游标 |
 
-列表包含稳定 UUID `playlistId`、`name, manual, version, members, deletedAt` 及必要冲突来源。成员为 `videoId, relation, ordinal`。活动名称去首尾空白，非空且同空间精确唯一。按手动位置排序，同位置按稳定 ID 打破平局。版本为单表正整数，空间序号从 0 的空库开始，均独立于媒体发布序号。代次为绑定授权范围的不透明值，恢复时更换。
+列表包含稳定 UUID `playlistId`、`name, manual, version, members, deletedAt, deletionEpoch` 及必要冲突来源。新表和冲突副本的 deletionEpoch 从 0 起，每次有效的整表删除加 1，重试、普通编辑和恢复保持不变。即使错过删除增量，客户端也能从快照识别已恢复的列表并关闭旧自动离线、清除旧快加目标。成员为 `videoId, relation, ordinal`。活动名称去首尾空白，非空且同空间精确唯一。按手动位置排序，同位置按稳定 ID 打破平局。版本为单表正整数，空间序号从 0 的空库开始，均独立于媒体发布序号。代次为绑定授权范围的不透明值，恢复时更换。
 
 - 请求沿用 [P5 操作与参数](../src/main/java/com/blitzfeng/blitzwatch/data/library/PlaylistDao.kt)的 `format=1, operationId, playlistId, baseVersion, kind, name?, manual?, arguments`。参数数组每项为上述成员三字段。作品 ID 为非空字符串，保留前导零。新增关系用本次操作 UUID 与作品 ID 标识。位置从 0 开始，空值移除指定旧关系。一次变更中位置同时生效，未列出的成员保留。
 - `create` 带名称、列表位置和初始成员。`rename, restore` 带名称，`order` 只改列表位置，`delete` 整表删除。`append, edit, clean, undo` 分别追加、调整或移除、清理选定引用、重新插入。清理无权删文件，撤销重新插入使用新关系。
