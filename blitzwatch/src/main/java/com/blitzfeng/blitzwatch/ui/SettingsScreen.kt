@@ -35,6 +35,7 @@ import com.blitzfeng.blitzwatch.R
 import com.blitzfeng.blitzwatch.data.Appearance
 import com.blitzfeng.blitzwatch.data.LayoutMode
 import com.blitzfeng.blitzwatch.data.library.LibraryState
+import com.blitzfeng.blitzwatch.data.library.MediaLibraryRepository
 import com.blitzfeng.core.designsystem.BlitzSpacing
 import com.blitzfeng.core.designsystem.SettingsRow
 import com.blitzfeng.core.designsystem.SettingsSwitchRow
@@ -52,7 +53,7 @@ internal fun SettingsScreen(
     cloud: ConnectionState,
     onConfigure: () -> Unit,
     library: LibraryState,
-    refresh: () -> Unit,
+    media: MediaLibraryRepository,
     onCheckOnStart: (Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -68,6 +69,9 @@ internal fun SettingsScreen(
     sync: () -> Unit = {},
 ) {
     val settings = state.settings ?: return
+    val summary = rememberSettingsSync(media, library)
+    val scroll = rememberScrollState()
+    LaunchedEffect(state.readFailed) { if (state.readFailed) scroll.scrollTo(0) }
     val gap = BlitzSpacing.content
     Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(
@@ -88,28 +92,27 @@ internal fun SettingsScreen(
 
         Column(
             Modifier.widthIn(max = if (display.car) 960.dp else 560.dp)
-                .fillMaxWidth().verticalScroll(rememberScrollState())
+                .fillMaxWidth().weight(1f).verticalScroll(scroll)
                 .padding(start = gap, end = gap, bottom = BlitzSpacing.section),
             verticalArrangement = Arrangement.spacedBy(BlitzSpacing.section),
         ) {
             if (state.readFailed) {
-                Text("读取设置失败，暂时显示上次可用的选项。", color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = retryRead) { Text("重新读取") }
+                Text(state.readError, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = retryRead, modifier = Modifier.sizeIn(minHeight = BlitzSpacing.touchTarget)) { Text("重新读取") }
             }
-            if (state.writeFailed) {
-                Text("设置未保存，请重新选择。", color = MaterialTheme.colorScheme.error)
-            }
-            Surface(shape = MaterialTheme.shapes.medium) {
-                Column {
-                    SettingsRow("网盘配置", cloud.summary + (cloud.permission?.let { "\n$it" } ?: if (cloud.saved == null) "\n列表权限未检测" else ""),
-                        enabled = cloud.step != Step.RESTORE, onClick = onConfigure)
-                    if (cloud.saved != null) {
-                        SettingsRow("数据同步", "视频资料、列表、回收站与同步记录", enabled = true, onClick = sync)
-                        SettingsRow(library.action, library.description, enabled = !library.busy, onClick = refresh)
+            SettingsGroup("当前视频库", Modifier, singleChoice = false) {
+                SettingsRow("网盘配置", cloud.savedSummary(library),
+                    enabled = cloud.step != Step.RESTORE, onClick = onConfigure)
+                if (cloud.saved != null) {
+                    SettingsRow("数据同步", summary.summary, onClick = sync)
+                    if (summary.needsLogin || summary.isolated) {
+                        SettingsRow(if (summary.isolated) "核对网盘配置" else "重新登录",
+                            "核对当前账号与视频库", onClick = onConfigure)
                     }
-                    SettingsSwitchRow("启动时检查视频库", "关闭后仍可手动更新，首次保存会自动建库",
-                        settings.checkOnStart, enabled = !state.readFailed, onCheckedChange = onCheckOnStart)
                 }
+                SettingsSwitchRow("启动时检查视频库", "仅控制资料更新，关闭后仍可手动同步。列表自动同步不受影响。",
+                    settings.checkOnStart, enabled = !state.readFailed, onCheckedChange = onCheckOnStart)
+                state.Notice(Preference.CHECK)
             }
             val layouts: @Composable (Modifier) -> Unit = { modifier ->
                 SettingsGroup("布局模式", modifier) {
@@ -123,6 +126,7 @@ internal fun SettingsScreen(
                             onLayout(mode)
                         }
                     }
+                    state.Notice(Preference.LAYOUT)
                 }
             }
             val appearances: @Composable (Modifier) -> Unit = { modifier ->
@@ -137,6 +141,7 @@ internal fun SettingsScreen(
                             onAppearance(mode)
                         }
                     }
+                    state.Notice(Preference.THEME)
                 }
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -155,14 +160,18 @@ internal fun SettingsScreen(
             SettingsGroup("播放", Modifier, singleChoice = false) {
                 var edit by rememberSaveable { mutableStateOf(false) }
                 SettingsRow("每条播放次数", settings.playCount.label, enabled = !state.readFailed) { edit = true }
-                OrderSwitches(settings, !state.readFailed, onShuffle, onLoop)
+                state.Notice(Preference.COUNT)
+                OrderSwitches(settings, !state.readFailed, onShuffle, onLoop, state)
                 SettingsSwitchRow("启动自动续播", "启动时接续上次播放，手动暂停的作品仍暂停",
                     settings.autoResume, enabled = !state.readFailed, onCheckedChange = onAutoResume)
+                state.Notice(Preference.AUTO_RESUME)
                 SettingsSwitchRow("返回前台恢复播放", "仅恢复离开前正在播放的视频",
                     settings.resumePlayback, enabled = !state.readFailed, onCheckedChange = onResumePlayback)
+                state.Notice(Preference.RESUME)
                 SettingsSwitchRow("自动隐藏播放控件", "播放中 5 秒无操作后隐藏，轻触画面可再次显示",
                     settings.autoHide, enabled = !state.readFailed, onCheckedChange = onAutoHide)
-                if (edit) PlayCountSheet(settings.playCount, onCount) { edit = false }
+                state.Notice(Preference.HIDE)
+                if (edit && state.writable) PlayCountSheet(settings.playCount, onCount) { edit = false }
                 SettingsRow("播放历史", "查看或清除本机当前库的记录",
                     enabled = library.revision != null && !library.loginRequired, onClick = history)
             }
@@ -174,10 +183,12 @@ internal fun SettingsScreen(
                     "启动竖屏", "向系统请求竖屏，关闭后跟随系统",
                     portrait, enabled = !state.readFailed, onCheckedChange = onPortrait,
                 )
+                state.Notice(Preference.PORTRAIT)
                 SettingsSwitchRow(
                     "方向盘切换", "允许在播放页用媒体键切换上一条和下一条",
                     settings.steeringEnabled, enabled = !state.readFailed, onCheckedChange = onSteering,
                 )
+                state.Notice(Preference.STEERING)
             }
             val layout = if (display.car) "车机" else "手机"
             val color = if (display.dark) "深色" else "浅色"
@@ -187,6 +198,7 @@ internal fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+        SyncButton(display.car, media, summary)
     }
 }
 
@@ -206,5 +218,15 @@ internal fun SettingsGroup(
         Surface(shape = MaterialTheme.shapes.medium) {
             Column(if (singleChoice) Modifier.selectableGroup() else Modifier, content = content)
         }
+    }
+}
+
+
+@Composable
+internal fun WatchState.Notice(item: Preference) {
+    notice(item)?.let {
+        Text(it, Modifier.padding(horizontal = BlitzSpacing.content, vertical = BlitzSpacing.inline),
+            color = if (item in failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall)
     }
 }

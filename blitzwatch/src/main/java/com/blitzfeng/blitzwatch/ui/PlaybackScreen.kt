@@ -89,7 +89,7 @@ internal fun PlaybackScreen(
     val preview = input.preview?.takeIf { session.accepts(it.token) }
     val pinned = editing || panel != null || adding?.choice != null || adding?.notice != null ||
         !session.accepts(session.input) || !session.wantsPlay || session.ended ||
-        session.error != null || state.writeFailed || state.settings?.autoHide == false ||
+        session.error != null || state.playbackError != null || state.settings?.autoHide == false ||
         session.interrupted
     LaunchedEffect(pinned, input.touching, input.activity, session.interaction) {
         if (pinned) input.hidden = false
@@ -185,7 +185,7 @@ internal fun PlaybackScreen(
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    if (preview == null) Feedback(session, state.writeFailed, login)
+                    if (preview == null) Feedback(session, state.playbackError, login)
                     if (adding != null) QuickFeedback(adding, Modifier.align(Alignment.BottomCenter))
                 }
                 Column(Modifier.fillMaxWidth().background(bottomShade).padding(BlitzSpacing.content)
@@ -236,7 +236,7 @@ internal fun PlaybackScreen(
         }
         PlayerPanel.ORDER -> WatchSheet("播放顺序", close) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                state.settings?.let { OrderSwitches(it, !state.readFailed, shuffle, loop) }
+                state.settings?.let { OrderSwitches(it, !state.readFailed, shuffle, loop, state) }
             }
         }
         PlayerPanel.DETAILS -> session.film?.let { Details(it, session.resolution, session.cache, revision, close) }
@@ -248,12 +248,12 @@ internal fun PlaybackScreen(
 private enum class PlayerPanel { ORDER, QUEUE, MORE, DETAILS, CLEAR }
 
 @Composable
-private fun Feedback(session: PlaybackSession, writeFailed: Boolean, login: () -> Unit) {
+private fun Feedback(session: PlaybackSession, writeError: String?, login: () -> Unit) {
     val problem = session.error
     val message = when {
         problem != null -> problem.message
         session.saveFailed -> "观看进度未保存"
-        writeFailed -> "设置未保存，请重新选择"
+        writeError != null -> writeError
         session.ended -> "已播放完毕"
         session.buffering && session.frame -> "缓冲中"
         session.buffering || !session.frame -> "正在准备视频"

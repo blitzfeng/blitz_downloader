@@ -84,6 +84,11 @@ internal fun WatchNavigation(
         ) {
             composable("home") { entry ->
                 val messages = remember(cloud.saved) { SnackbarHostState() }
+                val orderError = if (state.readFailed) "${state.readError} 请到设置重新读取。"
+                    else state.notice(Preference.ORDER)?.takeIf { Preference.ORDER in state.failed }
+                LaunchedEffect(orderError) {
+                    if (orderError != null) messages.showSnackbar(orderError)
+                }
                 val revision = local.revision?.takeUnless { local.loginRequired }
                 val store = library.viewing
                 val point by key(revision?.localId, local.session) {
@@ -146,7 +151,9 @@ internal fun WatchNavigation(
                     val returned = remember(entry) { entry.savedStateHandle.remove<String>("played") }
                     val saved = point
                     HomeScreen(display.car, cloud, configure, local, refresh, library, covers,
-                        state.settings?.order ?: VideoOrder.DOWNLOADED, onOrder, returned, ::launch,
+                        state.settings?.order ?: VideoOrder.DOWNLOADED, {
+                            if (state.writable) onOrder(it)
+                        }, returned, ::launch,
                         resumeBar = {
                             if (revision != null && saved != null) {
                                 ResumeBar(display.car, revision, store, covers, saved, local.session) { id ->
@@ -213,7 +220,7 @@ internal fun WatchNavigation(
                     state, display, onLayout, onAppearance, retryRead,
                     portrait, onPortrait, onSteering,
                     cloud = cloud, onConfigure = configure,
-                    library = local, refresh = refresh, onCheckOnStart = onCheckOnStart,
+                    library = local, media = library, onCheckOnStart = onCheckOnStart,
                     onBack = { controller.popBackStack() },
                     titleModifier = titleModifier,
                     onCount = onCount, onResumePlayback = onResumePlayback, onAutoHide = onAutoHide,
