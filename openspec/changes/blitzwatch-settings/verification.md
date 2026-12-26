@@ -118,3 +118,16 @@ watch_device emu kill
 - 脱敏图仅留本机 `/private/tmp/bw82/screens/`，共 32 张。文件名前缀 `p82-settings`、`p82-last`、`p82-sync`、`p82-records` 分别对应总览、末行、详情和记录。后缀为窗口宽度及 light/dark 或 false/true（是否深色）。未截取配置表单或二维码。
 - 仅 WatchP61 飞行模式。P8.1 使用不可用接收端替身，无相机、有效配对或局域网监听。资料请求为合成目录或拦截器，列表协议另用本机回环临时服务和两套合成 Room 客户端。播放使用仓库合成短片。故障为注入异常或预置数据库状态。重启覆盖 Activity 重建、重新构造播放会话、DataStore 和 Room 重开，未清数据或模拟系统断电。缓存超限用等价小容量验证，未实际写满 3 GB。未验真实网盘、真实账号、真机输入法、实车旋转与方控或 Release。
 - 最终按不同用例合计设备 63 项通过。组合组中 38 项沿用按钮尺寸修正前的通过结果，修正后重跑 LibraryScreenTest、ProbeNavigationTest、WatchShellTest 共 13/13，通过且未再出现弹层超时。另起本机回环服务复跑 PlaylistSyncTest 12/12。没有把重跑累计为新增通过项。日志分别在 `/private/tmp/bw82/accept.log`、`settings-confirm.log`、`sync-final.log`（同目录）。本轮两次 reverse 均移除，服务和自行启动的 WatchP61 已停止，lsof 复核 5586、5587、58948、64273 无监听。
+
+## 5545efc 复核后的增量修正
+
+- 首页读取失败时，禁用普通排序并收起已打开的菜单，持续提示到设置重新读取。列表临时排序仍可操作。LibraryScreenTest.readFailureBlocksOnlyPersistentOrderAndRetryRestoresIt 在菜单展开时注入读取失败，验证提示、禁用、列表排序不改变普通排序及重读后普通选择生效。
+- WatchViewModel 持有空间设置的在途任务及两条独立结果，两个入口共用。沿用空间页一次只提交一项的规则，持久化与运行时调整全部完成后再解锁。重读在提交完成后重新订阅 DataStore。CachePlaybackTest.lateStorageWritesAcrossBothEntrances 用两个 CompletableDeferred 门闩，先从设置提交配额，在离线入口检查禁用与迟到 IO 失败，再从离线入口提交缓存上限，回设置检查禁用、保存值与实际限制一致、原配额错误仍在，并成功重试配额。UI 注入合成存储回调，实际使用测试缓存和离线仓库，DataStore 读写及重开由 JVM 另测。状态随 ViewModel 保留，不跨进程保存瞬时提示。
+- 本轮只跑定向复测。Debug 主包及测试包构建成功，SettingsRepositoryTest、SettingsStateTest、CachePolicyTest 共 20/20。WatchP61 飞行模式 6/6，日志在 `/private/tmp/bw82/build-fix.log` 和 `/private/tmp/bw82/fix.log`。未清数据、未设置新端口映射，测试后已关闭本轮启动的模拟器。上文全集与 lint 结果属于前次提交，增量全集留主会话。
+- 复测沿用上文设备启动、身份核对和两次安装命令，构建及用例选择如下。
+
+```bash
+./gradlew --offline --max-workers=3 :blitzwatch:assembleDebug :blitzwatch:assembleDebugAndroidTest :blitzwatch:testDebugUnitTest --tests '*Settings*' --tests '*CachePolicy*'
+watch_check
+watch_device shell am instrument -w -e class com.blitzfeng.blitzwatch.LibraryScreenTest#readFailureBlocksOnlyPersistentOrderAndRetryRestoresIt,com.blitzfeng.blitzwatch.CachePlaybackTest#lateStorageWritesAcrossBothEntrances,com.blitzfeng.blitzwatch.LibraryScreenTest#restartWithFailureUsesInlineStatusAndReadRetry,com.blitzfeng.blitzwatch.CachePlaybackTest#independentStorageFailuresAndRetry,com.blitzfeng.blitzwatch.CachePlaybackTest#storageBothLayouts,com.blitzfeng.blitzwatch.VideoHomeTest#coldStartOrder "$runner"
+```

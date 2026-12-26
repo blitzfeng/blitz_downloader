@@ -64,6 +64,7 @@ internal fun WatchNavigation(
     onShuffle: (Boolean) -> Unit = viewModel<WatchViewModel>()::setShuffle,
     onLoop: (Boolean) -> Unit = viewModel<WatchViewModel>()::setLoop,
     onAutoResume: (Boolean) -> Unit = viewModel<WatchViewModel>()::setAutoResume,
+    storageActions: StorageActions = viewModel<WatchViewModel>().storageActions,
     persistQuota: suspend (Long) -> Unit = viewModel<WatchViewModel>()::persistQuota,
     persistLimit: suspend (com.blitzfeng.blitzwatch.playback.CacheLimit) -> Unit = viewModel<WatchViewModel>()::persistLimit,
 ) {
@@ -84,8 +85,7 @@ internal fun WatchNavigation(
         ) {
             composable("home") { entry ->
                 val messages = remember(cloud.saved) { SnackbarHostState() }
-                val orderError = if (state.readFailed) "${state.readError} 请到设置重新读取。"
-                    else state.notice(Preference.ORDER)?.takeIf { Preference.ORDER in state.failed }
+                val orderError = state.notice(Preference.ORDER)?.takeIf { Preference.ORDER in state.failed }
                 LaunchedEffect(orderError) {
                     if (orderError != null) messages.showSnackbar(orderError)
                 }
@@ -161,7 +161,7 @@ internal fun WatchNavigation(
                                         saved, jump = id != null))
                                 }
                             }
-                        }, recentId = saved?.videoId, storage = { controller.navigate("storage") { launchSingleTop = true } }) {
+                        }, recentId = saved?.videoId, orderUnavailable = !state.writable, storage = { controller.navigate("storage") { launchSingleTop = true } }) {
                         controller.navigate("settings") { launchSingleTop = true }
                     }
                     SnackbarHost(messages, Modifier.align(Alignment.BottomCenter)
@@ -199,7 +199,7 @@ internal fun WatchNavigation(
                 }
                 key(local.session, local.revision, local.loginRequired) {
                     CacheScreen(playback.cache, covers, playback.cache.carDevice, !state.readFailed,
-                        persistLimit, persistQuota, backLabel) {
+                        storageActions, persistLimit, persistQuota, backLabel) {
                         controller.popBackStack()
                     }
                 }
