@@ -44,6 +44,10 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
     val library = MediaLibraryRepository(viewModelScope, { WatchDatabase.get(application) }, cloud::begin) {
         state.first { it.settings != null }.let { !it.readFailed && it.settings?.checkOnStart == true }
     }
+    init {
+        library.sync = com.blitzfeng.blitzwatch.data.library.SyncCoordinator(viewModelScope,
+            { WatchDatabase.get(application) }, library.state, cloud::playlistSession)
+    }
     val connection = ConnectionEditor(viewModelScope, cloud, library::activate)
     private val cache = com.blitzfeng.blitzwatch.playback.PlaybackCache.get(application)
     val offline = com.blitzfeng.blitzwatch.data.library.OfflineRepository(

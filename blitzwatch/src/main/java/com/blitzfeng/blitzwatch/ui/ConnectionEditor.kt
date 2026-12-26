@@ -26,6 +26,7 @@ internal data class ConnectionState(
     val selected: String? = null,
     val verified: Publication? = null,
     val problem: Problem? = null,
+    val permission: String? = null,
     val locked: Boolean = false,
 ) {
     val editable get() = step !in setOf(Step.RESTORE, Step.CONFIRM, Step.SAVING)
@@ -129,12 +130,14 @@ internal class ConnectionEditor(
 
     private suspend fun verify(active: ConnectionCheck, id: String, request: Long) {
         if (request != generation) return
-        current.value = current.value.copy(step = Step.VERIFY, selected = id, verified = null, problem = null)
+        current.value = current.value.copy(step = Step.VERIFY, selected = id, verified = null, permission = null, problem = null)
         try {
             val connection = active.verify(id)
             if (generation != request || connection.scope.libraryId != id || connection.scope.accountId != active.accountId) return
+            val permission = connection.probe()
+            if (generation != request) return
             result = connection
-            current.value = current.value.copy(step = Step.READY, verified = connection.publication)
+            current.value = current.value.copy(step = Step.READY, verified = connection.publication, permission = permission)
         } catch (e: ConnectionFailure) {
             if (request == generation) failed(e.problem)
         }
@@ -171,7 +174,7 @@ internal class ConnectionEditor(
             try {
                 connection.save()
                 invalidate()
-                current.value = ConnectionState(Step.SAVED, connection.scope)
+                current.value = ConnectionState(Step.SAVED, connection.scope, permission = before.permission)
                 activate(connection.scope, true)
             } catch (_: ConnectionFailure) {
                 current.value = before.copy(step = Step.READY, problem = Problem.STORAGE)

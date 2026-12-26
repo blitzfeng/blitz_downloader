@@ -39,6 +39,7 @@ internal class PlaylistRepository(
         val db = database()
         db.withTransaction {
             if (!valid() || db.library().find(revision.scope)?.revision != revision) throw PlaylistConflict()
+            if (db.sync().position(id)?.isolated == true) throw PlaylistConflict("授权空间已更改，请核对原绑定")
             val result = db.playlists().block()
             if (!valid()) throw PlaylistConflict()
             result
@@ -52,6 +53,7 @@ internal class PlaylistRepository(
     private suspend fun PlaylistDao.checkedName(input: String, except: String? = null): String {
         val name = input.trim()
         if (name.isEmpty()) throw PlaylistConflict("请输入列表名称")
+        if (!com.blitzfeng.blitzwatch.data.connection.validLabel(name)) throw PlaylistConflict("名称不能含地址或控制字符")
         if (active(id).any { it.name == name && it.playlistId != except }) throw PlaylistConflict("名称已存在，请改名")
         return name
     }
@@ -81,6 +83,19 @@ internal class PlaylistRepository(
 
     suspend fun create(name: String, videos: List<String> = emptyList(), auto: Boolean = false) =
         transaction { newList(name, videos, auto) }
+
+    // 用户确认后，将当前草稿整体另存，原表回到最后一次服务状态。新身份不会复用失败请求。
+    suspend fun preserve(list: String, version: Long, name: String) = transaction {
+        val row = find(id, list)?.takeIf { it.revision == version } ?: throw PlaylistConflict()
+        val chain = pending(id).filter { it.playlistId == list }
+        val db = database()
+        val first = chain.firstOrNull() ?: throw PlaylistConflict()
+        if (db.sync().frozen(first.operationId)?.problem == null) throw PlaylistConflict()
+        val videos = items(id, row.playlistId).filter { it.ordinal != null }.map { it.videoId }
+        chain.forEach { check(db.sync().acknowledge(id, it.operationId) == 1) }
+        SyncProjection(db, id).project(setOf(list))
+        newList(name, videos, false)
+    }
 
     suspend fun automatic(list: String, version: Long, enabled: Boolean) = transaction {
         val row = current(list, version)
@@ -127,6 +142,13 @@ internal class PlaylistRepository(
 
     suspend fun restore(list: String, version: Long, input: String) = transaction {
         val row = current(list, version, deleted = true)
+        val dao = database().sync()
+        val chain = pending(id).filter { it.playlistId == list }
+        if (chain.firstOrNull()?.let { dao.frozen(it.operationId)?.problem } == "EXPIRED")
+            throw PlaylistConflict("已过期，请在数据同步中核对")
+        val deleted = dao.confirmed(id, list)?.deletedAt?.takeUnless { chain.any { it.kind == "delete" } }
+        if (deleted != null && System.currentTimeMillis() >= deleted + 2592000000L)
+            throw PlaylistConflict("已到预计期限，请同步核对")
         val name = checkedName(input)
         commit(row.copy(name = name, activeName = name, autoOffline = false), "restore", name = name)
     }
@@ -136,9 +158,10 @@ internal class PlaylistRepository(
         if (rows.map { it.playlistId } != before || after.size != before.size || after.toSet() != before.toSet())
             throw PlaylistConflict()
         val byId = rows.associateBy { it.playlistId }
+        val tied = rows.distinctBy { it.manual }.size != rows.size
         after.forEachIndexed { i, key ->
             val row = byId.getValue(key)
-            val manual = rows[i].manual
+            val manual = if (tied) i + 1L else rows[i].manual
             if (row.manual != manual) commit(row.copy(manual = manual), "order", manual = manual)
         }
     }

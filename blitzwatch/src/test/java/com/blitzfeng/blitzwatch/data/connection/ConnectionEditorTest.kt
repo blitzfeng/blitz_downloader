@@ -21,6 +21,7 @@ internal class ConnectionEditorTest {
         var saved: LibraryScope? = original
         var choices = listOf(a, b)
         var pause: CompletableDeferred<Unit>? = null
+        var probe: suspend () -> String? = { null }
         var failWrite = false
         var saves = 0
         val reads = mutableListOf<String>()
@@ -34,7 +35,7 @@ internal class ConnectionEditorTest {
             val gate = pause
             if (gate != null) withContext(NonCancellable) { gate.await() }
             val next = original.copy(libraryId = libraryId)
-            return VerifiedConnection(next, choices.single { it.libraryId == libraryId }) {
+            return VerifiedConnection(next, choices.single { it.libraryId == libraryId }, probe) {
                 saves++
                 if (failWrite) fail(Problem.STORAGE)
                 saved = next
@@ -141,5 +142,37 @@ internal class ConnectionEditorTest {
         runCurrent()
         assertEquals(2, repo.saves)
         assertEquals("b", editor.state.value.saved?.libraryId)
+    }
+
+    @Test fun independentProbeResultsAllowVideoSaveAndLateProbeIsIgnored() = runTest {
+        for (status in listOf("列表可读写", "列表只读", SyncIssue.DENIED.hint, SyncIssue.MISSING.hint, SyncIssue.TIMEOUT.hint)) {
+            val repo = Fake().apply { choices = listOf(a); probe = { status } }
+            val editor = ConnectionEditor(this, repo)
+            runCurrent()
+            editor.test(true)
+            runCurrent()
+            assertEquals(status, editor.state.value.permission)
+            assertTrue(editor.state.value.canSave)
+            assertEquals(0, repo.saves)
+            editor.save()
+            runCurrent()
+            assertEquals(1, repo.saves)
+        }
+        val repo = Fake()
+        val editor = ConnectionEditor(this, repo)
+        runCurrent()
+        editor.test(true)
+        runCurrent()
+        val gate = CompletableDeferred<Unit>()
+        repo.probe = { withContext(NonCancellable) { gate.await(); "列表可读写" } }
+        editor.select("a")
+        runCurrent()
+        repo.probe = { "列表只读" }
+        editor.select("b")
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("b", editor.state.value.selected)
+        assertEquals("列表只读", editor.state.value.permission)
     }
 }

@@ -75,11 +75,11 @@ internal fun PlaylistEditor(home: PlaylistHome, query: VideoQuery) {
                 ListPage.TRASH -> {
                     val trash = home.rows.filter { it.deleted }
                     LazyColumn(Modifier.fillMaxWidth().weight(1f, false)) {
-                        item { Text(if (trash.isEmpty()) "回收站为空" else "待同步 · 服务器确认后保留 30 天") }
+                        item { Text(if (trash.isEmpty()) "回收站为空" else "服务器确认后保留 30 天") }
                         items(trash, key = { it.playlistId }) {
-                            val restore = { home.open(ListPage.RESTORE, it) }
+                            val restore = { if (!it.expired) home.open(ListPage.RESTORE, it) }
                             PlaylistRow(it, home.revision, home.covers, false, restore) {
-                                TextButton(restore) { Text("恢复") }
+                                TextButton(restore, Modifier.heightIn(min = BlitzSpacing.touchTarget), enabled = !it.expired) { Text("恢复") }
                             }
                         }
                     }
@@ -230,7 +230,7 @@ private fun ColumnScope.ManageMembers(home: PlaylistHome, page: ListPage, row: P
                 managing -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Thumbnail(row.cover, home.revision, home.covers)
-                        ItemLabel(row.name, "${members.size} 条 · 待同步", Modifier.weight(1f).padding(start = BlitzSpacing.inline))
+                        ItemLabel(row.name, "${members.size} 条 · ${current.syncLabel}", Modifier.weight(1f).padding(start = BlitzSpacing.inline))
                         TextButton({ home.open(ListPage.RENAME, current) }) { Text("重命名") }
                     }
                     AutoOffline(auto) { auto = it }
@@ -274,7 +274,7 @@ private fun ColumnScope.ManageMembers(home: PlaylistHome, page: ListPage, row: P
             FilledTonalButton({ home.open(ListPage.ADD, current) }, Modifier.weight(1f).heightIn(min = 48.dp)) {
                 Text("添加视频")
             }
-            Button({ home.start(VideoQuery(playlist = list)) }, Modifier.weight(1f).heightIn(min = 48.dp),
+            if (home.play != null) Button({ home.start(VideoQuery(playlist = list)) }, Modifier.weight(1f).heightIn(min = 48.dp),
                 enabled = members.isNotEmpty()) { Text("播放全部") }
         }
     } else ListButtons(close, if (editing) "保存顺序" else "确认清理", !home.busy) {

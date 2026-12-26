@@ -20,6 +20,7 @@ internal class VideoQueryTest {
     @Test fun migratePopulatedV4AndKeepPending() = migrate(4)
 
     @Test fun migratePopulatedV5AndKeepOffline() = migrate(5)
+    @Test fun migratePopulatedV6AndKeepAll() = migrate(6)
 
     private fun migrate(version: Int) = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -61,7 +62,7 @@ internal class VideoQueryTest {
                     db.execSQL("INSERT INTO sync_operations VALUES(1,'op','old','p',NULL,'create','列表',1,1)")
                     db.execSQL("INSERT INTO sync_arguments VALUES('op','001','op',0)")
                 }
-                if (version == 5) {
+                if (version >= 5) {
                     db.execSQL("INSERT INTO offline_files(localId,videoId,role,path,sha256,size,token,title,author) VALUES('old','001','video','clip.mp4','video',456,'original','海边','远山')")
                     db.execSQL("INSERT INTO download_tasks(localId,videoId,role,path,sha256,size,token,manual,status,written) VALUES('old','002','video','2.mp4','video',456,'partial',1,'PAUSED',123)")
                     db.execSQL("INSERT INTO offline_exclusions VALUES('old','003')")
@@ -75,8 +76,8 @@ internal class VideoQueryTest {
                     assertTrue(base.complete)
                     val revision = HomeRevision(demo, "old", 17, "v17", "digest", 1)
                     assertEquals(revision, base.library!!.revision)
-                    assertEquals(6, db.openHelper.readableDatabase.version)
-                    if (version == 5) {
+                    assertEquals(7, db.openHelper.readableDatabase.version)
+                    if (version >= 5) {
                         val copy = db.offline().files("old").single()
                         assertEquals("original", copy.token)
                         assertNull(copy.savedMs)

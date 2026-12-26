@@ -71,6 +71,7 @@ internal fun WatchNavigation(
     val cloud by connection.state.collectAsStateWithLifecycle()
     val observed by library.state.collectAsStateWithLifecycle()
     val local = observed.takeIf { it.scope == cloud.saved } ?: LibraryState(loading = true)
+    library.sync?.let { SyncLifecycle(it) }
     val configure: () -> Unit = { controller.navigate("connection") { launchSingleTop = true } }
     val refresh = if (local.loginRequired) configure else library::refresh
     OfflineHost(playback.copies as? com.blitzfeng.blitzwatch.data.library.OfflineRepository, library, local) {
@@ -196,6 +197,11 @@ internal fun WatchNavigation(
                     }
                 }
             }
+            composable("sync") {
+                key(local.session, local.revision, local.loginRequired) {
+                    SyncScreen(display.car, library, local, covers, configure) { controller.popBackStack() }
+                }
+            }
             composable("history") {
                 HistoryScreen(local, library.viewing, covers) { controller.popBackStack() }
             }
@@ -212,6 +218,7 @@ internal fun WatchNavigation(
                     titleModifier = titleModifier,
                     onCount = onCount, onResumePlayback = onResumePlayback, onAutoHide = onAutoHide,
                     onShuffle = onShuffle, onLoop = onLoop, onAutoResume = onAutoResume,
+                    sync = { controller.navigate("sync") { launchSingleTop = true } },
                     history = { controller.navigate("history") { launchSingleTop = true } },
                     storage = { controller.navigate("storage") { launchSingleTop = true } },
                 )

@@ -16,7 +16,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.test.platform.app.InstrumentationRegistry
 import com.blitzfeng.blitzwatch.data.WatchSettings
 import com.blitzfeng.blitzwatch.data.connection.*
-import com.blitzfeng.blitzwatch.data.library.MediaLibraryRepository
+import com.blitzfeng.blitzwatch.data.library.*
+import androidx.room.withTransaction
+import java.util.UUID
 import com.blitzfeng.blitzwatch.ui.*
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -104,6 +106,68 @@ internal class LibraryScreenTest {
         }
     }
 
+    @Test fun syncLayoutsConflictAndReturn() {
+        render()
+        val rev = repository.state.value.revision!!
+        val store = repository.playlists(rev, repository.state.value.session)
+        val now = System.currentTimeMillis()
+        val source = UUID.randomUUID().toString()
+        val copy = UUID.randomUUID().toString()
+        val dao = fixture.db.sync()
+        runBlocking {
+            val rows = listOf(
+                RemoteList(source, 2, "晚风", 1, 1, now, null, emptyList()),
+                RemoteList(copy, 1, "晚风（冲突副本 1）", 2, 0, null, source, listOf(RemoteMember("01", copy)))
+            )
+            fixture.db.withTransaction {
+                SyncProjection(fixture.db, rev.localId).apply(PlaylistAccess("family", "g", 3, true, "服务备份失败"),
+                    Page(3, false, rows.map { Event(it.id, it.version, it) }), true, null)
+                dao.write(dao.position(rev.localId)!!.copy(success = now))
+                dao.log(SyncRecord(localId = rev.localId, at = now, reason = "立即同步", summary = "接收 2 条 · 提交 1 条"))
+            }
+            store.create("通勤")
+        }
+        for ((w,h) in listOf(360 to 800, 720 to 1100, 1024 to 600, 320 to 640)) {
+            for (night in listOf(false, true)) {
+                compose.runOnIdle { size = DpSize(w.dp, h.dp); dark = night }
+                compose.onNode(settings).performClick()
+                action("数据同步").performClick()
+                waitFor("服务备份失败")
+                val body = compose.onNodeWithTag("sync-content")
+                fun reveal(label: String) {
+                    body.performScrollToNode(hasText(label))
+                    compose.onNodeWithText(label).assertIsDisplayed()
+                }
+                fun save(label: String) {
+                    if (InstrumentationRegistry.getArguments().getString("p72Screens") != "true") return
+                    compose.waitForIdle()
+                    val image = compose.onRoot().captureToImage().asAndroidBitmap()
+                    File(compose.activity.cacheDir, "p72-$w-$night-$label.png").outputStream().use {
+                        check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                }
+                compose.onNodeWithContentDescription("返回设置").assertHeightIsAtLeast(48.dp)
+                save("summary")
+                reveal("立即同步")
+                compose.onNodeWithText("立即同步").assertHeightIsAtLeast(48.dp)
+                reveal("同步记录")
+                save("history")
+                reveal("晚风（冲突副本 1）")
+                compose.onNodeWithText("晚风（冲突副本 1）").performClick()
+                waitFor("管理播放列表")
+                compose.onNodeWithContentDescription("关闭管理播放列表").performClick()
+                reveal("回收站")
+                compose.onNodeWithText("回收站").performClick()
+                waitFor("可恢复至")
+                compose.onNodeWithText("恢复").assertIsEnabled()
+                compose.onNodeWithContentDescription("关闭回收站").performClick()
+                compose.onNodeWithContentDescription("返回设置").performClick()
+                compose.onNodeWithContentDescription("返回首页").performClick()
+                compose.waitUntilExactlyOneExists(hasTestTag("home-grid"), 15000)
+            }
+        }
+    }
+
     @Test fun failuresKeepSnapshotAndNoticeOnlyOnceOnHome() {
         render()
         failure = Problem.NETWORK
@@ -120,7 +184,7 @@ internal class LibraryScreenTest {
         waitFor("已更新，新增 25 条视频")
         compose.onNodeWithText("28").assertExists()
         compose.onNode(settings).performClick()
-        compose.onNodeWithText("权限未检测", substring = true).assertExists()
+        compose.onNodeWithText("数据同步").assertExists()
         compose.onNodeWithText("已更新，新增", substring = true).assertDoesNotExist()
         compose.onNodeWithContentDescription("返回首页").performClick()
         action("检查更新").performClick()
