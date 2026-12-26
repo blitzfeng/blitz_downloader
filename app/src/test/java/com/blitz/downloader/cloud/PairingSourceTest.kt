@@ -2,6 +2,10 @@ package com.blitz.downloader.cloud
 
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.*
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class PairingSourceTest {
     private fun config(path: String = "prefix/dav/", id: String = "demo") =
@@ -45,5 +49,45 @@ class PairingSourceTest {
         cancelled.close()
         cancelled.accept("late", { fail() }) { fail() }
         assertEquals(2, closed)
+    }
+
+    @Test fun ioProjectionDistinguishesMissingAndReadFailure() = runBlocking<Unit> {
+        val caller = Thread.currentThread()
+        suspend fun load(read: () -> Config?): SourceRead {
+            val result = CompletableDeferred<SourceRead>()
+            ScanLoader {
+                assertNotSame(caller, Thread.currentThread())
+                read()
+            }.start(this) {
+                assertSame(caller, Thread.currentThread())
+                result.complete(it)
+            }
+            return withTimeout(5000) { result.await() }
+        }
+        assertSame(SourceRead.Missing, load { null })
+        assertSame(SourceRead.Failed, load { throw java.security.KeyStoreException("synthetic") })
+        assertEquals("demo", (load { config() } as SourceRead.Available).source.library)
+    }
+
+    @Test fun duplicateAndCancelledReadsCannotStartCameraOrPermission() = runBlocking<Unit> {
+        val started = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val loader = ScanLoader {
+            if (calls.incrementAndGet() == 1) {
+                started.complete(Unit)
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+            config()
+        }
+        loader.start(this) { fail("已撤销的回调") }
+        withTimeout(5000) { started.await() }
+        loader.start(this) { fail("重复点击") }
+        loader.cancel()
+        val next = CompletableDeferred<SourceRead>()
+        loader.start(this) { next.complete(it) }
+        release.countDown()
+        assertTrue(withTimeout(5000) { next.await() } is SourceRead.Available)
+        assertEquals(2, calls.get())
     }
 }

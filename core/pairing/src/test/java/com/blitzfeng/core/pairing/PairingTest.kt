@@ -213,4 +213,44 @@ class PairingTest {
         r.finish(Outcome.STORAGE)
         assertEquals(Outcome.STORAGE.hint, s.await<PairState.End>().message)
     }
+
+    @Test fun localInvalidInputDoesNotConsumeReadyOrWriteBeforeCorrection() {
+        fun candidate(password: String) = Candidate(data.site, data.libraryId, data.username, password)
+        val sample = ByteArrayOutputStream()
+        Frame.Config(candidate("a")).write(DataOutputStream(sample))
+        val limit = 16384 - (sample.size() - 4 - 1)
+        session().use { receiver ->
+            receiver.listen("示例设备")
+            val display = receiver.await<PairState.Display>()
+            session().use { sender ->
+                sender.connect(display.qr)
+                sender.await<PairState.Check>()
+                receiver.await<PairState.Check>()
+                clock.set(42000)
+                receiver.allow()
+                val waiting = receiver.await<PairState.Receiving>()
+                assertEquals(display.device, waiting.device)
+                assertTrue(display.code == waiting.code)
+                receiver.allow()
+                assertSame(waiting, receiver.state.value)
+                assertEquals(138L, receiver.seconds)
+                val ready = runBlocking { withTimeout(3000) {
+                    sender.state.first { it is PairState.Check && it.ready }
+                } }
+                for (password in listOf("a".repeat(limit + 1), "<".repeat(3000), "中".repeat(6000), "\ud800")) {
+                    assertThrows(InvalidConfigFrame::class.java) { sender.submit(candidate(password)) }
+                    assertSame(ready, sender.state.value)
+                    assertSame(waiting, receiver.state.value)
+                }
+                // 同一有序 TLS 流的第一帧必须正好是纠正后的 16384 字节正文。
+                sender.submit(candidate("a".repeat(limit)))
+                sender.submit(data)
+                receiver.await<PairState.Review>()
+                check(receiver.verify()!!.password == "a".repeat(limit))
+                assertTrue(receiver.beginCommit())
+                receiver.finish(Outcome.SAVED)
+                assertEquals(Outcome.SAVED.hint, sender.await<PairState.End>().message)
+            }
+        }
+    }
 }

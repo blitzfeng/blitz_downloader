@@ -299,6 +299,10 @@ internal class ConnectionScreenTest {
                 runBlocking { withTimeout(8000) {
                     sender.state.first { it is PairState.Check && it.ready }
                 } }
+                waitFor("已允许，等待手机发送配置")
+                compose.onNodeWithText("允许这台手机发送").assertDoesNotExist()
+                val peer = sender.state.value as PairState.Check
+                check(compose.onAllNodesWithText("${peer.device} · ${peer.code}").fetchSemanticsNodes().size == 1)
                 sender.submit(com.blitzfeng.core.pairing.Candidate("https://example.invalid:8044/proxy/",
                     target, "reader", "fake-read"))
                 waitFor("登录验证")

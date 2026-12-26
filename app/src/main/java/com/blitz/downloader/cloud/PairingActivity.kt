@@ -24,6 +24,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
 import com.blitz.downloader.BlitzApp
 import com.blitz.downloader.ui.theme.BlitzTheme
 import com.blitzfeng.core.designsystem.BlitzSpacing
@@ -36,14 +38,14 @@ class PairingActivity : ComponentActivity() {
     private var scanning by mutableStateOf(false)
     private var message by mutableStateOf("请让手机与东看看处在同一局域网，打开设备的网盘配置。")
     private var source by mutableStateOf<PairingSource?>(null)
-    private val store by lazy { CloudStore(application as BlitzApp) }
+    private val loader by lazy { ScanLoader(application as BlitzApp) }
+    private var loading by mutableStateOf(false)
     private var cameraGate: ScanGate? = null
-    private var requesting = false
-    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (requesting) {
-            requesting = false
-            handle(scanAction(source != null, true, granted, requested = true))
-        }
+    private val cameraPermission = CameraPermission(lifecycle) { granted ->
+        if (!isFinishing) handle(scanAction(source != null, true, granted, requested = true))
+    }
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        cameraPermission.returned(it)
     }
 
     override fun onCreate(state: Bundle?) {
@@ -62,7 +64,9 @@ class PairingActivity : ComponentActivity() {
                                 link != null -> Sender(link)
                                 else -> {
                                     Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                                    Button(::scan) { Text("扫描设备二维码") }
+                                    Button(::scan, enabled = !loading && !cameraPermission.requesting) {
+                                        Text(if (loading) "正在读取配置…" else "扫描设备二维码")
+                                    }
                                 }
                             }
                             TextButton(onClick = {
@@ -78,9 +82,22 @@ class PairingActivity : ComponentActivity() {
     }
 
     private fun scan() {
-        source = runCatching { PairingSource.project(store.config()) }.getOrNull()
-        handle(scanAction(source != null, packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY),
-            checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED))
+        if (loading || cameraPermission.requesting || scanning || session != null || isFinishing) return
+        loading = true
+        source = null
+        loader.start(lifecycleScope) { result ->
+            loading = false
+            if (isFinishing || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@start
+            when (result) {
+                SourceRead.Failed -> message = ScanLoader.READ_FAILED
+                SourceRead.Missing -> handle(ScanAction.MISSING)
+                is SourceRead.Available -> {
+                    source = result.source
+                    handle(scanAction(true, packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY),
+                        checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED))
+                }
+            }
+        }
     }
 
     private fun handle(action: ScanAction) {
@@ -89,14 +106,14 @@ class PairingActivity : ComponentActivity() {
             ScanAction.NO_CAMERA -> message = "没有可用相机，请在东看看手动配置"
             ScanAction.DENIED -> message = "未授权相机，请允许扫码或在东看看手动配置"
             ScanAction.SCAN -> scanning = true
-            ScanAction.REQUEST -> {
-                requesting = true
-                permission.launch(Manifest.permission.CAMERA)
-            }
+            ScanAction.REQUEST -> if (cameraPermission.begin()) permission.launch(Manifest.permission.CAMERA)
         }
     }
 
     private fun cancel() {
+        loader.cancel()
+        loading = false
+        cameraPermission.cancel()
         cameraGate?.close()
         session?.close()
         message = (session?.state?.value as? PairState.End)?.message ?: "已取消，请重新扫码"
@@ -106,12 +123,12 @@ class PairingActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        if (scanning || session != null) cancel()
+        if (loading || scanning || session != null) cancel()
         super.onPause()
     }
 
     override fun onStop() {
-        requesting = false
+        if (cameraPermission.requesting) cancel()
         super.onStop()
     }
 
@@ -172,14 +189,10 @@ class PairingActivity : ComponentActivity() {
             PairState.Connecting -> Text("正在建立局域网安全连接…")
             is PairState.Check -> source?.let { original ->
                 SendFields(stage, original) { site, user, password ->
-                    withContext(Dispatchers.IO) {
-                        synchronized(CloudStore.lock) {
-                            ensureActive()
-                            link.submit(original.prepare(store.config(), site, user, password))
-                        }
-                    }
+                    loader.submit(link, original, site, user, password)
                 }
             }
+            PairState.Sending -> Text("正在发送配置…")
             PairState.Verifying -> Text("已发送，等待设备核对、验证和保存。请保持前台。")
             is PairState.End -> {
                 Text(stage.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -218,8 +231,11 @@ internal fun SendFields(peer: PairState.Check, source: PairingSource,
     Button(enabled = !busy && peer.ready && user.isNotBlank() && password.isNotEmpty() && address.isNotBlank(),
         onClick = {
             busy = true
+            problem = ""
             scope.launch {
                 try { submit(address, user, password) }
+                catch (e: CancellationException) { throw e }
+                catch (_: InvalidConfigFrame) { problem = "配置编码无效或超过 16384 字节，尚未发送。请修改后重新输入密码" }
                 catch (e: Exception) { problem = (e as? Problem)?.reason ?: "请核对配置后重试" }
                 finally { password = ""; busy = false }
             }

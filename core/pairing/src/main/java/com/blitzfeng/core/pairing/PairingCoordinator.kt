@@ -13,7 +13,8 @@ sealed class PairState {
     object Connecting : PairState()
     class Display(val qr: Invitation, val device: String, val code: String) : PairState()
     class Check(val device: String, val code: String, val ready: Boolean = false) : PairState()
-    object Receiving : PairState()
+    class Receiving(val device: String, val code: String) : PairState()
+    object Sending : PairState()
     class Review(val candidate: Candidate) : PairState()
     object Verifying : PairState()
     object Committing : PairState()
@@ -119,13 +120,13 @@ class PairingCoordinator internal constructor(
             }
             ssl.soTimeout = 0
             val config = Frame.read(input) {
-                check(current.value === PairState.Receiving)
+                check(current.value is PairState.Receiving)
                 ssl.soTimeout = handshakeMs
                 ioDeadline = now() + handshakeMs
             } as Frame.Config
             ioDeadline = Long.MAX_VALUE
             synchronized(this) {
-                check(active() && current.value === PairState.Receiving)
+                check(active() && current.value is PairState.Receiving)
                 current.value = PairState.Review(config.input)
             }
             // 等待用户确认时持续读，断连或第二帧都撤销提交资格。
@@ -172,28 +173,51 @@ class PairingCoordinator internal constructor(
         stop(receipt.status.hint, certain = true)
     }
 
-    private fun write(frame: Frame) {
-        check(active() && route() == lan && active())
-        ioDeadline = now() + handshakeMs
-        frame.write(requireNotNull(output))
+    private fun write(frame: Frame) = write(frame.encode())
+
+    private fun write(frame: EncodedFrame, configuration: Boolean = false) {
+        check(active() && route() == lan)
+        val stream = synchronized(this) {
+            check(active())
+            val out = requireNotNull(output)
+            ioDeadline = now() + handshakeMs
+            if (configuration) {
+                // 从即将写入帧头开始，断线已无法确定对端是否收到配置。
+                sent = true
+                current.value = PairState.Verifying
+            }
+            out
+        }
+        frame.write(stream)
         ioDeadline = Long.MAX_VALUE
     }
 
     @Synchronized fun allow() {
         val check = current.value as? PairState.Check ?: return
         if (check.ready || !active() || listener == null) return
-        current.value = PairState.Receiving
+        current.value = PairState.Receiving(check.device, check.code)
         scope.launch {
             try { write(Frame.Ready) } catch (_: Exception) { stop(LAN_ERROR) }
         }
     }
 
-    @Synchronized fun submit(input: Candidate) {
-        if ((current.value as? PairState.Check)?.ready != true || !active()) return
-        current.value = PairState.Verifying
-        sent = true
+    fun submit(input: Candidate) {
+        val ready = current.value as? PairState.Check ?: return
+        if (!ready.ready || !active()) return
+        // 在占用发送资格之前完成 JSON 转义和严格 UTF-8 编码，可原地纠正输入。
+        val encoded = try {
+            Frame.Config(input).encode()
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            throw InvalidConfigFrame()
+        } catch (_: IllegalArgumentException) {
+            throw InvalidConfigFrame()
+        }
+        synchronized(this) {
+            if (current.value !== ready || !active()) return
+            current.value = PairState.Sending
+        }
         scope.launch {
-            try { write(Frame.Config(input)) } catch (_: Exception) { stop(LAN_ERROR) }
+            try { write(encoded, configuration = true) } catch (_: Exception) { stop(LAN_ERROR) }
         }
     }
 
