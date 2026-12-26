@@ -4,7 +4,8 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 至 P7.1 已通过工程验收并归档。见[服务验收](verification/p7.1/README.md)。P7.2 已完成规划，待实施。分期只构建 Debug，最终收尾时再构建 Release。
+- **阶段**　P0.1 至 P7.1 已通过工程验收并归档。见[服务验收](verification/p7.1/README.md)。P7.2 正在独立工作树实施。分期只构建 Debug，最终收尾时再构建 Release。
+- **P7.2 基线**　`ff4f139`。实施会话 `01a2b153-461c-70c1-b5f8-208186c344d0` 使用独立工作树 `19d7/blitz_downloader` 和分支 `bw/p7-2-playlist-sync`。
 - **P7.2**　[提案](../../openspec/changes/blitzwatch-playlist-sync/proposal.md) · [同步规范](../../openspec/changes/blitzwatch-playlist-sync/specs/blitzwatch-playlist-sync/spec.md) · [连接调整](../../openspec/changes/blitzwatch-playlist-sync/specs/blitzwatch-openlist-connection/spec.md) · [回收站调整](../../openspec/changes/blitzwatch-playlist-sync/specs/blitzwatch-local-playlists/spec.md) · [设计](../../openspec/changes/blitzwatch-playlist-sync/design.md) · [任务](../../openspec/changes/blitzwatch-playlist-sync/tasks.md)。覆盖 A07、A16、A17、A30、A31、A35–A37、A40、A43。
 - **P7.1 基线**　`23222f2`。实施会话 `01a2ae88-d3c1-76a1-833b-c16a1ae9b407` 使用独立工作树 `b1c8/blitz_downloader` 和分支 `bw/p7-1-playlist-server`。
 - **P7.1**　[提案](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-server/proposal.md) · [服务规范](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-server/specs/blitzwatch-playlist-server/spec.md) · [设计](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-server/design.md) · [任务](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-server/tasks.md)。覆盖 A07、A17 的服务部分及 A35、A40 相关失败场景。
@@ -59,7 +60,7 @@
 | P6.1 | 离线任务 | 已归档 | `blitzwatch-offline-downloads` | `01a2ade0` / `bw/p6-1-offline-downloads` | `f2f5b0b` · [工程验收](verification/p6.1/README.md) |
 | P6.2 | 离线管理与空间 | 已归档 | `blitzwatch-offline-management` | `01a2ae09` / `bw/p6-2-offline-management` | `cb8df09` · [工程验收](verification/p6.2/README.md) |
 | P7.1 | 独立列表服务 | 已归档 | `blitzwatch-playlist-server` | `01a2ae88` / `bw/p7-1-playlist-server` | `a8e9154` · [工程验收](verification/p7.1/README.md) |
-| P7.2 | Android 列表同步 | 待实施 | `blitzwatch-playlist-sync` | — | — |
+| P7.2 | Android 列表同步 | 实施中 | `blitzwatch-playlist-sync` | `01a2b153` / `bw/p7-2-playlist-sync` | — |
 | P8.1 | 手机扫码配置 | 待规划 | — | — | — |
 | P8.2 | 完整设置 | 待规划 | — | — | — |
 | P8.3 | 综合验收 | 待规划 | — | — | — |
@@ -125,3 +126,4 @@
 | P7.1 派发 | P6.2 归档 `38104ed`，从 `23222f2` 派发 19 项任务。仅独立列表服务、测试和变更交接材料 | 使用回环身份替身、合成双端和临时数据库，验证共享授权、重放、冲突、回收与备份恢复。只交付部署说明，不实际部署。Android 同步留给 P7.2 |
 | P7.1 验收 | 从 `3d6469b` 退修至 `a8e9154`，集成 `c5f7638`。保护已有备份、合并独立重排、持久化删除代次。19/19 项，[服务验收](verification/p7.1/README.md) | 服务 24/24、独立复测 3/3、Debug 基线 JVM 109/109。未接真实网盘、未部署，Android 同步留 P7.2 |
 | P7.1 归档 | 验收提交 `c3c2c95`，同步[列表服务正式规范](../../openspec/specs/blitzwatch-playlist-server/spec.md)，6 条需求、18 个场景 | 服务库与备份格式 2，HTTP v1、操作格式 1。P7.2 从已验收的接口和样例接入 |
+| P7.2 派发 | P7.1 归档 `4d8babc`，从 `ff4f139` 派发 22 项任务。独占东看看 Room v7、Android 同步与双端接入和本变更交接材料 | 使用两套隔离状态、合成回环与指定 WatchP61。主会话复核请求重放、换代和冲突、删除周期、离线保护、播放隔离及双端 Debug 证据 |
