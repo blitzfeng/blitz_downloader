@@ -4,7 +4,8 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 至 P7.2 已通过工程验收并归档。见[同步验收](verification/p7.2/README.md)。分期只构建 Debug，最终收尾时再构建 Release。
+- **阶段**　P0.1 至 P7.2 已通过工程验收并归档。见[同步验收](verification/p7.2/README.md)。P8.1 已完成规划，待派发。分期只构建 Debug，最终收尾时再构建 Release。
+- **P8.1**　[提案](../../openspec/changes/blitzwatch-device-pairing/proposal.md) · [配对规范](../../openspec/changes/blitzwatch-device-pairing/specs/blitzwatch-device-pairing/spec.md) · [设计](../../openspec/changes/blitzwatch-device-pairing/design.md) · [任务](../../openspec/changes/blitzwatch-device-pairing/tasks.md)。两端核对、单次加密传递、独立只读验证和手动回退。
 - **P7.2 基线**　`ff4f139`。实施会话 `01a2b153-461c-70c1-b5f8-208186c344d0` 使用独立工作树 `19d7/blitz_downloader` 和分支 `bw/p7-2-playlist-sync`。
 - **P7.2**　[提案](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-sync/proposal.md) · [同步规范](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-sync/specs/blitzwatch-playlist-sync/spec.md) · [连接调整](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-sync/specs/blitzwatch-openlist-connection/spec.md) · [回收站调整](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-sync/specs/blitzwatch-local-playlists/spec.md) · [设计](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-sync/design.md) · [任务](../../openspec/changes/archive/2026-12-26-blitzwatch-playlist-sync/tasks.md)。覆盖 A07、A16、A17、A30、A31、A35–A37、A40、A43。
 - **P7.1 基线**　`23222f2`。实施会话 `01a2ae88-d3c1-76a1-833b-c16a1ae9b407` 使用独立工作树 `b1c8/blitz_downloader` 和分支 `bw/p7-1-playlist-server`。
@@ -61,7 +62,7 @@
 | P6.2 | 离线管理与空间 | 已归档 | `blitzwatch-offline-management` | `01a2ae09` / `bw/p6-2-offline-management` | `cb8df09` · [工程验收](verification/p6.2/README.md) |
 | P7.1 | 独立列表服务 | 已归档 | `blitzwatch-playlist-server` | `01a2ae88` / `bw/p7-1-playlist-server` | `a8e9154` · [工程验收](verification/p7.1/README.md) |
 | P7.2 | Android 列表同步 | 已归档 | `blitzwatch-playlist-sync` | `01a2b153` / `bw/p7-2-playlist-sync` | `f39f995` · [工程验收](verification/p7.2/README.md) |
-| P8.1 | 手机扫码配置 | 待规划 | — | — | — |
+| P8.1 | 手机扫码配置 | 待实施 | `blitzwatch-device-pairing` | — | — |
 | P8.2 | 完整设置 | 待规划 | — | — | — |
 | P8.3 | 综合验收 | 待规划 | — | — | — |
 
