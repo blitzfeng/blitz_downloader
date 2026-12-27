@@ -1,8 +1,11 @@
 package com.blitz.downloader.activity
 
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.media.MediaPlayer
 import android.os.Environment
 import android.os.SystemClock
+import android.view.TextureView
 import android.view.View
 import android.widget.TextView
 import androidx.lifecycle.Lifecycle
@@ -42,6 +45,10 @@ class VideoPlayerInteractionTest {
         scenario = ActivityScenario.launch(VideoPlayerActivity.createListFileIntent(context,
             arrayListOf(path, path), titles = arrayListOf("测试视频一", "测试视频二")))
         await { prepared(it) && player(it).isPlaying }
+        scenario.onActivity {
+            it.assertLightToolbarTheme()
+            assertEquals(Color.WHITE, (it.findViewById<View>(R.id.topControls).background as ColorDrawable).color)
+        }
     }
 
     @After fun closePlayer() {
@@ -87,9 +94,11 @@ class VideoPlayerInteractionTest {
         await { !player(it).isPlaying }
         scenario.moveToState(Lifecycle.State.CREATED)
         scenario.moveToState(Lifecycle.State.RESUMED)
+        // RESUMED 可早于前台窗口取得焦点。过早重建会让后续点击在窗口切换中无处命中。
+        await { it.hasWindowFocus() && it.findViewById<TextureView>(R.id.textureView).isAvailable }
         scenario.onActivity { assertFalse(player(it).isPlaying) }
         scenario.recreate()
-        await { prepared(it) }
+        await { prepared(it) && it.hasWindowFocus() }
         scenario.onActivity { assertFalse(player(it).isPlaying); assertTrue(controlsVisible(it)) }
         onView(withId(R.id.textureView)).perform(click())
         await { player(it).isPlaying }
