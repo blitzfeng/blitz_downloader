@@ -4,7 +4,9 @@
 
 macOS 26.5.1 arm64，JBR 17.0.14，Gradle 8.14.4，SDK Build Tools 36.0.0，ADB 37.0.1，OpenSpec 1.13.1，Python 3.14.6 / SQLite 3.53.4，Node 26.6.0，Swift 6.3.3。只用仓库公开 v1、合成短片和图片、临时 Room / SQLite、回环 TLS、模拟 OpenList、专用 WatchP61。普通下载器只构建，设备仅用隔离下载器和东看看。无真实账户、网盘、媒体、相机、局域网、物理设备或 Release。两套独立客户端与两个应用进程分别验证共享列表和配对。
 
-**结论暂缓通过。** 东看看设备测试 162/162。隔离下载器 15/17，原播放器恢复超时，标签管理深色启动崩溃、浅色测试定位歧义。下载器 Lint 仍有 32 条基线错误。详见第 4 节。任务完成表示已执行并登记，不能代替主会话验收。
+**定向复测通过，待主会话全集验收。** 兼容修复及六项补测见第 5 节。矩阵 43 项本机通过，实体场景仍未测。
+
+**首轮记录（bd6910f）。** 东看看设备测试 162/162。隔离下载器 15/17，原播放器恢复超时，标签管理深色启动崩溃、浅色测试定位歧义。下载器 Lint 仍有 32 条基线错误。详见第 4 节。任务完成表示已执行并登记，不能代替主会话验收。
 
 [43 项矩阵](acceptance.md) · [逐方法结果](methods.md) · [三档规模与字节](measurements.md) · [停车及双机待测表](field-checks.md)
 
@@ -179,9 +181,9 @@ mv build/p72-endpoint "$D/endpoint1"
 核对 [backup.snapshot](../../../server/blitzwatch-server/backup.py) 和 [服务测试](../../../server/blitzwatch-server/test_server.py)。备份 data 为 format、siteHash、scope、exportedAt、head、playlists、purged、receipts，外层带摘要。同步表仅表 ID、名称、手动位置、版本、删除时间及代次、可选冲突来源和成员的 videoId、ordinal、relation。回执含请求哈希与结果。test_backup 排除身份、授权、地址、历史、自动离线、位置和设置，test_restore 额外拒绝注入私有字段或无效关系、回执、来源。未部署、未连接真实网盘。
 
 
-## 4. 异常记录与交接结论
+## 4. 首轮异常记录与交接结论
 
-**本机回归有失败，不签发 Beta 1 通过结论。** [矩阵](acceptance.md) 37 项本机通过，A03、A07、A14、A36、A37、A39 部分覆盖。各项缺口和下一步见对应行。下载器兼容是清单中的独立专项，失败未混入 A 编号。
+**本机回归有失败，不签发 Beta 1 通过结论。** [矩阵](acceptance.md) 37 项本机通过，A03、A07、A14、A36、A37、A39 部分覆盖。六项原缺口见 `bd6910f` 的矩阵，后续结果见第 5 节。下载器兼容是清单中的独立专项，失败未混入 A 编号。
 
 [逐方法结果](methods.md) 以完整类名和方法名为键，逐段读取 runner 的 class、test 与 STATUS_CODE。1 是开始，0 成功，−2 失败，−3/−4 跳过。200 次具名完成，191 次成功、9 次失败、0 跳过。无名称的 17 条状态输出单列（full 4、两轮规模各 6、read 1）。重复 21 次不累计。源码 21 个东看看测试类、162 个 @Test 方法与实际完成集合双向差集均空，162/162，较 P8.2 多 6 项。隔离下载器选取 7 类 17 项，15 通过、2 失败。合计唯一 **177/179**。P8.1 的配对两进程及 7 个下载器入口用例仍全部通过。JVM、网页、服务及主机脚本另计。
 
@@ -189,9 +191,9 @@ mv build/p72-endpoint "$D/endpoint1"
 
 以下均在指定飞行模式设备、隔离包、合成样片及临时标签下执行。对照 `git diff a9f1996..HEAD -- app core/designsystem` 无差异，普通下载器 APK 摘要也与 P8.1 一致。P8.1 没有覆盖下列新增抽测，不推断问题首次出现的版本。
 
-1. **原播放器暂停重建后恢复超时。** [VideoPlayerInteractionTest 第 95 行](../../../app/src/androidTest/java/com/blitz/downloader/activity/VideoPlayerInteractionTest.kt#L95)。合成 3 秒无声片，等标题隐藏，双击暂停，切后台回前台，重建 Activity。已准备、仍暂停且控件可见的断言通过。随即单击画面，10 秒内未观察到 isPlaying。compat 首次、单独 player1–3、整类 playerall 共 5/5 同点失败。整类另两项正常。影响快速恢复路径，尚不能区分点击时序与播放器内部状态。未扩大超时。
+1. **原播放器暂停重建后恢复超时。** [VideoPlayerInteractionTest 首轮第 95 行](../../../app/src/androidTest/java/com/blitz/downloader/activity/VideoPlayerInteractionTest.kt#L104)。合成 3 秒无声片，等标题隐藏，双击暂停，切后台回前台，重建 Activity。已准备、仍暂停且控件可见的断言通过。随即单击画面，10 秒内未观察到 isPlaying。compat 首次、单独 player1–3、整类 playerall 共 5/5 同点失败。整类另两项正常。影响快速恢复路径，尚不能区分点击时序与播放器内部状态。未扩大超时。
 2. **系统深色打开标签管理崩溃。** `cmd uimode night yes` 后运行 TagFrequencySettingsTest。theme-yes 和 night2 两轮均在 [TagManageActivity.onCreate 第 62 行](../../../app/src/main/java/com/blitz/downloader/activity/TagManageActivity.kt#L62) 抛 IllegalStateException，进程退出。窗口已有 ActionBar 又调用 setSupportActionBar。[夜间主题](../../../app/src/main/res/values-night/themes.xml) 继承 DarkActionBar，[日间主题](../../../app/src/main/res/values/themes.xml) 继承 NoActionBar。影响该 XML 页面入口，配对表单浅色截图不能代替这项检查。
-3. **同一标签用例的日间对照也未通过。** theme-no、day2 两轮均可启动、取消和保存，随后在[第 59 行第三次打开](../../../app/src/androidTest/java/com/blitz/downloader/activity/TagFrequencySettingsTest.kt#L59)匹配到两个 btnEditTagDescription，Espresso 抛 AmbiguousViewMatcherException。其余继承断言未执行。属于测试定位失败，不能认定业务数据重复。与深色崩溃为同一方法的不同失败原因。
+3. **同一标签用例的日间对照也未通过。** theme-no、day2 两轮均可启动、取消和保存，随后在[首轮第 59 行第三次打开](../../../app/src/androidTest/java/com/blitz/downloader/activity/TagFrequencySettingsTest.kt#L81)匹配到两个 btnEditTagDescription，Espresso 抛 AmbiguousViewMatcherException。其余继承断言未执行。属于测试定位失败，不能认定业务数据重复。与深色崩溃为同一方法的不同失败原因。
 
 ```sh
 player="$p.activity.VideoPlayerInteractionTest"
@@ -215,3 +217,86 @@ trap - EXIT
 本轮 reverse 使用 --no-rebind，仅撤销本轮 59343，专用设备 reverse 列表无该映射。SIGINT 结束测试服务并等待退出，临时 SQLite 随测试清理。设备日夜原值与终值均 no。隔离包 POST_NOTIFICATIONS 原未授予、临时授权后已撤销，CAMERA 始终未授予。再次检查名称、启动与飞行模式后 `guard emu kill`，进程退出 0，`lsof -nP -iTCP:5586 -iTCP:5587 -iTCP:59343 -sTCP:LISTEN` 无监听。未卸载应用或清数据。
 
 [真机、双设备、真实网盘和停车实车表](field-checks.md) 20 行全部未测。模拟注入只证明应用层行为。保留下载器 32 条既有 Lint 错误及以上失败，交主会话决定后续。限定检查为 `OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec validate blitzwatch-integration-acceptance --strict`、本变更文档链接及矩阵原文核对、Git 工作区及暂存区差异检查。不合并、不归档、不修改生产实现或全局进度。
+
+## 5. 兼容修复及定向复测
+
+2026-12-27，独立分支从 `bd6910f` 增量实施。第 1 至 4 节及[首轮逐方法结果](methods.md)保留首轮发生过的失败及数据。下载器修复为 `889bbf8`。东看看仅改设备测试、合成数据和交接证据。重用第 2 节的专用模拟器启动与 guard，逐次核对 5586、WatchP61、启动完成和飞行模式。只在 `aapt dump badging` 的包名与目标完全一致后执行 `guard install -r -t`。未安装普通下载器。
+
+### 下载器诊断
+
+- 暂停重建首轮 5 次超时后，在隔离包加临时事件探针复现 1 次，已移除。重建后新 Activity 已恢复前台、有焦点，播放器已准备且仍暂停，控制栏可见，未切片。纹理 720×540，位于 (0,530)。19:13:43.866 的真实点击 (359.5,799.5) 位于纹理内。系统 InputDispatcher 报 `No new touched window`，新页面未收到触摸事件。回前台过渡 #7 到 19:13:44.255 才结束。生命周期先于窗口可交互，直接重建与过渡重叠。测试在重建前等原页面有焦点且纹理可用，重建后等播放器准备好且新页面有焦点。保留原双击、前后台、重建、暂停与控制栏断言及最后一次真实单击。未改原播放实现、隐藏动画、固定等待和 10 秒超时。
+- 深色启动失败来自自带 Toolbar 与 `values-night` 的默认 ActionBar 叠加。仅 TagManageActivity 和 VideoPlayerActivity 在清单中显式使用原日间配色的 Light.NoActionBar。默认夜间资源原样保留。两页实测均检查 supportActionBar、主色 #667EEA、背景 #F7F9FE。另查播放器白色顶栏、标签列表实际背景和标签名对比度 ≥4.5。
+- 保存后第三次打开的两个候选按钮之一无窗口焦点，均有相同标签文本。只凭文本找父行不足以识别当前有效项。复测限定当前 RecyclerView，等更新及动画完成，按 tvTagName 精确匹配。保留取消后不变、保存再开、子级继承、独立项和清理断言。
+
+### 执行与去重
+
+使用第 2 节定义的包名和运行器。以下列出最终构建和分组，调试中间版重复使用对应命令的定向子集。日夜切换前确认原值 no，每次切换后再次读取确认。
+
+```sh
+export JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=/private/tmp
+./gradlew --offline --max-workers=3 --console=plain -PrecoveryValidation=true :app:assembleDebug :app:assembleDebugAndroidTest
+# 核实隔离包及其测试包、覆盖安装后
+player=$p.activity.VideoPlayerInteractionTest
+rapid=$player#rapidTapsPause_andPauseSurvivesBackgroundAndRecreation
+tag=$p.activity.TagFrequencySettingsTest
+(
+  trap 'guard shell cmd uimode night no' EXIT
+  for mode in no yes; do
+    guard shell cmd uimode night "$mode"
+    guard shell cmd uimode night
+    run_app -e class "$player,$tag"
+    run_app -e class "$rapid,$tag"
+    run_app -e class "$rapid"
+  done
+)
+./gradlew --offline --max-workers=3 --console=plain :blitzwatch:assembleDebug :blitzwatch:assembleDebugAndroidTest
+# 核实东看看及其测试包、覆盖安装后
+play=$w.PlaybackTest
+cache=$w.CachePlaybackTest
+one="$play#filteredSecondItemResumesBeforeOpeningQueue,$play#p5ResumeAndFilteredSources,$play#refreshThenSwitchOutsideAuthorKeepsGridOffset"
+two="$cache#filteredPlaylistDeletionPreservesOriginalAndOfflineBytes,$cache#secondPassAtEightSecondsSurvivesPlaylistAndCountChange"
+geometry="$cache#fitAndCrop16by9,$cache#fitAndCrop21by9"
+run_watch -e class "$one,$geometry,$two"
+guard logcat -d -s WatchP4:I | grep -E 'A14 |A37 ' | tail -8
+```
+
+| 最终定向 APK | SHA-256 |
+| --- | --- |
+| recoveryvalidation | `4e02142803f390735fb981d33ae05a8823f0884eab36a485226904bfdcd1c9ea` |
+| recoveryvalidation.test | `62ab1f90bfef6bce1a5cc73b1f63a0b386de1ccd0b22bcfe10a0d1560393a4c7` |
+| blitzwatch | `98adc02bb089bf30aa76bde064f14f4b69e3d2a61acc5ceeaf56c0e3f67f8dc9` |
+| blitzwatch.test | `f9f56b2039bbb4b0f16fa7167e4f4654f7f81b8ebba9fb1bfeebf62856108e66` |
+
+| 最终方法，按类名和方法名去重 | 日间通过次数 | 夜间通过次数 |
+| --- | ---: | ---: |
+| VideoPlayerInteractionTest.firstTapShowsTitle_secondTapPauses_nextTapResumes | 1 | 1 |
+| VideoPlayerInteractionTest.swipeWhilePausedStartsNextVideo_andRecreationKeepsCurrentItem | 1 | 1 |
+| VideoPlayerInteractionTest.rapidTapsPause_andPauseSurvivesBackgroundAndRecreation | 3 | 3 |
+| TagFrequencySettingsTest.rootsShowPersistedSwitchAndChildrenInherit | 2 | 2 |
+
+隔离包调试时，原故障加探针 0/1，日间试验 2/2，局部禁用 ActionBar 的中间版 14/14。最终共享日间浅色版 14/14。下载器本次累计 31 次具名完成，30 通过、1 失败、0 跳过。两页均在系统日夜实际启动，最终去重 4/4。
+
+| 东看看定向方法 | 对应条件 | 最终完成码 |
+| --- | --- | --- |
+| PlaybackTest.filteredSecondItemResumesBeforeOpeningQueue | A03 | 0 |
+| CachePlaybackTest.filteredPlaylistDeletionPreservesOriginalAndOfflineBytes | A07 | 0 |
+| CachePlaybackTest.fitAndCrop16by9 | A14 | 0 |
+| CachePlaybackTest.fitAndCrop21by9 | A14 | 0 |
+| PlaybackTest.p5ResumeAndFilteredSources | A36 | 0 |
+| CachePlaybackTest.secondPassAtEightSecondsSurvivesPlaylistAndCountChange | A37 | 0 |
+| PlaybackTest.refreshThenSwitchOutsideAuthorKeepsGridOffset | A39 | 0 |
+
+东看看依次执行 one 3/3、two 1/2、geometry + two 2/4、geometry 2/2、最终合跑 7/7。共 18 次，15 通过、3 失败、0 跳过。六个新方法及一个加强的原方法，最终去重 7/7。两应用最终定向共 21 次、11 个唯一方法，失败和跳过均为 0。以上均不回填成首轮全绿，全集及普通下载器最终构建由主会话复核。
+
+### 调试失败及测量
+
+1. A07 初版误把包含回收站的 `PlaylistDao.observe` 当成活动表，删除后断言整体为空失败。改为同时验证活动表为空、回收站仅一张同名已删表。03 的 19000 字节合成原件经回环 TLS 两次读取，均为 206。下载副本在删表前后路径一致，原件和副本逐字节一致。
+2. A14 初次在暂停控件可见时采样，16:9 完整量到 108×101，21:9 填充量到 120×108，纵向可见像素不足。改为无限连播，等真实控件自然隐藏后测量，保留原来边长 ±2 px、中心 ±1.5 px 容差。两轮实测相同。样片由本机 AVFoundation 编码 3 秒 10 fps 无声 H.264 色块，灰底、左右各 4 px 红边、正中 48×48 绿色方块。仅测试包内两片，共 5356 字节。验证实际解码尺寸和 720×450 屏幕画布，按完整模式宽比和填充模式高比分别计算理论边长。表中括号是左右红边像素。
+3. A37 复用合成 MP4 改时基，实际解码 9000 ms。甲表第 2 遍保存 8000 ms，播放乙表并经控件改为 1 遍，回甲表复核整条观看点未变。最终复测真实出帧位置 8024 ms，8701 ms 仍在第 2 遍，接着自然切到 00 第 1 遍。此前两次恢复位置为 8026、8021 ms。其余步骤见[矩阵](acceptance.md)。
+
+| 源尺寸 | 默认完整 | 切填充 | 回完整 |
+| --- | --- | --- | --- |
+| 320×180 | 108×107（9、9） | 120×119（0、0） | 108×107（9、9） |
+| 420×180 | 82×83（7、7） | 120×121（0、0） | 82×83（7、7） |
+
+本轮仅用进程内临时回环服务，测试结束关闭，未新建 ADB 转发、授予临时权限或清数据。设备最终日间 no，隔离包 POST_NOTIFICATIONS、CAMERA 均未授权。复核身份、启动及飞行模式后停止模拟器，进程退出 0，5586 和 5587 空闲。没有新增可复现产品缺陷。首轮 Lint 基线及[20 行实体待测](field-checks.md)仍保留。

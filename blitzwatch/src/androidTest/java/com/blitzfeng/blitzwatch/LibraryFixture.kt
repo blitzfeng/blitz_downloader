@@ -54,6 +54,7 @@ internal class Sample(
     pictures: List<com.blitzfeng.blitzwatch.data.library.Cover> = emptyList(),
     movie: com.blitz.core.cloud.Digest? = null,
     movies: List<com.blitz.core.cloud.Digest> = emptyList(),
+    authorsByIndex: Map<Int, Int> = emptyMap(),
 ) {
     private val version = "v$sequence"
     private val parent = if (sequence == 1) "null" else "\"v${sequence - 1}\""
@@ -69,7 +70,7 @@ internal class Sample(
         append("""{"schemaVersion":1,"libraryId":"$library","versionId":"$version","authors":$authors,"tags":$tags,"items":[""")
         for (i in 0 until count) {
             if (i > 0) append(',')
-            val key = if (!filterDemo) i % 2 else if (i < 2) 4 else 3 - i % 4
+            val key = authorsByIndex[i] ?: if (!filterDemo) i % 2 else if (i < 2) 4 else 3 - i % 4
             val tag = if (swap && i == 0) 1 else key
             val keys = if (!filterDemo) "\"$tag\"" else buildList {
                 if (i % 2 == 1) add(0)

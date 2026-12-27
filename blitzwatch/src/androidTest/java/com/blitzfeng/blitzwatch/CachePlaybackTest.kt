@@ -3,6 +3,7 @@
 package com.blitzfeng.blitzwatch
 
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.SystemClock
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -84,10 +85,14 @@ internal class CachePlaybackTest {
     private val downloads = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var repository: OfflineRepository
 
-    private fun render(sizes: List<Int>, copies: LocalCopies? = NoCopies, pictures: Boolean = false) {
-        site = PlaybackSite(sizes = sizes)
+    private fun render(
+        sizes: List<Int>, copies: LocalCopies? = NoCopies, pictures: Boolean = false,
+        filterDemo: Boolean = false, patternWidth: Int? = null,
+    ) {
+        site = PlaybackSite(sizes = sizes, patternWidth = patternWidth)
         val art = if (pictures) sizes.indices.map { landscape(it) }.associateBy { it.reference() } else emptyMap()
-        val sample = Sample(sizes.size, cover = false, title = "短片", movies = site.movies, pictures = art.keys.toList())
+        val sample = Sample(sizes.size, cover = false, title = "短片", movies = site.movies,
+            pictures = art.keys.toList(), filterDemo = filterDemo)
         runBlocking {
             fixture.apply(sample, site.scope)
             revision = fixture.dao.find(site.scope)!!.revision
@@ -119,6 +124,7 @@ internal class CachePlaybackTest {
                             WatchNavigation(WatchState(settings), DisplayMode(carLayout, dark), {}, {}, false, {}, {}, {},
                                 modifier = if (copies == null && size.width <= 360.dp) Modifier.systemBarsPadding() else Modifier,
                                 connection = connection, library = library, covers = covers, playback = session,
+                                onCount = { settings = settings.copy(playCount = it) },
                                 persistQuota = {
                                     beforeStorage()
                                     if (rejectStorage) throw java.io.IOException()
@@ -164,6 +170,189 @@ internal class CachePlaybackTest {
 
     private fun report(text: String) {
         android.util.Log.i("WatchP4", text)
+    }
+
+    @Test fun filteredPlaylistDeletionPreservesOriginalAndOfflineBytes() {
+        render(listOf(0, 17000, 18000, 19000), null, filterDemo = true)
+        val lists = library.playlists(revision, library.state.value.session)
+        download(3)
+        fun copy() = runBlocking { repository.find(revision, "03")!!.file }
+        fun original(): ByteArray {
+            val link = runBlocking { site.cloud.video(revision, fixture.db.film(revision, "03")!!.asset) }
+            return link.request(0, link.size - 1).execute().use {
+                assertEquals(206, it.code)
+                it.body!!.bytes()
+            }
+        }
+        val file = copy()
+        val bytes = original()
+        assertArrayEquals(site.clips[3], bytes)
+        assertArrayEquals(bytes, file.readBytes())
+        click("作者")
+        val author = hasAnyAncestor(hasTestTag("filter-panel")) and hasText("远山") and hasClickAction()
+        compose.waitUntilExactlyOneExists(author, 10000)
+        compose.onNode(author).performClick()
+        compose.waitUntilExactlyOneExists(hasTestTag("result-count") and hasText("1"), 10000)
+        click("播放列表")
+        click("新建播放列表")
+        compose.waitUntilExactlyOneExists(hasTestTag("playlist-name"), 10000)
+        compose.onNodeWithTag("playlist-name").performTextReplacement("保留样片")
+        click("加入全部筛选结果（1 条）")
+        click("创建")
+        fun order() = runBlocking {
+            val current = lists.observe().first().single()
+            lists.members(current.playlistId, current.revision).map { it.videoId }
+        }
+        compose.waitUntilExactlyOneExists(hasText("播放全部"), 10000)
+        assertEquals(listOf("03"), order())
+        click("管理")
+        click("添加视频")
+        compose.waitUntilExactlyOneExists(hasTestTag("add-02"), 10000)
+        compose.onNodeWithTag("add-01").performClick()
+        compose.onNodeWithTag("add-02").performClick()
+        click("加入（2）")
+        compose.waitUntilExactlyOneExists(hasTestTag("result-count") and hasText("3"), 10000)
+        assertEquals(listOf("03", "02", "01"), order())
+        click("管理")
+        click("排序 / 移除")
+        compose.waitUntilExactlyOneExists(hasTestTag("remove-01"), 10000)
+        compose.onNodeWithContentDescription("上移第2项").performClick()
+        compose.onNodeWithTag("remove-01").performClick()
+        click("保存顺序")
+        compose.waitUntilExactlyOneExists(hasText("撤销移除"), 10000)
+        assertEquals(listOf("02", "03"), order())
+        click("删除列表")
+        compose.onNodeWithText("删除将同步到其他设备，服务器确认后可在 30 天内恢复。待同步期间不计时，网盘原件和本机文件保留。").assertIsDisplayed()
+        click("确认删除")
+        compose.waitUntilExactlyOneExists(hasText("回收站"), 10000)
+        runBlocking {
+            assertTrue(fixture.db.playlists().active(revision.localId).isEmpty())
+            val trashed = lists.observe().first().single()
+            assertTrue(trashed.deleted)
+            assertEquals("保留样片", trashed.name)
+        }
+        assertEquals(file, copy())
+        assertArrayEquals(bytes, file.readBytes())
+        assertArrayEquals(bytes, original())
+    }
+
+    @Test fun secondPassAtEightSecondsSurvivesPlaylistAndCountChange() {
+        render(listOf(0, -1, 18000))
+        val lists = library.playlists(revision, library.state.value.session)
+        val a = runBlocking {
+            lists.create("乙表", listOf("02"))
+            lists.create("甲表", listOf("01", "00"))
+        }
+        fun back() = compose.onNodeWithContentDescription("返回首页").performClick()
+        fun saved() = runBlocking {
+            session.flush()
+            fixture.db.viewing().point(revision.localId, "playlist/$a")!!
+        }
+        click("播放列表")
+        click("甲表")
+        click("短片1")
+        frame(1, 2)
+        ui {
+            assertEquals(PlayCount(3), settings.playCount)
+            assertEquals(9000L, player!!.duration)
+            toggle()
+            assertTrue(seek(input, 8000))
+        }
+        back()
+        compose.waitUntilExactlyOneExists(hasTestTag("playlist-resume"), 10000)
+        val first = saved()
+        assertEquals("01", first.videoId)
+        assertEquals(2L, first.pass)
+        assertEquals(8000L, first.positionMs)
+        click("播放列表")
+        click("乙表")
+        click("短片2")
+        frame(2)
+        ui { toggle() }
+        compose.onNodeWithContentDescription("每条播放次数，3 遍").performClick()
+        click("1 遍")
+        click("确定")
+        compose.waitUntilExactlyOneExists(hasContentDescription("每条播放次数，1 遍"), 10000)
+        back()
+        click("播放列表")
+        click("甲表")
+        compose.waitUntilExactlyOneExists(hasTestTag("playlist-resume"), 10000)
+        assertEquals(first, saved())
+        compose.onNodeWithTag("playlist-resume").performClick()
+        frame(1, 2)
+        ui {
+            assertEquals(PlayCount(1), settings.playCount)
+            assertTrue(player!!.currentPosition in 8000L until 9000L)
+            report("A37 pass=2 position=${player!!.currentPosition} duration=${player!!.duration}")
+        }
+        waitFor { turn?.id != "01" || turn?.pass != 2L || player!!.currentPosition >= 8700L }
+        ui {
+            assertEquals("01", turn!!.id)
+            assertEquals(2L, turn!!.pass)
+            report("A37 ending=${player!!.currentPosition}")
+        }
+        waitFor { turn?.id != "01" || turn?.pass != 2L }
+        frame(0)
+        ui { assertEquals(1L, turn!!.pass) }
+    }
+
+    @Test fun fitAndCrop16by9() = checkPattern(320)
+    @Test fun fitAndCrop21by9() = checkPattern(420)
+
+    // 3 秒无声 AVC 合成片，高 180，左右各 4 像素红边，中心 48×48 绿块，余下浅灰。
+    // 直接测合成后的屏幕像素，避免只验证播放器声明的比例或 Compose 的布局框。
+    private fun checkPattern(width: Int) {
+        size = DpSize(960.dp, 600.dp)
+        carLayout = true
+        settings = settings.copy(autoHide = true, playCount = PlayCount.unlimited)
+        render(listOf(0), patternWidth = width)
+        click("短片0")
+        frame(0)
+        ui {
+            assertEquals(width, player!!.videoSize.width)
+            assertEquals(180, player!!.videoSize.height)
+        }
+        fun measure(fill: Boolean) {
+            // 让真实控件自然隐藏，避免底部遮罩和进度条挡住测量区域。
+            compose.waitUntilDoesNotExist(hasContentDescription("返回首页"), 10000)
+            waitFor { playing && frame }
+            val image = compose.onNodeWithTag("playback").captureToImage().asAndroidBitmap()
+                .copy(Bitmap.Config.ARGB_8888, false)
+            val w = image.width
+            val h = image.height
+            val x = w / 2
+            val y = h / 2
+            fun green(pixel: Int) = Color.green(pixel) > 2 * maxOf(Color.blue(pixel), Color.red(pixel)) &&
+                Color.green(pixel) > 80
+            fun red(pixel: Int) = Color.red(pixel) > 2 * maxOf(Color.blue(pixel), Color.green(pixel)) &&
+                Color.red(pixel) > 80
+            val horizontal = (0 until w).filter { green(image.getPixel(it, y)) }
+            val vertical = (0 until h).filter { green(image.getPixel(x, it)) }
+            val left = (0 until x).count { red(image.getPixel(it, y)) }
+            val right = (x until w).count { red(image.getPixel(it, y)) }
+            report("A14 src=$width fill=$fill canvas=${w}x$h square=${horizontal.size}x${vertical.size} edges=$left,$right")
+            val scale = if (fill) h / 180f else w.toFloat() / width
+            // 允许像素取整、色度抽样与插值造成的两侧各约 1 像素误差。
+            assertEquals(48 * scale, horizontal.size.toFloat(), 2f)
+            assertEquals(48 * scale, vertical.size.toFloat(), 2f)
+            assertEquals(x.toFloat(), (horizontal.first() + horizontal.last()) / 2f, 1.5f)
+            assertEquals(y.toFloat(), (vertical.first() + vertical.last()) / 2f, 1.5f)
+            if (fill) {
+                assertEquals(0, left + right)
+            } else {
+                assertEquals(4 * scale, left.toFloat(), 2f)
+                assertEquals(4 * scale, right.toFloat(), 2f)
+            }
+        }
+        measure(false)
+        compose.onNodeWithTag("playback-canvas").performClick()
+        click("完整")
+        compose.waitUntilExactlyOneExists(hasText("填充"), 10000)
+        measure(true)
+        compose.onNodeWithTag("playback-canvas").performClick()
+        click("填充")
+        compose.waitUntilExactlyOneExists(hasText("完整"), 10000)
+        measure(false)
     }
 
     @Test fun countChangesAndNewItemsKeepActiveQueue() {

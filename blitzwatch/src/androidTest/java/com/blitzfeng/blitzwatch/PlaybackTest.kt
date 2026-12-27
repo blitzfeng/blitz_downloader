@@ -70,9 +70,12 @@ internal class PlaybackTest {
     private lateinit var session: PlaybackSession
     private lateinit var repository: MediaLibraryRepository
 
-    private fun sample(sequence: Int = 1) = Sample(12, sequence, filterDemo = true,
-        tagName = if (sequence == 1) "自然" else "山野", cover = false, title = "山海来信 · ",
-        movie = site.digest, pictures = pictures.keys.toList())
+    private var sampleCount = 12
+    private var refresh: Sample? = null
+    private fun sample(sequence: Int = 1, authors: Map<Int, Int> = emptyMap()) =
+        Sample(sampleCount, sequence, filterDemo = true, authorsByIndex = authors,
+            tagName = if (sequence == 1) "自然" else "山野", cover = false, title = "山海来信 · ",
+            movie = site.digest, pictures = pictures.keys.toList())
 
     @After fun close() {
         if (::session.isInitialized) {
@@ -89,7 +92,7 @@ internal class PlaybackTest {
         compose.runOnUiThread {
             val owner = compose.activity.lifecycleScope
             repository = MediaLibraryRepository(owner, { fixture.db }, {
-                LibraryRequest(site.scope, sample(2).decode(), { error("合成库") }) { it() }
+                LibraryRequest(site.scope, (refresh ?: sample(2)).decode(), { error("合成库") }) { it() }
             }) { false }
             val connection = ConnectionEditor(owner, site.cloud, repository::activate)
             val app = compose.activity.application
@@ -536,7 +539,7 @@ internal class PlaybackTest {
         p5Click("播放列表")
         p5Click("甲表")
         waitFor(hasTestTag("playlist-resume"))
-        for (type in listOf("作者", "标签", "搜索")) {
+        for (type in listOf("标签", "搜索", "作者")) {
             when (type) {
                 "作者" -> {
                     p5Click(type)
@@ -554,6 +557,21 @@ internal class PlaybackTest {
             }
             p5Click("播放筛选结果")
             frame(if (type == "标签") "01" else "03")
+            if (type == "作者") {
+                val before = runBlocking { lists.assignment("03").relations }
+                assertEquals(setOf(a, b), before.keys)
+                canvas.performTouchInput { doubleClick() }
+                waitFor(hasText("已在「甲表」中"))
+                assertEquals(before, runBlocking { lists.assignment("03").relations })
+                assertEquals(listOf("03"), ui { round!!.ids })
+                control("返回首页").performClick()
+                waitFor(hasTestTag("resume"))
+                assertEquals(Origin(a, 0, true), point()!!.origin)
+                assertEquals(first, whole(a))
+                compose.onNodeWithTag("resume").performClick()
+                frame("03")
+                assertEquals(listOf("03"), ui { round!!.ids })
+            }
             control("返回首页").performClick()
             waitFor(hasTestTag("resume"))
             assertEquals(Origin(a, 0, true), point()!!.origin)
@@ -869,6 +887,102 @@ internal class PlaybackTest {
         if (size.width >= 600.dp) control("收起").performClick()
         waitFor(hasText("山海来信 · $index"))
         click("山海来信 · $index")
+    }
+
+    @Test fun filteredSecondItemResumesBeforeOpeningQueue() {
+        filtered(3)
+        frame("03")
+        val ids = listOf("011", "03", "07")
+        assertEquals(ids, ui { round!!.ids })
+        val queue = compose.onAllNodesWithTag("queue-list")
+        queue.assertCountEquals(0)
+        ui { toggle(); assertTrue(seek(input, 1100)) }
+        control("返回首页").performClick()
+        waitFor(hasTestTag("resume"))
+        val saved = point()!!
+        assertEquals("03", saved.videoId)
+        assertEquals("作者", saved.source)
+        assertEquals(1, saved.ordinal)
+        assertEquals(1100L, saved.positionMs)
+        compose.onNodeWithTag("resume").performClick()
+        frame("03")
+        ui {
+            assertEquals(ids, round!!.ids)
+            assertTrue(player!!.currentPosition >= saved.positionMs)
+            toggle()
+        }
+        queue.assertCountEquals(0)
+        control("列表").performClick()
+        waitFor(hasTestTag("queue-list"))
+        queue.assertCountEquals(1)
+        compose.onNodeWithText("作者 · 第 2 / 3 条").assertIsDisplayed()
+        compose.onNodeWithTag("queue-03").assertIsSelected()
+        for (id in ids) compose.onNodeWithTag("queue-$id").assertExists()
+    }
+
+    @Test fun refreshThenSwitchOutsideAuthorKeepsGridOffset() {
+        sampleCount = 120
+        pictures = listOf(landscape(1)).associateBy { it.reference() }
+        render()
+        click("作者")
+        val author = hasAnyAncestor(hasTestTag("filter-panel")) and hasText("远山") and hasClickAction()
+        waitFor(author)
+        compose.onNode(author).performClick()
+        waitFor(hasTestTag("result-count") and hasText("30"))
+        val grid = compose.onNodeWithTag("home-grid")
+        grid.performTouchInput { swipeDown(durationMillis = 500) }
+        compose.waitUntil(15000) { repository.state.value.revision?.sequence == 2L }
+        waitFor(hasTestTag("result-count") and hasText("30"))
+        waitFor(hasText("山海来信 · 119"))
+        grid.performScrollToIndex(14)
+        val title = "山海来信 · 63"
+        waitFor(hasText(title))
+        grid.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 70f) }
+        fun offset() = compose.onNodeWithText(title).getUnclippedBoundsInRoot().top - grid.getUnclippedBoundsInRoot().top
+        val before = offset()
+        assertTrue(before < 0.dp)
+        click(title)
+        frame("063")
+        control("下一条").performClick()
+        frame("059")
+        ui {
+            toggle()
+            // 当前视频仍在库中，新版把作者从远山改为夏川，筛选结果应排除它。
+            refresh = sample(3, mapOf(59 to 1))
+            repository.refresh()
+        }
+        compose.waitUntil(15000) { repository.state.value.revision?.sequence == 3L }
+        assertEquals("059", ui { turn!!.id })
+        control("返回首页").performClick()
+        fun checkGrid() {
+            waitFor(hasTestTag("result-count") and hasText("29"))
+            waitFor(hasText(title))
+            assertEquals(before, offset())
+            control("移除远山").assertExists()
+            control("刚刚播放").assertDoesNotExist()
+            compose.onNodeWithText("山海来信 · 59").assertDoesNotExist()
+            compose.onNodeWithText("山海来信 · 55").assertExists()
+        }
+        checkGrid()
+        ui { dark = false }
+        checkGrid()
+        ui { dark = true }
+        checkGrid()
+
+        // 同一筛选下改播仍在结果中的下一条，返回应标记当前卡片。
+        click(title)
+        frame("063")
+        control("下一条").performClick()
+        frame("055")
+        control("返回首页").performClick()
+        val current = hasText("山海来信 · 55") and hasContentDescription("刚刚播放")
+        waitFor(current)
+        val marked = compose.onNode(current).getUnclippedBoundsInRoot().top
+        ui { dark = false }
+        waitFor(current)
+        assertEquals(marked, compose.onNode(current).getUnclippedBoundsInRoot().top)
+        control("移除远山").assertExists()
+        waitFor(hasTestTag("result-count") and hasText("29"))
     }
 
     @Test fun filteredNaturalPlaybackControlsAndReturn() {
