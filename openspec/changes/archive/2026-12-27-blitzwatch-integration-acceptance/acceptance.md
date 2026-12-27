@@ -1,6 +1,6 @@
 # P8.3 综合验收矩阵
 
-条件来自[验收清单](../../../blitzwatch/docs/decisions.md)。按[方案](design.md)记录本轮的环境、结果及证据。本机通过允许分层验证同一条件，不能替代实体环境。首轮 37 项本机通过、6 项部分覆盖。定向补测后 43 项本机通过。[集成版全量复测](../../../blitzwatch/docs/verification/p8.3/README.md)确认结果。下载器独立计数。首轮方法见[设备清单](methods.md)，兼容失败、增量方法及复测见[验证记录](verification.md)第 4、5 节。另见[测量表](measurements.md)、[实测待办](field-checks.md)。
+条件来自[验收清单](../../../../blitzwatch/docs/decisions.md)。按[方案](design.md)记录本轮的环境、结果及证据。本机通过允许分层验证同一条件，不能替代实体环境。首轮 37 项本机通过、6 项部分覆盖。定向补测后 43 项本机通过。[集成版全量复测](../../../../blitzwatch/docs/verification/p8.3/README.md)确认结果。下载器独立计数。首轮方法见[设备清单](methods.md)，兼容失败、增量方法及复测见[验证记录](verification.md)第 4、5 节。另见[测量表](measurements.md)、[实测待办](field-checks.md)。
 
 | 编号 | 操作 | 通过条件 | 状态 | 用例、实测结果与缺口 |
 | --- | --- | --- | --- | --- |

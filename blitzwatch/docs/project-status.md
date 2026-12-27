@@ -1,6 +1,6 @@
 # 东看看 BlitzWatch · 项目完成情况与实测清单
 
-[使用说明](../README.md) · [工作包和提交](progress.md) · [综合 Debug 报告](verification/p8.3/README.md) · [43 项验收矩阵](../../openspec/changes/blitzwatch-integration-acceptance/acceptance.md) · [20 项实测步骤](../../openspec/changes/blitzwatch-integration-acceptance/field-checks.md)
+[使用说明](../README.md) · [工作包和提交](progress.md) · [综合 Debug 报告](verification/p8.3/README.md) · [43 项验收矩阵](../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/acceptance.md) · [20 项实测步骤](../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/field-checks.md)
 
 ## 结论
 
@@ -33,7 +33,7 @@
 
 ## 待实测清单
 
-以下 20 项均未执行。建议先确认手机单装和两端配置，再验证共享数据，最后进入停车场景。每项的环境、操作、通过条件和风险见[实测表](../../openspec/changes/blitzwatch-integration-acceptance/field-checks.md)。仅在取得对应授权后使用隔离测试库、独立备份目录和允许使用的样片。恢复演练使用新库。
+以下 20 项均未执行。建议先确认手机单装和两端配置，再验证共享数据，最后进入停车场景。每项的环境、操作、通过条件和风险见[实测表](../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/field-checks.md)。仅在取得对应授权后使用隔离测试库、独立备份目录和允许使用的样片。恢复演练使用新库。
 
 ### 手机、双设备和服务
 

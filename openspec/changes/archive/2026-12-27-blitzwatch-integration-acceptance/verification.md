@@ -1,10 +1,10 @@
 # P8.3 本机 Debug 验证
 
-2026-12-27（UTC+8）。从干净的独立工作树 `6d18`、`fe5d5fb8bc5dbf04e9847e11b097ce92c11ab2c0` 创建 `bw/p8-3-integration-acceptance`。使用仓库内 spec-driven 变更，沿用正式规范。按行拆分 Markdown 表格，检查编号严格等于 A01 至 A43，逐行比较编号、操作及通过条件，43 行与[原文](../../../blitzwatch/docs/decisions.md)一致。
+2026-12-27（UTC+8）。从干净的独立工作树 `6d18`、`fe5d5fb8bc5dbf04e9847e11b097ce92c11ab2c0` 创建 `bw/p8-3-integration-acceptance`。使用仓库内 spec-driven 变更，沿用正式规范。按行拆分 Markdown 表格，检查编号严格等于 A01 至 A43，逐行比较编号、操作及通过条件，43 行与[原文](../../../../blitzwatch/docs/decisions.md)一致。
 
 macOS 26.5.1 arm64，JBR 17.0.14，Gradle 8.14.4，SDK Build Tools 36.0.0，ADB 37.0.1，OpenSpec 1.13.1，Python 3.14.6 / SQLite 3.53.4，Node 26.6.0，Swift 6.3.3。只用仓库公开 v1、合成短片和图片、临时 Room / SQLite、回环 TLS、模拟 OpenList、专用 WatchP61。普通下载器只构建，设备仅用隔离下载器和东看看。无真实账户、网盘、媒体、相机、局域网、物理设备或 Release。两套独立客户端与两个应用进程分别验证共享列表和配对。
 
-**[主会话最终集成版](../../../blitzwatch/docs/verification/p8.3/README.md)已通过本机 Debug 验收，设备 185/185。** 兼容修复及六项补测见第 5 节。矩阵 43 项本机通过，实体场景仍未测。
+**[主会话最终集成版](../../../../blitzwatch/docs/verification/p8.3/README.md)已通过本机 Debug 验收，设备 185/185。** 兼容修复及六项补测见第 5 节。矩阵 43 项本机通过，实体场景仍未测。
 
 **首轮记录（bd6910f）。** 东看看设备测试 162/162。隔离下载器 15/17，原播放器恢复超时，标签管理深色启动崩溃、浅色测试定位歧义。下载器 Lint 仍有 32 条基线错误。详见第 4 节。任务完成表示已执行并登记，不能代替主会话验收。
 
@@ -62,7 +62,7 @@ swift -module-cache-path "$D/swift" blitzwatch/src/test/decode.swift
 
 ### v1 与旧库
 
-- 复用 [commit 与 catalog](../../../docs/cloud-v1/)。下载器 PublicCompatibilityTest、CloudProtocolTest.fixturesAndBoundaries、CloudUploadTest.productionReaderRejectsCoercedFieldsAndBrokenPrivateScope 复核公开字段、私有引用拒绝。dailyTagDeltaIsBoundToOneFullBackupAndItsKey 检查标签增量与全备份的绑定。CloudV1 的 digestIsOverTheUnmodifiedBytes 验截断、追加及等长替换。东看看 VideoCatalogTest 和 CloudMediaResolverTest 验图集混排、损坏非视频引用拒绝、同版不重读、损坏和中断不当作空库。
+- 复用 [commit 与 catalog](../../../../docs/cloud-v1/)。下载器 PublicCompatibilityTest、CloudProtocolTest.fixturesAndBoundaries、CloudUploadTest.productionReaderRejectsCoercedFieldsAndBrokenPrivateScope 复核公开字段、私有引用拒绝。dailyTagDeltaIsBoundToOneFullBackupAndItsKey 检查标签增量与全备份的绑定。CloudV1 的 digestIsOverTheUnmodifiedBytes 验截断、追加及等长替换。东看看 VideoCatalogTest 和 CloudMediaResolverTest 验图集混排、损坏非视频引用拒绝、同版不重读、损坏和中断不当作空库。
 - 本树无网页依赖。在临时目录复制本树 web 的 src、tests、package.json、tsconfig.json 与相邻 docs/cloud-v1，只读复用主树已有 web/node_modules 的软链接。在临时 web 下执行 `node --import tsx --test tests/*.test.ts`，6/6、零跳过。包括同名作者、坏版本、截断及等长替换、无效关联、仅云端新标签和诊断引用。
 - 主机迁移脚本分别从 v1–v6 逐版升级到 v7 重开，去重、恢复、排除、断点均通过。首次在 JVM 生成 published.mp4 前运行 Swift 报 -11800，生成后沙箱内解码报 -11821。使用主机 AVFoundation 复跑相同命令，合成副本解码 90 帧。
 
@@ -178,7 +178,7 @@ mv build/p72-endpoint "$D/endpoint1"
 | test_backup、test_cli_protect_backup、test_missing_source | head 2 后备份，改名并注入 replace 失败、缺挂载、源库缺失或为空 | 旧 latest 字节不变，业务名已更新，失败标记可见，重试后标记清除。每日留 30 份，缺源不覆盖 |
 | test_restore、test_expiry、concurrentEditFrozenAndPurged、automaticSourcesAfterMissedCycle | 服务确认前离线两天，另测 40 天；恢复、旧快照回退及边界前 1 ms | 从首次确认起满 30 天，重发不延期。换代快照内容不变，旧游标 409。到期清除、恢复 410，旧端不复活；错过删除恢复后关闭旧自动来源，其他列表及手动排除保留 |
 
-核对 [backup.snapshot](../../../server/blitzwatch-server/backup.py) 和 [服务测试](../../../server/blitzwatch-server/test_server.py)。备份 data 为 format、siteHash、scope、exportedAt、head、playlists、purged、receipts，外层带摘要。同步表仅表 ID、名称、手动位置、版本、删除时间及代次、可选冲突来源和成员的 videoId、ordinal、relation。回执含请求哈希与结果。test_backup 排除身份、授权、地址、历史、自动离线、位置和设置，test_restore 额外拒绝注入私有字段或无效关系、回执、来源。未部署、未连接真实网盘。
+核对 [backup.snapshot](../../../../server/blitzwatch-server/backup.py) 和 [服务测试](../../../../server/blitzwatch-server/test_server.py)。备份 data 为 format、siteHash、scope、exportedAt、head、playlists、purged、receipts，外层带摘要。同步表仅表 ID、名称、手动位置、版本、删除时间及代次、可选冲突来源和成员的 videoId、ordinal、relation。回执含请求哈希与结果。test_backup 排除身份、授权、地址、历史、自动离线、位置和设置，test_restore 额外拒绝注入私有字段或无效关系、回执、来源。未部署、未连接真实网盘。
 
 
 ## 4. 首轮异常记录与交接结论
@@ -191,9 +191,9 @@ mv build/p72-endpoint "$D/endpoint1"
 
 以下均在指定飞行模式设备、隔离包、合成样片及临时标签下执行。对照 `git diff a9f1996..HEAD -- app core/designsystem` 无差异，普通下载器 APK 摘要也与 P8.1 一致。P8.1 没有覆盖下列新增抽测，不推断问题首次出现的版本。
 
-1. **原播放器暂停重建后恢复超时。** [VideoPlayerInteractionTest 首轮第 95 行](../../../app/src/androidTest/java/com/blitz/downloader/activity/VideoPlayerInteractionTest.kt#L104)。合成 3 秒无声片，等标题隐藏，双击暂停，切后台回前台，重建 Activity。已准备、仍暂停且控件可见的断言通过。随即单击画面，10 秒内未观察到 isPlaying。compat 首次、单独 player1–3、整类 playerall 共 5/5 同点失败。整类另两项正常。影响快速恢复路径，尚不能区分点击时序与播放器内部状态。未扩大超时。
-2. **系统深色打开标签管理崩溃。** `cmd uimode night yes` 后运行 TagFrequencySettingsTest。theme-yes 和 night2 两轮均在 [TagManageActivity.onCreate 第 62 行](../../../app/src/main/java/com/blitz/downloader/activity/TagManageActivity.kt#L62) 抛 IllegalStateException，进程退出。窗口已有 ActionBar 又调用 setSupportActionBar。[夜间主题](../../../app/src/main/res/values-night/themes.xml) 继承 DarkActionBar，[日间主题](../../../app/src/main/res/values/themes.xml) 继承 NoActionBar。影响该 XML 页面入口，配对表单浅色截图不能代替这项检查。
-3. **同一标签用例的日间对照也未通过。** theme-no、day2 两轮均可启动、取消和保存，随后在[首轮第 59 行第三次打开](../../../app/src/androidTest/java/com/blitz/downloader/activity/TagFrequencySettingsTest.kt#L81)匹配到两个 btnEditTagDescription，Espresso 抛 AmbiguousViewMatcherException。其余继承断言未执行。属于测试定位失败，不能认定业务数据重复。与深色崩溃为同一方法的不同失败原因。
+1. **原播放器暂停重建后恢复超时。** [VideoPlayerInteractionTest 首轮第 95 行](../../../../app/src/androidTest/java/com/blitz/downloader/activity/VideoPlayerInteractionTest.kt#L104)。合成 3 秒无声片，等标题隐藏，双击暂停，切后台回前台，重建 Activity。已准备、仍暂停且控件可见的断言通过。随即单击画面，10 秒内未观察到 isPlaying。compat 首次、单独 player1–3、整类 playerall 共 5/5 同点失败。整类另两项正常。影响快速恢复路径，尚不能区分点击时序与播放器内部状态。未扩大超时。
+2. **系统深色打开标签管理崩溃。** `cmd uimode night yes` 后运行 TagFrequencySettingsTest。theme-yes 和 night2 两轮均在 [TagManageActivity.onCreate 第 62 行](../../../../app/src/main/java/com/blitz/downloader/activity/TagManageActivity.kt#L62) 抛 IllegalStateException，进程退出。窗口已有 ActionBar 又调用 setSupportActionBar。[夜间主题](../../../../app/src/main/res/values-night/themes.xml) 继承 DarkActionBar，[日间主题](../../../../app/src/main/res/values/themes.xml) 继承 NoActionBar。影响该 XML 页面入口，配对表单浅色截图不能代替这项检查。
+3. **同一标签用例的日间对照也未通过。** theme-no、day2 两轮均可启动、取消和保存，随后在[首轮第 59 行第三次打开](../../../../app/src/androidTest/java/com/blitz/downloader/activity/TagFrequencySettingsTest.kt#L81)匹配到两个 btnEditTagDescription，Espresso 抛 AmbiguousViewMatcherException。其余继承断言未执行。属于测试定位失败，不能认定业务数据重复。与深色崩溃为同一方法的不同失败原因。
 
 ```sh
 player="$p.activity.VideoPlayerInteractionTest"

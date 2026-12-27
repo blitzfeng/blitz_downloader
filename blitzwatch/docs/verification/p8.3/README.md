@@ -1,6 +1,6 @@
 # 东看看 P8.3 · 综合 Debug 集成验收
 
-[项目总览](../../project-status.md) · [实施进度](../../progress.md) · [验收矩阵](../../../../openspec/changes/blitzwatch-integration-acceptance/acceptance.md) · [首轮设备记录](../../../../openspec/changes/blitzwatch-integration-acceptance/methods.md) · [实施记录](../../../../openspec/changes/blitzwatch-integration-acceptance/verification.md) · [规模和流量](../../../../openspec/changes/blitzwatch-integration-acceptance/measurements.md) · [待实测](../../../../openspec/changes/blitzwatch-integration-acceptance/field-checks.md)
+[项目总览](../../project-status.md) · [实施进度](../../progress.md) · [验收矩阵](../../../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/acceptance.md) · [首轮设备记录](../../../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/methods.md) · [实施记录](../../../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/verification.md) · [规模和流量](../../../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/measurements.md) · [待实测](../../../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/field-checks.md)
 
 **最终结果**　[集成候选](#最终设备复测)通过本机 Debug 验收，设备 [185/185](methods.md)，常规 JVM 561/561，A01–A43 本机覆盖。下载器 32 条既有 Lint 错误仍在，20 项真实环境检查待测。
 
@@ -14,7 +14,7 @@
 
 ## 复现环境
 
-在干净工作树内从仓库根执行[实施记录中的命令](../../../../openspec/changes/blitzwatch-integration-acceptance/verification.md)。Android 设备仅为 WatchP61，固定 emulator-5586，使用前核实设备名、启动完成及飞行模式。下载器普通包只构建，设备使用 recoveryValidation 隔离包。运行迁移脚本前先构建东看看 Debug 生成 Room 迁移类，解码前完成 JVM 测试生成合成副本。主机网页复测把代码及公开 v1 样例复制到临时构建目录，复用本机已有依赖。
+在干净工作树内从仓库根执行[实施记录中的命令](../../../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/verification.md)。Android 设备仅为 WatchP61，固定 emulator-5586，使用前核实设备名、启动完成及飞行模式。下载器普通包只构建，设备使用 recoveryValidation 隔离包。运行迁移脚本前先构建东看看 Debug 生成 Room 迁移类，解码前完成 JVM 测试生成合成副本。主机网页复测把代码及公开 v1 样例复制到临时构建目录，复用本机已有依赖。
 
 ## 下载器兼容退修
 
@@ -65,7 +65,7 @@
 
 ### 三档独立复测
 
-导入组用含封面索引，采样峰值为进程 Java 已用堆和原生已分配量之和。首卡与末项点播另用无封面库，断网重开 Room，实际出帧，未发起远程取址或媒体请求。样本、计时起点与限制见[测量说明](../../../../openspec/changes/blitzwatch-integration-acceptance/measurements.md)。单轮数据不代表车机冷启动速度。
+导入组用含封面索引，采样峰值为进程 Java 已用堆和原生已分配量之和。首卡与末项点播另用无封面库，断网重开 Room，实际出帧，未发起远程取址或媒体请求。样本、计时起点与限制见[测量说明](../../../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/measurements.md)。单轮数据不代表车机冷启动速度。
 
 | 条数 | 索引字节 | 导入 ms | 采样峰值 B | 首卡可见 ms | 队列末项点播 ms |
 | ---: | ---: | ---: | ---: | ---: | ---: |

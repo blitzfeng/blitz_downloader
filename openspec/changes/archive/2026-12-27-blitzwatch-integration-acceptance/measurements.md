@@ -4,7 +4,7 @@
 
 ## 索引与断网重开
 
-[WatchDatabaseTest.measureFullImportReopenAndPages](../../../blitzwatch/src/androidTest/java/com/blitzfeng/blitzwatch/WatchDatabaseTest.kt) 的 P12 输出。Sample(n) 有合成封面、同名不同键、空日期与并列排序值。字节是 UTF-8 索引正文。样本生成后从新库 apply 开始，含解码校验、比较和事务提交。关闭再建 Room 后从 find 到首批 50 行读完另计。每 20 ms 采一次 Java 已用堆加 native 已分配量，覆盖导入、重开、计数和三排序逐页比对。峰值是采样最大值，包含进程存量，可能漏掉瞬时尖峰。
+[WatchDatabaseTest.measureFullImportReopenAndPages](../../../../blitzwatch/src/androidTest/java/com/blitzfeng/blitzwatch/WatchDatabaseTest.kt) 的 P12 输出。Sample(n) 有合成封面、同名不同键、空日期与并列排序值。字节是 UTF-8 索引正文。样本生成后从新库 apply 开始，含解码校验、比较和事务提交。关闭再建 Room 后从 find 到首批 50 行读完另计。每 20 ms 采一次 Java 已用堆加 native 已分配量，覆盖导入、重开、计数和三排序逐页比对。峰值是采样最大值，包含进程存量，可能漏掉瞬时尖峰。
 
 | 条数 | 字节 | 组 | 导入 ms | 重开后首批 μs | 初始 B | 峰值 B |
 | ---: | ---: | --- | ---: | ---: | ---: | ---: |
@@ -18,7 +18,7 @@
 | 10000 | 6180727 | scale1 | 906 | 2823 | 57316592 | 106451232 |
 | 10000 | 6180727 | scale2 | 921 | 2724 | 69456872 | 105135256 |
 
-[HomeWindowTest.offlineWindowsAtThreeScales](../../../blitzwatch/src/androidTest/java/com/blitzfeng/blitzwatch/HomeWindowTest.kt) 另建相同样本。无网络，重开、请求 GC 后计 baseline 完整性检查至首窗口，末窗口直接查 n−1。PSS 由 Debug.getPss 在查询前、首窗后、末窗后取三点，单位 KiB。每档三组依次为 full、scale1、scale2。
+[HomeWindowTest.offlineWindowsAtThreeScales](../../../../blitzwatch/src/androidTest/java/com/blitzfeng/blitzwatch/HomeWindowTest.kt) 另建相同样本。无网络，重开、请求 GC 后计 baseline 完整性检查至首窗口，末窗口直接查 n−1。PSS 由 Debug.getPss 在查询前、首窗后、末窗后取三点，单位 KiB。每档三组依次为 full、scale1、scale2。
 
 | 条数 | 首/末窗行 | 首/末 ms | 三点 PSS |
 | ---: | --- | --- | --- |
@@ -26,7 +26,7 @@
 | 5000 | 96/56 | 13/3 · 13/3 · 12/3 | 232823/234035/234623 · 197629/198325/198909 · 192956/193648/194228 |
 | 10000 | 96/64 | 21/5 · 22/5 · 21/5 | 247359/249379/249599 · 209493/211425/211637 · 203848/205768/205968 |
 
-[VideoQueryTest.offlineCombinedWindowsMatchEveryIdAndRankAtThreeScales](../../../blitzwatch/src/androidTest/java/com/blitzfeng/blitzwatch/VideoQueryTest.kt) 按作者 0、关键词“合成”、收藏、未看和两标签任一筛选。单元格为首窗口/完整有序 ID 导出 ms，组序同上。逐项对照独立内存排序，逐页核对 rank、总数和末项。
+[VideoQueryTest.offlineCombinedWindowsMatchEveryIdAndRankAtThreeScales](../../../../blitzwatch/src/androidTest/java/com/blitzfeng/blitzwatch/VideoQueryTest.kt) 按作者 0、关键词“合成”、收藏、未看和两标签任一筛选。单元格为首窗口/完整有序 ID 导出 ms，组序同上。逐项对照独立内存排序，逐页核对 rank、总数和末项。
 
 | 条数 | 命中 | 下载时间 | 发布时间 | 点赞 |
 | ---: | ---: | --- | --- | --- |
@@ -36,7 +36,7 @@
 
 ## 可见首屏与跨页点播
 
-[CachePlaybackTest.offlineGrid3000 / 5000 / 10000](../../../blitzwatch/src/androidTest/java/com/blitzfeng/blitzwatch/CachePlaybackTest.kt) 单独生成无封面索引，仅末项使用不同视频内容，预置两份完整缓存。每轮新 instrumentation 进程，每个方法新 Activity 与 Room。计时不含启动 Activity、导入与预置。模拟断网，从关闭再建 Room 到 Compose 首卡 assertIsDisplayed，下一段到点播后 Media3 playing 且 frame。首屏断言无“短片0”，检查队列唯一码数等于库大小，打开列表滚动至 n−1 后点末项 00，等实际播放出帧且有末项缓存读取，取址和媒体请求均 0。以下成对数值为 scale1 / scale2 的 ms。
+[CachePlaybackTest.offlineGrid3000 / 5000 / 10000](../../../../blitzwatch/src/androidTest/java/com/blitzfeng/blitzwatch/CachePlaybackTest.kt) 单独生成无封面索引，仅末项使用不同视频内容，预置两份完整缓存。每轮新 instrumentation 进程，每个方法新 Activity 与 Room。计时不含启动 Activity、导入与预置。模拟断网，从关闭再建 Room 到 Compose 首卡 assertIsDisplayed，下一段到点播后 Media3 playing 且 frame。首屏断言无“短片0”，检查队列唯一码数等于库大小，打开列表滚动至 n−1 后点末项 00，等实际播放出帧且有末项缓存读取，取址和媒体请求均 0。以下成对数值为 scale1 / scale2 的 ms。
 
 | 条数 | 字节 | 首 ID | 首卡可见 | 首卡点播 | 开队列至末项可交互 | 末项点播 |
 | ---: | ---: | --- | --- | --- | --- | --- |
@@ -48,7 +48,7 @@ full 大量前序用例后堆基数较高，导入反而较快。两次独立规
 
 ## 请求与字节
 
-[PlaybackSite](../../../blitzwatch/src/androidTest/java/com/blitzfeng/blitzwatch/PlaybackSite.kt) 使用随机 127.0.0.1 TLS、合成 MP4 与 free 盒。以 WatchP4 和断言记录取址、Range、响应正文及客户端计量。单位 B，不计 TLS、请求头、封面和索引。缓存读可重复，不能与媒体正文直接相加。A 是当前项，B 是后继。MB 样本按 1024² 计算。
+[PlaybackSite](../../../../blitzwatch/src/androidTest/java/com/blitzfeng/blitzwatch/PlaybackSite.kt) 使用随机 127.0.0.1 TLS、合成 MP4 与 free 盒。以 WatchP4 和断言记录取址、Range、响应正文及客户端计量。单位 B，不计 TLS、请求头、封面和索引。缓存读可重复，不能与媒体正文直接相加。A 是当前项，B 是后继。MB 样本按 1024² 计算。
 
 | 用例 | 取址及媒体请求 | 站点正文和客户端观察 |
 | --- | --- | --- |
