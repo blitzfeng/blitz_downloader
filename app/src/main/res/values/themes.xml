@@ -1,6 +1,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
-    <style name="Theme.BlitzDownloader" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+    <!-- 默认日间外层与自带 Toolbar 的两页共享浅色资源。默认夜间外层仍由 values-night 提供。 -->
+    <style name="Theme.BlitzDownloader" parent="Theme.BlitzDownloader.Toolbar" />
+
+    <style name="Theme.BlitzDownloader.Toolbar" parent="Theme.MaterialComponents.Light.NoActionBar">
         <!-- Primary brand color. -->
         <item name="colorPrimary">@color/color_primary</item>
         <item name="colorPrimaryVariant">#FFDA00</item>

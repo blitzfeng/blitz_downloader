@@ -1,5 +1,6 @@
 package com.blitz.downloader.activity
 
+import android.graphics.drawable.ColorDrawable
 import android.widget.TextView
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -12,6 +13,9 @@ import com.blitz.downloader.RecoveryValidationApp
 import com.blitz.downloader.data.db.TagEntity
 import kotlinx.coroutines.runBlocking
 import org.hamcrest.Matchers.allOf
+import org.hamcrest.Matchers.sameInstance
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -32,7 +36,16 @@ class TagFrequencySettingsTest {
         val cancel = app.getString(android.R.string.cancel)
 
         fun open(tag: String) {
-            onView(allOf(withId(R.id.btnEditTagDescription), withParent(hasDescendant(withText(tag))))).perform(click())
+            // 保存触发列表重绑，变化动画中的旧行也可能带有相同文本。
+            val list = screen.activity.findViewById<RecyclerView>(R.id.rvTagManage)
+            screen.waitUntil(5000) {
+                screen.runOnUiThread { !list.hasPendingAdapterUpdates() && !list.isAnimating }
+            }
+            onView(allOf(
+                withId(R.id.btnEditTagDescription),
+                isDescendantOfA(sameInstance(list)),
+                withParent(hasDescendant(allOf(withId(R.id.tvTagName), withText(tag)))),
+            )).perform(click())
             val title = app.getString(R.string.tag_description_dialog_title, tag)
             screen.waitUntil(5000) { screen.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
         }
@@ -46,6 +59,15 @@ class TagFrequencySettingsTest {
                         ?.itemView?.findViewById<TextView>(R.id.tvTagName)?.text == root
                 }
                 firstTagLoaded
+            }
+            screen.activityRule.scenario.onActivity { activity ->
+                activity.assertLightToolbarTheme()
+                val list = activity.findViewById<RecyclerView>(R.id.rvTagManage)
+                assertEquals(activity.getColor(R.color.color_surface), (list.background as ColorDrawable).color)
+                val name = list.findViewById<TextView>(R.id.tvTagName)
+                assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(
+                    name.currentTextColor, activity.getColor(R.color.color_surface),
+                ) >= 4.5)
             }
             open(root)
             toggle.assertIsOn().performClick()
