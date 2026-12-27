@@ -15,7 +15,7 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
-internal class PlaybackSite(port: Int = 0, sizes: List<Int> = emptyList()) : AutoCloseable {
+internal class PlaybackSite(port: Int = 0, sizes: List<Int> = emptyList(), patternWidth: Int? = null) : AutoCloseable {
     private val server = MockWebServer()
     private val token = UUID.randomUUID().toString()
     private val cert = HeldCertificate.Builder().addSubjectAlternativeName("127.0.0.1").build()
@@ -32,8 +32,11 @@ internal class PlaybackSite(port: Int = 0, sizes: List<Int> = emptyList()) : Aut
             }
         })
         .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager).build()
-    private val sample = InstrumentationRegistry.getInstrumentation().targetContext.assets
-        .open("video-tap.mp4").use { it.readBytes() }
+    private val sample = InstrumentationRegistry.getInstrumentation().let {
+        val source = if (patternWidth == null) it.targetContext.assets.open("video-tap.mp4")
+            else it.context.assets.open("pattern-$patternWidth.mp4")
+        source.use { stream -> stream.readBytes() }
+    }
 
     // 在 mdat 和 moov 之间插入合法空闲盒，样本数据和偏移不变，触发提取器跨段定位。
     private val movie = Buffer().apply {
