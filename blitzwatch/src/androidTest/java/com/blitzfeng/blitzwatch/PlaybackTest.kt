@@ -651,13 +651,22 @@ internal class PlaybackTest {
         assertEquals(setOf(b), runBlocking { lists.assignment("011").relations.keys })
         control("更多操作").performClick()
         p5Click("加入播放列表")
-        p5Click("周末出发")
-        p5Click("保存")
-        waitFor(hasText("已保存在本机 · 待同步"))
+        waitFor(hasText("已加入「周末出发」 · 待同步"))
+        compose.onNodeWithText("更改播放列表").assertDoesNotExist()
+        compose.onNodeWithText("撤销").assertIsDisplayed()
         assertEquals(setOf(a, b), runBlocking { lists.assignment("011").relations.keys })
-        canvas.performTouchInput { doubleClick() }
+        control("列表").performClick()
+        p5Click("加入播放列表")
         waitFor(hasText("已在「周末出发」中"))
         compose.onNodeWithText("撤销").assertDoesNotExist()
+        p5Click("更改")
+        p5Click("新建播放列表")
+        p5Name("另存")
+        p5Click("创建并加入")
+        waitFor(hasText("已保存在本机 · 待同步"))
+        val extra = runBlocking { lists.observe().first().single { it.name == "另存" }.playlistId }
+        assertEquals(setOf(a, b, extra), runBlocking { lists.assignment("011").relations.keys })
+        assertSame(queue, ui { round })
         control("返回首页").performClick()
         waitFor(hasTestTag("resume"))
         p5Click("播放列表")
@@ -673,7 +682,9 @@ internal class PlaybackTest {
         compose.onNodeWithTag("resume").performClick()
         await { frame && playing && turn?.id == saved.videoId && turn!!.pass >= saved.pass }
         canvas.performTouchInput { doubleClick() }
-        waitFor(hasText("加入播放列表"))
+        waitFor(hasText("暂无最近播放列表，尚未加入"))
+        p5Click("更改")
+        waitFor(hasText("更改播放列表"))
         p5Click("新建播放列表")
         p5Name("周末出发")
         p5Click("创建并加入")
@@ -1221,6 +1232,14 @@ internal class PlaybackTest {
         }
     }
 
+    private fun fontSize(text: String): Float {
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithText(text, substring = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            assertTrue(it(layouts))
+        }
+        return layouts.single().layoutInput.style.fontSize.value
+    }
+
     @Test fun modeGeometryThemeAndPreference() {
         filtered(3)
         frame("03")
@@ -1246,6 +1265,7 @@ internal class PlaybackTest {
                 control("每条播放次数，3 遍").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
                 val bounds = control("播放").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                     .fetchSemanticsNode().boundsInRoot
+                assertTrue(fontSize("@") > fontSize("山海来信 · 3"))
                 val root = canvas.fetchSemanticsNode().boundsInRoot
                 if (width == 360) assertEquals(root.center.x, bounds.center.x, 2f)
                 else assertTrue(bounds.center.x < root.center.x)
@@ -1283,8 +1303,12 @@ internal class PlaybackTest {
         filtered(3)
         frame("03")
         canvas.performTouchInput { doubleClick() }
-        waitFor(hasText("加入播放列表"))
-        control("关闭加入播放列表").performClick()
+        waitFor(hasText("暂无最近播放列表，尚未加入"))
+        compose.onNodeWithText("加入播放列表").assertDoesNotExist()
+        compose.onNodeWithText("撤销").assertDoesNotExist()
+        p5Click("更改")
+        waitFor(hasText("还没有播放列表"))
+        control("关闭更改播放列表").performClick()
         canvas.performTouchInput { longClick() }
         waitFor(hasText("加入播放列表"))
         control("关闭加入播放列表").performClick()

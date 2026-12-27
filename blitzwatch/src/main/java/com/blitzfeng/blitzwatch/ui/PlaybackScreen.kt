@@ -28,7 +28,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -179,7 +181,7 @@ internal fun PlaybackScreen(
                         }
                         DropdownMenu(panel == PlayerPanel.MORE, { panel = null }) {
                             DropdownMenuItem({ Text("视频详情") }, { panel = PlayerPanel.DETAILS })
-                            DropdownMenuItem({ Text("加入播放列表") }, { panel = null; input.save(false) })
+                            DropdownMenuItem({ Text("加入播放列表") }, { panel = null; input.save(true) })
                             DropdownMenuItem({ Text("清理播放缓存") }, { panel = PlayerPanel.CLEAR })
                         }
                     }
@@ -200,11 +202,16 @@ internal fun PlaybackScreen(
                         }
                         session.film?.let { film ->
                             Column(Modifier.weight(1f)) {
+                                val type = MaterialTheme.typography
                                 Text(film.title.ifBlank { "暂无描述" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    style = if (car) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold)
-                                Text("@${film.author.ifBlank { "未知作者" }}" + film.tags.joinToString("") { "  #$it" },
-                                    style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    style = type.bodyMedium, fontWeight = FontWeight.Bold)
+                                Text(buildAnnotatedString {
+                                    append("@${film.author.ifBlank { "未知作者" }}")
+                                    withStyle(type.bodyMedium.toSpanStyle()) {
+                                        film.tags.forEach { append("  #$it") }
+                                    }
+                                }, style = if (car) type.headlineSmall else type.titleLarge,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -230,7 +237,7 @@ internal fun PlaybackScreen(
             if (round != null && turn != null && revision != null) {
                 QueuePanel(revision, store, covers, round, turn.index, close, session::jump) {
                     close()
-                    input.save(false)
+                    input.save(true)
                 }
             }
         }

@@ -16,9 +16,9 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
 internal data class SaveNotice(val message: String, val film: Film, val receipt: QuickAddition? = null,
-    val expires: Long = SystemClock.elapsedRealtime() + 5000)
+    val canChange: Boolean = receipt != null, val expires: Long = SystemClock.elapsedRealtime() + 5000)
 internal data class SaveChoice(val film: Film, val rows: List<PlaylistSummary>, val before: Assignment,
-    val receipt: QuickAddition?)
+    val single: Boolean, val receipt: QuickAddition?)
 
 // 播放页持有提示，不跟随播放器或当前遍次重建。弹层和回执只引用触发时的作品。
 internal class QuickSave(val store: PlaylistRepository, val viewing: ViewingStore, private val scope: CoroutineScope) {
@@ -46,30 +46,39 @@ internal class QuickSave(val store: PlaylistRepository, val viewing: ViewingStor
         }
     }
 
-    fun open(film: Film, quick: Boolean, receipt: QuickAddition? = null) = run(film) {
-        val video = film.asset.videoId
+    fun open(film: Film, quick: Boolean) = run(film) {
         viewing.flush()
-        val result = if (quick) store.quick(video) else null
-        if (result == null) {
-            val rows = store.observe().first().filterNot { it.deleted }
-            choice = SaveChoice(film, rows, store.assignment(video), receipt)
-        } else notice = if (result.operation != null) SaveNotice("已加入「${result.name}」 · 待同步", film, result)
-            else SaveNotice("已在「${result.name}」中", film)
+        if (!quick) return@run choose(film, single = false)
+        val result = store.quick(film.asset.videoId)
+        notice = when {
+            result == null -> SaveNotice("暂无最近播放列表，尚未加入", film, canChange = true)
+            result.operation == null -> SaveNotice("已在「${result.name}」中", film, result)
+            else -> SaveNotice("已加入「${result.name}」 · 待同步", film, result)
+        }
+    }
+
+    private suspend fun choose(film: Film, single: Boolean, receipt: QuickAddition? = null) {
+        val rows = store.observe().first().filterNot { it.deleted }
+        choice = SaveChoice(film, rows, store.assignment(film.asset.videoId), single, receipt)
     }
 
     fun act(value: SaveNotice, change: Boolean) {
-        val receipt = value.receipt ?: return
         if (notice !== value || SystemClock.elapsedRealtime() >= value.expires) return
-        if (change) open(value.film, false, receipt)
-        else run(value.film) {
-            store.change(receipt)
+        if (change && value.canChange) run(value.film) {
+            choose(value.film, single = true, receipt = value.receipt)
+        } else if (!change && value.receipt?.operation != null) run(value.film) {
+            store.change(value.receipt)
             notice = SaveNotice("已撤销", value.film)
         }
     }
 
     fun save(value: SaveChoice, selected: Set<String>, create: String?, auto: Boolean = false) = run(value.film) {
         if (value.receipt != null) store.change(value.receipt, selected.singleOrNull(), create, auto)
-        else store.assign(value.before, selected, create, auto)
+        else {
+            // 无默认目标时只追加用户选择，不取消其他归属。
+            val targets = if (value.single) value.before.relations.keys + selected else selected
+            store.assign(value.before, targets, create, auto)
+        }
         choice = null
         notice = SaveNotice("已保存在本机 · 待同步", value.film)
     }
@@ -91,9 +100,9 @@ internal fun QuickFeedback(state: QuickSave, modifier: Modifier) {
             verticalAlignment = Alignment.CenterVertically) {
             Text(notice.message, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleSmall)
-            if (notice.receipt != null) {
+            if (notice.canChange) {
                 TextButton({ state.act(notice, true) }) { Text("更改") }
-                TextButton({ state.act(notice, false) }) { Text("撤销") }
+                if (notice.receipt?.operation != null) TextButton({ state.act(notice, false) }) { Text("撤销") }
             }
         }
     }
@@ -102,8 +111,7 @@ internal fun QuickFeedback(state: QuickSave, modifier: Modifier) {
 @Composable
 internal fun QuickChoice(state: QuickSave, covers: CoverLoader) {
     val value = state.choice ?: return
-    val change = value.receipt
-    var selected by remember(value) { mutableStateOf(value.before.relations.keys.toSet()) }
+    var selected by remember(value) { mutableStateOf(if (value.single) emptySet() else value.before.relations.keys.toSet()) }
     var auto by remember(value) { mutableStateOf(false) }
     var name by remember(value) { mutableStateOf<String?>(null) }
     val close = {
@@ -114,7 +122,7 @@ internal fun QuickChoice(state: QuickSave, covers: CoverLoader) {
     }
     WatchSheet(when {
         name != null -> "新建播放列表"
-        change != null -> "更改播放列表"
+        value.single -> "更改播放列表"
         else -> "加入播放列表"
     }, close) {
         LazyColumn(Modifier.weight(1f, false).fillMaxWidth()) {
@@ -136,20 +144,20 @@ internal fun QuickChoice(state: QuickSave, covers: CoverLoader) {
                 if (value.rows.isEmpty()) item { Text("还没有播放列表") }
                 items(value.rows, key = { it.playlistId }) { row ->
                     val id = row.playlistId
-                    val checked = if (change != null) id == change.list else id in selected
+                    val checked = if (value.single) id == value.receipt?.list else id in selected
                     val toggle = {
-                        if (change != null) state.save(value, setOf(id), null)
+                        if (value.single) state.save(value, setOf(id), null)
                         else selected = if (checked) selected - id else selected + id
                     }
                     PlaylistRow(row, state.store.revision, covers, checked, toggle) {
-                        if (change == null) Checkbox(checked, { toggle() })
+                        if (!value.single) Checkbox(checked, { toggle() })
                         else if (checked) Text("当前")
                     }
                 }
                 item { TextButton({ name = "" }) { Text("新建播放列表") } }
             }
         }
-        if (change == null || name != null) {
+        if (!value.single || name != null) {
             ListButtons(close, if (name == null) "保存" else "创建并加入", !state.busy) {
                 state.save(value, selected, name, auto)
             }

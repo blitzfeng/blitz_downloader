@@ -289,13 +289,16 @@ internal class PlaylistRepository(
 
     // 目标为空表示撤销。更改和新建与撤回同事务，重复添加没有撤销资格。
     suspend fun change(receipt: QuickAddition, target: String? = null, create: String? = null, auto: Boolean = false) = transaction {
-        if (receipt.localId != id || receipt.operation == null || target == receipt.list) return@transaction
+        if (receipt.localId != id || target == receipt.list) return@transaction
         if (receipt.binding != bindingRevision()) throw PlaylistConflict()
         val row = current(receipt.list)
         val members = items(id, receipt.list).filter { it.ordinal != null }
-        if (members.none { it.videoId == receipt.video && it.relation == receipt.operation }) throw PlaylistConflict()
+        val member = members.singleOrNull { it.videoId == receipt.video } ?: throw PlaylistConflict()
+        if (receipt.operation != null && member.relation != receipt.operation) throw PlaylistConflict()
         if (create != null) newList(create, listOf(receipt.video), auto)
         else if (target != null) append(current(target), listOf(receipt.video))
-        arrange(row, members.filterNot { it.videoId == receipt.video }.map { it.videoId }, "edit")
+        if (receipt.operation != null) {
+            arrange(row, members.filterNot { it.videoId == receipt.video }.map { it.videoId }, "edit")
+        }
     }
 }

@@ -4,7 +4,8 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 至 P8.3 全部 19 个工作包已完成本机 Debug 工程验收并归档。见[项目汇总和 20 项实测清单](project-status.md)及[最终报告](verification/p8.3/README.md)。真实环境和 Release 尚未验证。
+- **阶段**　P0.1 至 P8.3 全部 19 个工作包已完成本机 Debug 工程验收并归档。见[项目汇总和 20 项实测清单](project-status.md)及[最终报告](verification/p8.3/README.md)。实车与手机已有部分反馈，Release 尚未验证。
+- **P5 车机反馈跟进**　用户确认旧包旋转、方控、播放正常。基于 `4f61295` 交换作者与描述字号，统一菜单、队列和双击快加。见[覆盖安装与验证记录](verification/playback-quick-add/README.md)。
 - **P8.3 基线**　`fe5d5fb`。实施会话 `01a2b353-7dec-7c12-8390-1adbe56ff007` 使用独立工作树 `6d18/blitz_downloader` 和分支 `bw/p8-3-integration-acceptance`。
 - **P8.3**　[提案](../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/proposal.md) · [矩阵](../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/acceptance.md) · [设计](../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/design.md) · [任务](../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/tasks.md)。在同一 Debug 候选上复核 A01–A43、双应用、弱网、规模和恢复。实车与真机单列。
 - **P8.2 基线**　`609c678`。实施会话 `01a2b254-2851-7572-aa9c-bb08d2052f61` 使用独立工作树 `acc3/blitz_downloader` 和分支 `bw/p8-2-settings`。
