@@ -4,7 +4,7 @@
 
 ## 当前交接点
 
-- **阶段**　P0.1 至 P8.2 已通过工程验收并归档。见[双端设置验收](verification/p8.2/README.md)。P8.3 综合验收正在独立工作树实施。分期只构建 Debug，最终收尾时再构建 Release。
+- **阶段**　P0.1 至 P8.2 已通过工程验收并归档。见[双端设置验收](verification/p8.2/README.md)。P8.3 已通过[综合 Debug 验收](verification/p8.3/README.md)，待归档。见[项目汇总和 20 项实测清单](project-status.md)。分期只构建 Debug，最终收尾时再构建 Release。
 - **P8.3 基线**　`fe5d5fb`。实施会话 `01a2b353-7dec-7c12-8390-1adbe56ff007` 使用独立工作树 `6d18/blitz_downloader` 和分支 `bw/p8-3-integration-acceptance`。
 - **P8.3**　[提案](../../openspec/changes/blitzwatch-integration-acceptance/proposal.md) · [矩阵](../../openspec/changes/blitzwatch-integration-acceptance/acceptance.md) · [设计](../../openspec/changes/blitzwatch-integration-acceptance/design.md) · [任务](../../openspec/changes/blitzwatch-integration-acceptance/tasks.md)。在同一 Debug 候选上复核 A01–A43、双应用、弱网、规模和恢复。实车与真机单列。
 - **P8.2 基线**　`609c678`。实施会话 `01a2b254-2851-7572-aa9c-bb08d2052f61` 使用独立工作树 `acc3/blitz_downloader` 和分支 `bw/p8-2-settings`。
@@ -69,7 +69,7 @@
 | P7.2 | Android 列表同步 | 已归档 | `blitzwatch-playlist-sync` | `01a2b153` / `bw/p7-2-playlist-sync` | `f39f995` · [工程验收](verification/p7.2/README.md) |
 | P8.1 | 手机扫码配置 | 已归档 | `blitzwatch-device-pairing` | `01a2b1c4` / `bw/p8-1-device-pairing` | `a8145aa` · [工程验收](verification/p8.1/README.md) |
 | P8.2 | 完整设置 | 已归档 | `blitzwatch-settings` | `01a2b254` / `bw/p8-2-settings` | `22e5818` · [工程验收](verification/p8.2/README.md) |
-| P8.3 | 综合验收 | 实施中 | `blitzwatch-integration-acceptance` | `01a2b353` / `bw/p8-3-integration-acceptance` | — |
+| P8.3 | 综合验收 | 已验收 | `blitzwatch-integration-acceptance` | `01a2b353` / `bw/p8-3-integration-acceptance` | `5a2d36c` · [工程验收](verification/p8.3/README.md) |
 
 ## 专项验证
 
@@ -79,7 +79,7 @@
 | 2020 款汉 EV · DiLink 3.0 | Android 版本、窗口 dp 和密度、物理旋转、横屏回退、按键来源与去重 | 待实车 | P0.3、P3.2、P8.3 |
 | OpenList 与索引 | 可读库、实际体积、3,000 / 5,000 / 10,000 条下的导入、筛选和断网重启 | 三档合成数据建库、重开、组合筛选、排序和全量 ID 核对通过。飞行模式重启可恢复授权范围与有效空库。真实站点和车机性能待测 | P1.1、P1.2、P2.2 |
 | 播放与存储 | 复播流量、预加载、热点切换、断网顺序、完整离线与空间保护 | P4 已验证合成站点三遍复用、8/24 MB 预加载、断网选片、清理与空间保护。P6.1 已验证独立副本、混合连播和换版保旧，真实热点切换和满额性能待测 | P4、P6、P8.3 |
-| 独立服务和配对 | 幂等、冲突、回收站、备份恢复、跨端观看点隔离、热点扫码 | 未执行 | P7、P8 |
+| 独立服务和配对 | 幂等、冲突、回收站、备份恢复、跨端观看点隔离、热点扫码 | 临时服务与回放 27/27，客户端回环 14/14，双进程回环收发通过。真机光学扫码、真实站点与热点待测 | P7、P8 |
 
 ## 交接日志
 
@@ -142,3 +142,4 @@
 | P8.2 验收 | 初交 `5545efc`，两轮退修 `dc785d2`、`22e5818`，最终集成 `4ca464a`。修正排序静默失败、空间跨页写入和旧用量提前解锁。17/17 项，[Debug 回归与截图](verification/p8.2/README.md) | JVM 136/136，设备 157/157。缓存关闭与更名恢复各另测三轮通过，零跳过。真机、热点和实车待测 |
 | P8.2 归档 | 验收提交 `9bc296e`，新增[设置正式规范](../../openspec/specs/blitzwatch-settings/spec.md)，5 条需求、15 个场景 | 本机包 `build/blitzwatch-p8.2/BlitzWatch-P8.2-debug.apk`。P8.3 接续综合 Debug 验收 |
 | P8.3 派发 | P8.2 归档 `f2e1b2d`，从 `fe5d5fb` 派发 15 项任务。按 A01–A43 原条件记录同一候选上的结果和证据 | 仅 Debug、合成数据、专用模拟器与本机回环。复核两应用兼容、弱网、三档规模和服务恢复。实体双机与停车实车单列待测 |
+| P8.3 验收 | 初交 `bd6910f` 退修，下载器兼容 `889bbf8`，六项补测 `5a2d36c`，候选 `5b44af4`。A01–A43 本机通过，见[综合 Debug 报告](verification/p8.3/README.md) | JVM 561/561，独立边界 1/1，设备 185/185，服务及回放 27/27，网页 6/6。下载器既有 32 条 Lint 错误无新增，真实环境 20 项待测 |
