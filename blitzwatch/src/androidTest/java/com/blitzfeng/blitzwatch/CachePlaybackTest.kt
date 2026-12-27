@@ -42,6 +42,7 @@ internal class CachePlaybackTest {
     private val images = DiskCache.Builder().directory(File(app.cacheDir, "p4-images-${UUID.randomUUID()}")).build()
     private lateinit var site: PlaybackSite
     private lateinit var library: MediaLibraryRepository
+    private var update: Sample? = null
     private lateinit var session: PlaybackSession
     private lateinit var covers: CoverLoader
     private lateinit var revision: HomeRevision
@@ -92,9 +93,16 @@ internal class CachePlaybackTest {
             revision = fixture.dao.find(site.scope)!!.revision
             keys = sizes.indices.map { videoKey(site.scope, fixture.db.film(revision, "0$it")!!.asset) }
         }
+        showHome(copies, art)
+    }
+
+    private fun showHome(copies: LocalCopies?, art: Map<Cover, ByteArray>) {
         compose.runOnUiThread {
             val owner = compose.activity.lifecycleScope
-            library = MediaLibraryRepository(owner, { fixture.db }, { error("合成库") }) { false }
+            library = MediaLibraryRepository(owner, { fixture.db }, {
+                val catalog = checkNotNull(update) { "未安排刷新" }.decode()
+                LibraryRequest(site.scope, catalog, { error("合成库") }) { it() }
+            }) { false }
             val connection = ConnectionEditor(owner, site.cloud, library::activate)
             covers = CoverLoader(owner, { images }) { _, cover -> art[cover] ?: landscape(1) }
             if (copies == null) repository = OfflineRepository(downloads, { fixture.db }, library.state, cache,
@@ -156,6 +164,149 @@ internal class CachePlaybackTest {
 
     private fun report(text: String) {
         android.util.Log.i("WatchP4", text)
+    }
+
+    @Test fun countChangesAndNewItemsKeepActiveQueue() {
+        settings = settings.copy(playCount = PlayCount(5))
+        render(listOf(0, 17000, 18000))
+        network = Route.NONE
+        repeat(3) { seed(it) }
+        click("短片2")
+        frame(2, 3)
+        fun changeCount(n: Int) {
+            ui {
+                toggle()
+                assertTrue(seek(input, 800))
+                settings = settings.copy(playCount = PlayCount(n))
+            }
+            compose.waitForIdle()
+            ui {
+                assertEquals(800L, player!!.currentPosition)
+                assertFalse(wantsPlay)
+                toggle()
+            }
+        }
+        changeCount(1)
+        frame(2, 3)
+        update = Sample(28, 2, title = "短片", cover = false, movies = site.movies)
+        ui { library.refresh() }
+        compose.waitUntil(5000) { library.state.value.count == 28 }
+        compose.onNodeWithText("已更新，新增 25 条视频").assertDoesNotExist()
+        ui {
+            assertEquals(listOf("02", "01", "00"), round!!.ids)
+            assertTrue(playing)
+            assertEquals(3L, turn!!.pass)
+        }
+        frame(1)
+        waitFor { turn?.id != "01" || turn?.pass != 1L }
+        ui { assertEquals("00", turn?.id); settings = settings.copy(playCount = PlayCount(3)) }
+        frame(0)
+        changeCount(5)
+        for (pass in 1L..5L) frame(0, pass)
+        waitFor { ended }
+        assertTrue(site.paths.isEmpty())
+        compose.onNodeWithContentDescription("返回首页").performClick()
+        compose.waitUntilExactlyOneExists(hasText("已更新，新增 25 条视频"), 5000)
+        runBlocking {
+            session.flush()
+            assertEquals(listOf("00", "01", "02"), fixture.db.viewing().history(revision.localId).first().map { it.videoId })
+        }
+    }
+
+    @Test fun playlistOutageKeepsMediaAndReplaysEdit() {
+        val endpoint = PlaylistLoopback()
+        endpoint.requireServer()
+        settings = settings.copy(playCount = PlayCount.unlimited)
+        render(listOf(16000, 17000), null)
+        val local = revision.localId
+        val lists = library.playlists(revision, library.state.value.session)
+        suspend fun sync(db: WatchDatabase, id: String, user: String, account: Long) {
+            val api = PlaylistApi(endpoint.client, Session(endpoint.site, account, user), "demo")
+            PlaylistSync(db, id, PlaylistSession(api) { it() }, { true }).run()
+        }
+        fun send() = runBlocking { sync(fixture.db, local, "phone", 10) }
+        send()
+        val key = runBlocking { lists.create(UUID.randomUUID().toString(), listOf("01")) }
+        try {
+            endpoint.control("offline")
+            val error = runCatching { send() }.exceptionOrNull()
+            assertEquals(SyncIssue.NETWORK, (error as? SyncFailure)?.issue)
+            assertEquals(1, runBlocking { fixture.db.playlists().pending(local).size })
+            click("短片1")
+            frame(1)
+            ui { toggle() }
+            assertEquals(1, site.paths.size)
+            download(0)
+            assertNotNull(runBlocking { repository.find(revision, "00") })
+        } finally {
+            endpoint.control("online")
+        }
+        runBlocking {
+            session.flush()
+            val point = fixture.db.viewing().point(local)!!
+            assertEquals("01", point.videoId)
+            sync(fixture.db, local, "phone", 10)
+            assertTrue(fixture.db.playlists().pending(local).isEmpty())
+            assertEquals(point, fixture.db.viewing().point(local))
+            assertNotNull(repository.find(revision, "00"))
+            LibraryFixture().use { other ->
+                val id = other.apply(Sample(2), demo.copy(accountId = 11)).library.localId
+                sync(other.db, id, "car", 11)
+                assertEquals(listOf("01"), other.db.playlists().items(id, key).map { it.videoId })
+                assertTrue(other.db.offline().files(id).isEmpty())
+                assertNull(other.db.viewing().point(id))
+                assertNull(other.db.viewing().last(id))
+            }
+        }
+    }
+
+    @Test fun offlineGrid3000() = offlineGrid(3000)
+    @Test fun offlineGrid5000() = offlineGrid(5000)
+    @Test fun offlineGrid10000() = offlineGrid(10000)
+
+    // 模拟重复内容的不同作品。末项使用不同的完整缓存，防止只切换标题也通过。
+    private fun offlineGrid(n: Int) {
+        site = PlaybackSite(sizes = listOf(17000, 0))
+        network = Route.NONE
+        val sample = Sample(n, title = "短片", cover = false,
+            movies = site.movies, movie = site.movies.last())
+        runBlocking {
+            revision = fixture.apply(sample, site.scope).library.revision
+            keys = site.movies.indices.map { videoKey(site.scope, fixture.db.film(revision, "0$it")!!.asset) }
+        }
+        seed(0)
+        seed(1)
+        val first = (6 until n step 7).maxOf { it.toString() }
+        val start = SystemClock.elapsedRealtime()
+        fixture.reopen()
+        showHome(NoCopies, emptyMap())
+        val title = "短片$first"
+        compose.waitUntilExactlyOneExists(hasText(title), 15000)
+        compose.onNodeWithText(title).assertIsDisplayed()
+        val visible = SystemClock.elapsedRealtime()
+        compose.onNodeWithText("短片0").assertDoesNotExist()
+        click(title)
+        frame(first.toInt())
+        val played = SystemClock.elapsedRealtime()
+        ui {
+            assertEquals(n, queueSize)
+            assertEquals("00", round!!.ids.last())
+            assertEquals(n, round!!.ids.toSet().size)
+        }
+        compose.onNodeWithContentDescription("列表").performClick()
+        compose.waitUntilExactlyOneExists(hasTestTag("queue-list"), 5000)
+        compose.onNodeWithTag("queue-list").performScrollToIndex(n - 1)
+        compose.waitUntilExactlyOneExists(hasTestTag("queue-00") and isEnabled(), 5000)
+        val last = SystemClock.elapsedRealtime()
+        compose.onNodeWithTag("queue-00").assertIsDisplayed().performClick()
+        frame(0)
+        val end = SystemClock.elapsedRealtime()
+        assertTrue(count(0, 1, ByteSource.CACHE) > 0)
+        assertTrue(site.paths.isEmpty() && site.ranges.isEmpty())
+        instrumentation.sendStatus(2, android.os.Bundle().apply {
+            putString("stream", "P83 n=$n bytes=${sample.bytes.size} first=0$first visibleMs=${visible-start} " +
+                "playMs=${played-visible} queueMs=${last-played} lastMs=${end-last}")
+        })
     }
 
     @Test fun isolationDropsOfflineDrafts() {

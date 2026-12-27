@@ -11,6 +11,7 @@ sys.path.insert(0, str(root / "server/blitzwatch-server"))
 os.chdir(sys.path[0])
 from test_server import Suite, Server, Store, DAY, fresh
 from server import Handler
+from model import Error
 from backup import Backup, restore
 
 case = Suite()
@@ -27,6 +28,15 @@ try:
         protocol_version = "HTTP/1.1"
 
         def dispatch(self):
+            if self.path in ("/offline", "/online"):
+                self.server.offline = self.path == "/offline"
+                return {"offline": self.server.offline}
+            if getattr(self.server, "offline", False):
+                raise Error(503, "unavailable")
+            if self.path == "/checkpoint":
+                if not Backup(case.cfg, self.server.store).tick(True):
+                    raise Error(503, "unavailable")
+                return {"saved": True}
             if self.path in ("/rebind", "/original"):
                 space = "other" if self.path == "/rebind" else "family"
                 case.cfg.grants[10, "demo"] = ("demo/" + space, True)
@@ -34,8 +44,9 @@ try:
             if self.path == "/advance":
                 case.now += DAY
                 return {"now": case.now}
-            if self.path == "/restore":
-                Backup(case.cfg, self.server.store).tick(True)
+            if self.path in ("/restore", "/rollback"):
+                if self.path == "/restore" and not Backup(case.cfg, self.server.store).tick(True):
+                    raise Error(503, "unavailable")
                 out = case.dir / fresh()
                 restore(case.cfg, case.cfg.root.glob("*/*/latest.json"), out, case.clock)
                 self.server.store = Store(out, case.cfg.site, case.cfg.scopes, case.clock)
