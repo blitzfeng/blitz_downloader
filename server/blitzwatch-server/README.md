@@ -1,6 +1,6 @@
 # 东看看列表服务 · P7.1
 
-独立的单站点、单进程服务。仅需 Python 3.10+ 标准库和 SQLite（本次验证环境为 Python 3.14.6、SQLite 3.53.4）。从本目录执行。下面是运行手册，未在真实环境部署。
+独立的单站点、单进程服务。仅需 Python 3.10+ 标准库和 SQLite（P7.1 验证环境为 Python 3.14.6、SQLite 3.53.4）。从本目录执行。P9.2a 已完成[只读部署](deploy/README.md)和[站点验收](../../blitzwatch/docs/verification/p9.2a/README.md)。下文为通用手册，示例中的前缀和写权限不能直接套用到当前站点。
 
 ## 本机复测和 P7.2 接入
 

@@ -1,0 +1,28 @@
+[Unit]
+Description=BlitzWatch playlist service
+After=network.target openlist.service
+RequiresMountsFor=/var/lib/blitzwatch /data/blitzwatch-backup
+
+[Service]
+Type=simple
+User=blitzwatch
+Group=blitzwatch
+WorkingDirectory=/opt/blitzwatch
+ExecStart=/usr/bin/python3 -B /opt/blitzwatch/server.py /etc/blitzwatch.json serve
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/blitzwatch /data/blitzwatch-backup
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
