@@ -7,7 +7,7 @@
 ## What Changes
 
 - 统一离线测试的 HTTPS 主机名，保留动态端口、回环连接和默认身份校验。覆盖原有 4 条流量用例及错误主机名拒绝场景。
-- 对照[验收场景](../../../blitzwatch/docs/decisions.md)复核缓存、离线、网络提示、列表同步和最新车机反馈。分开记录本次重跑、源码核对、既有证据与尚待实测的部分。
+- 对照[验收场景](../../../../blitzwatch/docs/decisions.md)复核缓存、离线、网络提示、列表同步和最新车机反馈。分开记录本次重跑、源码核对、既有证据与尚待实测的部分。
 - 给出 Windows 上的复测命令、结果和下一阶段入口，修正直接影响交接的过时说明。
 
 ## Capabilities
@@ -18,7 +18,7 @@
 
 ### Modified Capabilities
 
-无。沿用[离线下载](../../specs/blitzwatch-offline-downloads/spec.md)、[缓存与弱网](../../specs/blitzwatch-playback-cache/spec.md)及[列表同步](../../specs/blitzwatch-playlist-sync/spec.md)等正式规范。
+无。沿用[离线下载](../../../specs/blitzwatch-offline-downloads/spec.md)、[缓存与弱网](../../../specs/blitzwatch-playback-cache/spec.md)及[列表同步](../../../specs/blitzwatch-playlist-sync/spec.md)等正式规范。
 
 ## Impact
 

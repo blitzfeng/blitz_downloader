@@ -43,7 +43,7 @@ Beta 1 共 19 个工作包，均已归档。首个变更为 [blitzwatch-foundati
 
 | 阶段 | 工作与验收条件 |
 | --- | --- |
-| [P9.1](../../openspec/changes/blitzwatch-windows-offline-tests/proposal.md) | 修复 Windows 测试地址与证书不匹配，复核下载、缓存、蜂窝提示和列表行为。验证默认解析环境下的 Debug 单测、构建和 Lint |
+| [P9.1](../../openspec/changes/archive/2026-12-28-blitzwatch-windows-offline-tests/proposal.md) | 修复 Windows 测试地址与证书不匹配，复核下载、缓存、蜂窝提示和列表行为。验证默认解析环境下的 Debug 单测、构建和 Lint |
 | P9.2 | 在获准的环境中部署独立列表服务，联调真实 OpenList、只读身份、列表权限和备份 |
 | P9.3 | 按[实测清单](project-status.md)分开记录手机、双设备、热点与停车状态下的车机结果，复测反馈修复 |
 | P9.4 | 汇总回归与发布风险，最终核对 Release 构建、签名与安装升级 |
