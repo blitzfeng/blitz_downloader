@@ -4,6 +4,7 @@ import com.blitzfeng.blitzwatch.data.connection.*
 import com.blitzfeng.blitzwatch.data.library.*
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.*
@@ -13,6 +14,8 @@ internal class OfflineTrafficTest : LocalSite() {
     private val body = "abcdefghijklmnop"
     private var bytes = 0
     private val asset = Asset("demo", "001", "video", "film.mp4", "digest", 16)
+    // 显式匹配测试证书，避免回环地址反向解析在不同系统上产生不同主机名。
+    private val filmUrl get() = "https://localhost:${server.port}/film".toHttpUrl()
 
     private fun copy(manual: Boolean, ranges: List<IntRange>, start: Int = 0): String = runBlocking {
         val task = plan(asset, null, null, auto = !manual, manual = manual)!!
@@ -24,7 +27,7 @@ internal class OfflineTrafficTest : LocalSite() {
             if (hit == null) offset - (ranges.firstOrNull { it.first > pos }?.first ?: body.length)
             else body.substring(pos, hit.last + 1).toByteArray().copyInto(buffer).let { hit.last + 1L - pos }
         }, {
-            StreamCalls(VideoLink(client, server.url("/film"), 16)).stream { n, _ -> bytes += n }
+            StreamCalls(VideoLink(client, filmUrl, 16)).stream { n, _ -> bytes += n }
         }, {}) { offset, block, n, _ ->
             assertEquals(out.size().toLong(), offset)
             out.write(block, 0, n)
@@ -80,7 +83,7 @@ internal class OfflineTrafficTest : LocalSite() {
         enqueue(0)
         enqueue(blockSize)
         val out = ByteArrayOutputStream()
-        fun stream() = StreamCalls(VideoLink(client, server.url("/film"), size)).stream { n, _ -> bytes += n }
+        fun stream() = StreamCalls(VideoLink(client, filmUrl, size)).stream { n, _ -> bytes += n }
         try {
             copyGaps(size, 0, { offset, _ -> offset - size }, { stream() }, {
                 if (out.size() > 0) throw YieldDownload()
@@ -101,6 +104,16 @@ internal class OfflineTrafficTest : LocalSite() {
         assertEquals(size, bytes.toLong())
         assertEquals("bytes=0-${size - 1}", server.takeRequest().getHeader("Range"))
         assertEquals("bytes=$blockSize-${size - 1}", server.takeRequest().getHeader("Range"))
+    }
+
+    @Test fun rejectsLoopbackIpMissingFromCertificate() {
+        server.enqueue(response(0, 15))
+        val wrongHost = filmUrl.newBuilder().host("127.0.0.1").build()
+        val failure = assertThrows(StreamFailure::class.java) {
+            StreamCalls(VideoLink(client, wrongHost, 16)).stream().use { it.open(0, 16) }
+        }
+        assertEquals(Problem.CERTIFICATE, failure.problem)
+        assertEquals(0, server.requestCount)
     }
 
     @Test fun wrongRangeAndTruncation() {
