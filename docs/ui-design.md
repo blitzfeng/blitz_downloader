@@ -23,9 +23,10 @@
 
 ## 页面与通用控件
 
-两个应用分别依赖 `:core:designsystem`。共用 [BlitzTheme](../core/designsystem/src/main/java/com/blitzfeng/core/designsystem/BlitzTheme.kt) 提供的 `MaterialTheme.colorScheme`、`shapes`、`typography` 和 `BlitzSpacing`。页面和弹窗不自行取色，两个应用均关闭壁纸动态配色。
+各 Android 应用分别依赖 `:core:designsystem`。共用 [BlitzTheme](../core/designsystem/src/main/java/com/blitzfeng/core/designsystem/BlitzTheme.kt) 提供的 `MaterialTheme.colorScheme`、`shapes`、`typography` 和 `BlitzSpacing`。页面和弹窗不自行取色，各应用均关闭壁纸动态配色。
 
 - **下载器**保留[原主题入口](../app/src/main/java/com/blitz/downloader/ui/theme/BlitzTheme.kt)，始终传入 `BlitzLightColorScheme`。主色 `#667EEA`，弹窗 `surfaceContainerHigh` 为 `#F1F3FC`。设置内容与 Compose 弹窗固定浅色，默认 XML 外层沿用日夜资源，深色系统下保留 `values-night` 的 `DarkActionBar`。标签管理页和原播放器自带 Toolbar，显式采用与日间主题共享的 [Theme.BlitzDownloader.Toolbar](../app/src/main/res/values/themes.xml)，使用浅色控件并关闭系统标题栏，避免重复创建。播放画布保持黑色。
+- **闪传**复用固定浅色 BlitzTheme 和 Material 3。顶部用分段按钮切换发送与接收，连接后在同一位置提供断开操作。可用宽度至少 640 dp 的横屏将连接区和文件区并排展示，窄屏单列滚动。文件列表和连接区共用普通内容卡片，发送按钮固定在列表下方，二维码使用黑白高对比图像。
 - **东看看**由 [WatchTheme](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/WatchTheme.kt) 传入日夜色表，默认跟随系统。本机可固定深色或浅色。`background` 为页面底色，`surface` 为卡片和浮层，`onSurface`、`onSurfaceVariant` 为主次文字，`secondary`、`secondaryContainer` 为导航强调和选中底色，`primary` 为主操作，详见[双端基准](../blitzwatch/docs/ui.md#home)。
 - **通用设置行**使用 [SettingsRow](../core/designsystem/src/main/java/com/blitzfeng/core/designsystem/SettingsRow.kt)，下载器仍可调用原包封装。标题 `bodyLarge`，说明 `bodySmall` 13 sp，间隔 2 dp。行内左右 16 dp、上下 14 dp。普通入口整行点击，传 `selected` 切换为整行单选，同组外层使用 `selectableGroup`。禁用传 `enabled = false`，装饰图标不另设点击和语义。分组外框统一使用内容卡片圆角。
 - **开关设置行**使用同文件的 `SettingsSwitchRow`，与普通设置行共享字阶、间距、触控范围和禁用样式。整行提供唯一的开关语义，右侧 `Switch` 只显示已保存状态。独立开关不放入单选组。

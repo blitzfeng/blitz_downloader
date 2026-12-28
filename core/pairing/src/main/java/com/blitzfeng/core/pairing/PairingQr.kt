@@ -12,8 +12,10 @@ import com.google.zxing.BarcodeFormat
 
 object PairingQr {
     const val SIZE = 640
-    fun pixels(invitation: Invitation): IntArray {
-        val matrix = QRCodeWriter().encode(invitation.encode(), BarcodeFormat.QR_CODE, SIZE, SIZE)
+    fun pixels(invitation: Invitation): IntArray = pixels(invitation.encode())
+
+    internal fun pixels(text: String): IntArray {
+        val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, SIZE, SIZE)
         return IntArray(SIZE * SIZE) { if (matrix[it % SIZE, it / SIZE]) 0xff000000.toInt() else -1 }
     }
 

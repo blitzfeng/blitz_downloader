@@ -22,6 +22,7 @@ dependencyResolutionManagement {
 rootProject.name = "Blitz Downloader"
 include(":app")
 include(":blitzwatch")
+include(":blitztransfer")
 include(":core:designsystem")
 include(":core:cloud-contract")
 include(":core:pairing")
