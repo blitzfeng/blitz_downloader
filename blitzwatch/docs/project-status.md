@@ -2,6 +2,10 @@
 
 [使用说明](../README.md) · [工作包和提交](progress.md) · [综合 Debug 报告](verification/p8.3/README.md) · [43 项验收矩阵](../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/acceptance.md) · [20 项实测步骤](../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/field-checks.md)
 
+## P9.2a 只读上线
+
+2026-12-28，独立列表服务已上线，正式账号仅允许读取列表，入口同时拒绝写入。空库快照与隔离恢复已验证，原有网盘入口检查通过。见[验收报告](verification/p9.2a/README.md)与[NAS 迁移条件](nas-migration.md)。车机现有列表尚未上传，M6–M10 需继续真实账号和设备联调。
+
 ## P9.1 Windows 复测
 
 2026-12-28，修复本机 HTTPS 模拟服务的主机名差异，新增错误主机名拒绝用例。Windows 默认解析环境下东看看 Debug 单测 **105/105**，无失败和跳过。Debug 构建通过，Lint 为 0 错误、1 项既有 `OldTargetApi` 警告。仅修改测试和文档。见[复测报告](verification/p9.1/README.md)。
@@ -78,5 +82,5 @@ P8.3 验收机上的两款本地安装包存放在 `build/blitzwatch-p8.3/`，�
 
 ## 收尾边界
 
-- 真实 OpenList、真实列表服务部署与实车联调均需另行授权。当前可查阅[站点与权限](sync.md)、[列表服务说明](../../server/blitzwatch-server/README.md)和[缓存流量方法](playback-cache.md)。
-- Release 构建、最终签名与安装升级核对尚未执行。未推送或部署。网页列表管理、扩容与后续下载器功能按[计划](implementation-plan.md)单列。
+- P9.2b 负责真实身份、正式写入和车机首传。实车联调按用户授权的设备与范围执行。可查阅[站点与权限](sync.md)、[列表服务说明](../../server/blitzwatch-server/README.md)和[缓存流量方法](playback-cache.md)。
+- Release 构建、最终签名与安装升级核对尚未执行。网页列表管理、扩容与后续下载器功能按[计划](implementation-plan.md)单列。

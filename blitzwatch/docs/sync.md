@@ -2,7 +2,7 @@
 
 [模块概览](../README.md) · [产品需求](requirements.md) · [双端设计稿](ui.md) · [待讨论与验收](decisions.md)
 
-本文记录已选方案。按[总体架构](architecture.md)，[P7.1 列表服务](../../server/blitzwatch-server/README.md)独立运行，使用专用 SQLite。见[HTTP v1 契约](api-contract.md)、[合成请求与响应](../../server/blitzwatch-server/http-v1.json)和[隔离验收](verification/p7.1/README.md)。服务未部署。Android 已完成[回环联调](verification/p7.2/README.md)。已完成[扫码配置回环验收](verification/p8.1/README.md)，网页编辑另排。
+本文记录已选方案。按[总体架构](architecture.md)，[P7.1 列表服务](../../server/blitzwatch-server/README.md)独立运行，使用专用 SQLite。见[HTTP v1 契约](api-contract.md)、[合成请求与响应](../../server/blitzwatch-server/http-v1.json)和[隔离验收](verification/p7.1/README.md)。[P9.2a 已只读上线](verification/p9.2a/README.md)，P9.2b 先核对车机列表再开放编辑。Android 已完成[回环联调](verification/p7.2/README.md)与[扫码配置回环验收](verification/p8.1/README.md)，网页编辑另排。
 
 ## 1. 车机首次连接
 
