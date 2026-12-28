@@ -69,20 +69,24 @@ node --version
 npm.cmd install -g @fission-ai/openspec@1.14.1
 openspec.cmd --version
 openspec.cmd validate --specs --strict
-openspec.cmd status --change blitzwatch-local-playlists --json
-openspec.cmd validate blitzwatch-local-playlists --strict
+$changes = (openspec.cmd list --json | ConvertFrom-Json).changes
+foreach ($change in $changes | Where-Object { $_.name -like 'blitzwatch-*' }) {
+    openspec.cmd status --change $change.name --json
+    openspec.cmd validate $change.name --strict
+    if ($LASTEXITCODE) { throw "变更校验失败 $($change.name)" }
+}
 .\gradlew.bat :blitzwatch:assembleDebug :blitzwatch:testDebugUnitTest :blitzwatch:lintDebug :core:cloud-contract:test :core:designsystem:testDebugUnitTest --max-workers=3 --console=plain
 ```
 
-以上变更名适用于 P5 尚未归档的交接点。若已归档，以进度中当前变更为准。设备套件在新建的专用模拟器上运行，先核对 AVD 名称和序列号，所有安装和测试明确指定目标。旧电脑的 Debug APK、测试缓存和真实设备数据不随交接包迁移。
+没有东看看活动变更时，核对[进度](progress.md)中的上次归档和下一步。P9.1 的离线流量单测使用 `localhost` 测试证书，直接运行即可，无需修改 hosts 或添加 JVM 名称解析参数。设备套件在专用模拟器上运行，先核对 AVD 名称和序列号，所有安装和测试明确指定目标。旧电脑的 Debug APK、测试缓存和真实设备数据不随交接包迁移。
 
 ## 4. 给新电脑的主会话
 
-在新电脑粘贴下列内容即可委托它核对交接并继续 P6.1。若仅想核对环境，可只发送第一段。
+在新电脑可用下列内容委托主会话核对交接。若仅想核对环境，可只发送第一段。
 
 > 请接管东看看 BlitzWatch 主会话。先读根目录和 blitzwatch/AGENTS.md、blitzwatch/docs 下的 progress.md、implementation-plan.md、development-guide.md、computer-handoff.md 和当前 OpenSpec。核对 Git 交接点、活动变更、工作区及本机工具链，运行 Debug 回归，说明已验收、待归档和实车待测项。保留无关改动，不推送、不部署、不访问真实网盘或用户媒体。
 >
-> 授权本会话统一管理东看看独立实施会话。确认 P5 已验收且仍未归档时，先归档 P5 并同步正式规范，再生成 P6.1 离线下载与自动离线的 OpenSpec，创建本机独立工作树和实施会话，由本会话审查、集成和验收。若进度更靠后，请先报告实际交接点。分阶段只构建 Debug，Release 留到最终收尾。
+> 授权本会话统一管理东看看独立实施会话。根据当前 OpenSpec、进度和实际提交核对哪些任务尚未验收，继续已授权阶段，由本会话负责审查、集成和验收。分阶段只构建 Debug，Release 留到最终收尾。真实部署和设备实测需单独确认授权范围。
 
 ## 5. 后续阶段重新生成增量包
 

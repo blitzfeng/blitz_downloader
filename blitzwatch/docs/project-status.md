@@ -2,7 +2,13 @@
 
 [使用说明](../README.md) · [工作包和提交](progress.md) · [综合 Debug 报告](verification/p8.3/README.md) · [43 项验收矩阵](../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/acceptance.md) · [20 项实测步骤](../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/field-checks.md)
 
-## 结论
+## P9.1 Windows 复测
+
+2026-12-28，修复本机 HTTPS 模拟服务的主机名差异，新增错误主机名拒绝用例。Windows 默认解析环境下东看看 Debug 单测 **105/105**，无失败和跳过。Debug 构建通过，Lint 为 0 错误、1 项既有 `OldTargetApi` 警告。仅修改测试和文档。见[复测报告](verification/p9.1/README.md)。
+
+本轮复核缓存、断网、离线、列表同步与播放页交互，未重跑设备测试。下方 20 项实测保留原状态，P9.2 接续真实站点联调。
+
+## P8.3 综合验收
 
 2026-12-27，**19 个工作包完成本机工程验收，达到 Beta 1 的本地 Debug 交付节点**。以 1 台 Android 14 模拟器、两个应用进程、两套独立本机库及临时服务验证。双设备联动、真实网盘和热点仍待验证，手机与车机的后续结果见下。当前未签发正式发布结论。
 
@@ -14,7 +20,7 @@
 | 规模与弱网 | 3 千、5 千、1 万条模拟断网重开及跨页点播。三遍复播、8/24 MB 预取、限速交接、失败重试和混合离线队列通过 |
 | 下载器兼容 | 修复自带工具栏页面夜间冲突，稳定标签定位和播放器重建点击。日夜实测通过。下载器 lintDebug 仍失败，32 条错误与 P8.1 基线一致，发布前需单独处理 |
 
-两款本地安装包位于 `build/blitzwatch-p8.3/`。摘要和测试覆盖范围见[验收报告](verification/p8.3/README.md)。P8.3 当时使用隔离下载器回归。后续已用普通下载器与新版东看看在同一台手机覆盖安装，详见[播放页调整与真机检查](verification/playback-quick-add/README.md)。
+P8.3 验收机上的两款本地安装包存放在 `build/blitzwatch-p8.3/`，换机后不会随 Git 同步。摘要和测试覆盖范围见[验收报告](verification/p8.3/README.md)。当时使用隔离下载器回归。后续已用普通下载器与新版东看看在同一台手机覆盖安装，详见[播放页调整与真机检查](verification/playback-quick-add/README.md)。
 
 ## 交付范围
 
