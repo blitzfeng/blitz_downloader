@@ -4,7 +4,7 @@
 
 ## 当前交接点
 
-- **P9.2a 已上线验收，待归档**　基于 `197021f`，独立实施会话 `/root/p92a` 在共享工作树交付服务配置和隔离验证，主会话审查并部署只读入口，集成 `14ea54a`。见[提案](../../openspec/changes/blitzwatch-playlist-deployment/proposal.md)、[设计](../../openspec/changes/blitzwatch-playlist-deployment/design.md)、[任务](../../openspec/changes/blitzwatch-playlist-deployment/tasks.md)及[站点验收](verification/p9.2a/README.md)。P9.2b 未启动，正式空间仍为空。手机与车机共用只读账号，需先保留车机待办并核对，再安排首传。
+- **P9.2a 已归档**　基于 `197021f`，独立实施会话 `/root/p92a` 在共享工作树交付服务配置和隔离验证，主会话审查并部署只读入口，集成 `14ea54a`。见[提案](../../openspec/changes/archive/2026-12-29-blitzwatch-playlist-deployment/proposal.md)、[设计](../../openspec/changes/archive/2026-12-29-blitzwatch-playlist-deployment/design.md)、[任务](../../openspec/changes/archive/2026-12-29-blitzwatch-playlist-deployment/tasks.md)及[站点验收](verification/p9.2a/README.md)。P9.2b 未启动，正式空间仍为空。手机与车机共用只读账号，需先保留车机待办并核对，再安排首传。
 - **P9.1 已归档**　基于 `5fe150e`，独立实施会话 `/root/p9_1` 在 `master` 工作树完成 Windows 离线单测兼容与需求复核。主会话审查并集成 `7e06544`。见[提案](../../openspec/changes/archive/2026-12-28-blitzwatch-windows-offline-tests/proposal.md)、[设计](../../openspec/changes/archive/2026-12-28-blitzwatch-windows-offline-tests/design.md)、[任务](../../openspec/changes/archive/2026-12-28-blitzwatch-windows-offline-tests/tasks.md)与[复测报告](verification/p9.1/README.md)。
 - **阶段**　P0.1 至 P8.3 全部 19 个工作包已完成本机 Debug 工程验收并归档。见[项目汇总和 20 项实测清单](project-status.md)及[最终报告](verification/p8.3/README.md)。实车与手机已有部分反馈，Release 尚未验证。
 - **P5 车机反馈跟进**　用户确认旧包旋转、方控、播放正常。基于 `4f61295` 交换作者与描述字号，统一菜单、队列和双击快加。见[覆盖安装与验证记录](verification/playback-quick-add/README.md)。
@@ -74,7 +74,7 @@
 | P8.2 | 完整设置 | 已归档 | `blitzwatch-settings` | `01a2b254` / `bw/p8-2-settings` | `22e5818` · [工程验收](verification/p8.2/README.md) |
 | P8.3 | 综合验收 | 已归档 | `blitzwatch-integration-acceptance` | `01a2b353` / `bw/p8-3-integration-acceptance` | `5a2d36c` · [工程验收](verification/p8.3/README.md) |
 | P9.1 | Windows 离线单测兼容与需求复核 | 已归档 | `blitzwatch-windows-offline-tests` | `/root/p9_1` / `master` | `7e06544` · [工程验收](verification/p9.1/README.md) |
-| P9.2a | 独立列表服务只读部署与基础联调 | 已集成 | `blitzwatch-playlist-deployment` | `/root/p92a` / `master` | `14ea54a` · [站点验收](verification/p9.2a/README.md) |
+| P9.2a | 独立列表服务只读部署与基础联调 | 已归档 | `blitzwatch-playlist-deployment` | `/root/p92a` / `master` | `14ea54a` · [站点验收](verification/p9.2a/README.md) |
 
 ## 专项验证
 
@@ -152,3 +152,4 @@
 | P9.1 验收 | `7e06544`，7/7 项。主会话用 `:blitzwatch:testDebugUnitTest --rerun` 独立重跑 105/105，无跳过。定向 5 项已含在总数内。共享协议与设计系统沿用 Gradle 最新结果 17/17 | Debug 构建通过，Lint 0 错误、1 项既有警告。OpenSpec 变更和 24 份正式规范严格校验通过。未改生产实现，20 项实测保留原状态 |
 | P9.1 归档 | 验收记录 `478ea1e`，7/7 项完成，未变更正式规范 | P9.2 先确认 OpenList 站点、反代、账号授权、列表数据和备份位置 |
 | P9.2a 验收 | `14ea54a`，8/8 项。服务 24/24、独立回放 3/3、安装回退 5/5。正式站点匿名 401、写入拦截 403，原入口响应与基线一致 | 首份空库快照隔离恢复通过。正式写入和设备首传留到 P9.2b。[NAS 迁移条件](nas-migration.md) |
+| P9.2a 归档 | 验收提交 `5da58a4`，8/8 项完成，无正式规范增量 | 生产服务保持只读，车机正式首传留到 P9.2b |

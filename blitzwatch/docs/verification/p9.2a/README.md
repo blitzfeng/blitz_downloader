@@ -1,6 +1,6 @@
 # P9.2a 列表服务只读上线验收
 
-2026-12-28，基线 `197021f`。[提案](../../../../openspec/changes/blitzwatch-playlist-deployment/proposal.md) · [部署与回退](../../../../server/blitzwatch-server/deploy/README.md) · [NAS 迁移](../../nas-migration.md)
+2026-12-28，基线 `197021f`。[提案](../../../../openspec/changes/archive/2026-12-29-blitzwatch-playlist-deployment/proposal.md) · [部署与回退](../../../../server/blitzwatch-server/deploy/README.md) · [NAS 迁移](../../nas-migration.md)
 
 **正式站点已提供只读列表 API。车机列表尚未上传，本轮没有用真实账号登录。** 网盘账号与列表编辑是两层授权。确认车机与手机共用只读账号，车机版本为 P8.3 或更新，需保留车机列表。
 

@@ -2,7 +2,7 @@
 
 ## Context
 
-基线 `197021f`。现有 Nginx 按域名分流 443，网盘在回环 9443 终止 HTTPS，OpenList 在回环 5244。仅改网盘虚拟主机。服务遵循[运行手册](../../../server/blitzwatch-server/README.md)，身份由 OpenList 的 `/api/me` 核实。详见[提案](proposal.md)。
+基线 `197021f`。现有 Nginx 按域名分流 443，网盘在回环 9443 终止 HTTPS，OpenList 在回环 5244。仅改网盘虚拟主机。服务遵循[运行手册](../../../../server/blitzwatch-server/README.md)，身份由 OpenList 的 `/api/me` 核实。详见[提案](proposal.md)。
 
 ## Goals / Non-Goals
 

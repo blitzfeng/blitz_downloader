@@ -18,7 +18,7 @@
 
 ### Modified Capabilities
 
-无。遵守[服务端](../../specs/blitzwatch-playlist-server/spec.md)和[Android 同步](../../specs/blitzwatch-playlist-sync/spec.md)正式规范。
+无。遵守[服务端](../../../specs/blitzwatch-playlist-server/spec.md)和[Android 同步](../../../specs/blitzwatch-playlist-sync/spec.md)正式规范。
 
 ## Impact
 
