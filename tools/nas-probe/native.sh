@@ -3,14 +3,15 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 install_native() {
   local dest="$root/.nas-native"
-  echo "1e44ad4d53c5f14c185d18be2bfb151ce057064556ff5c17e5126339c1575f47  $1" | shasum -a 256 -c -
+  echo "850f7f41659da635851935497c0f848475cd1682451c9940dde9833cddfb7dbe  $1" | shasum -a 256 -c -
   echo "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118  $2" | shasum -a 256 -c -
   mkdir -p "$dest/jniLibs/arm64-v8a" "$dest/assets"
   cp "$1" "$dest/jniLibs/arm64-v8a/libeasytier_android_jni.so"
   cp "$2" "$dest/assets/EasyTier-LGPL.txt"
 }
 if [ "${1:-}" = reuse ]; then
-  install_native "$root/app/build/nasNative/arm64-v8a/libeasytier_android_jni.so" "$root/app/build/nasAssets/EasyTier-LGPL.txt"
+  src="$root/build/et-check/EasyTier-2.7.2"
+  install_native "$src/target/aarch64-linux-android/release/libeasytier_android_jni.so" "$src/LICENSE"
   exit
 fi
 mkdir -p "$root/build/et-check"
@@ -28,7 +29,9 @@ export PROTOC_INCLUDE="$PWD/include"
 export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$NDK/sysroot -nostdinc -isystem $NDK/lib/clang/18/include -isystem $NDK/sysroot/usr/include/aarch64-linux-android -isystem $NDK/sysroot/usr/include --target=aarch64-linux-android24"
 export CC_aarch64_linux_android="$NDK/bin/aarch64-linux-android24-clang" AR_aarch64_linux_android="$NDK/bin/llvm-ar" CXX_aarch64_linux_android="$NDK/bin/aarch64-linux-android24-clang++"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android" CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=symbols CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_HTTP_MULTIPLEXING=false
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS='-C link-arg=-Wl,-z,max-page-size=16384'
+# 发布的库保留源码相对位置，去掉本地用户名和工作区绝对路径。
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 --remap-path-prefix=$PWD=/easytier-build"
+export CFLAGS_aarch64_linux_android="-ffile-prefix-map=$PWD=/easytier-build"
 cd EasyTier-2.7.2
 jni=easytier-contrib/easytier-android-jni
 cp "$root/tools/nas-probe/network.rs" "$jni/src/blitz.rs"

@@ -1,2 +1,8 @@
 # 完成标记校验索引的原始字节数和 SHA-256，Windows 检出时也要保留 LF。
 docs/cloud-v1/catalog.json text eol=lf
+
+# Windows 检出也必须保持 EasyTier 库和许可的 SHA-256 不变。
+.nas-native/jniLibs/arm64-v8a/libeasytier_android_jni.so binary
+.nas-native/assets/EasyTier-*.txt text eol=lf
+tools/nas-probe/native.sh text eol=lf
+tools/nas-probe/network.rs text eol=lf

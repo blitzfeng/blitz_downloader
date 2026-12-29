@@ -2,11 +2,35 @@
 
 仅用于手动验收 [Android 家庭 NAS 通道](../../openspec/changes/archive/2026-12-29-add-easytier-android-transport/proposal.md)。独立包名 `com.blitz.downloader.nasprobe`，不注册系统 VPN。下载器和东看看共用原生库，均不打入验证界面。调试验证包复用下载器的请求实现，独立清单只启动验证页。1.4 支持本机加密记忆，不导入主包账号和数据库。
 
-## 本机复现
+## 日常构建
 
-1. 本次使用 Apple Silicon、JDK 17、Android SDK 36、NDK 27.2.12479018 和 Rust 1.101.0（含 aarch64-linux-android 目标）。准备本机默认 Android 调试签名及 protoc 32.1，将 protoc 放到 PATH，配套 include/google/protobuf 放到仓库 build/et-check/include/google/protobuf。原生脚本会优先使用 build/et-check/cargo/bin 内已有的本机工具。
-2. 执行 `tools/nas-probe/native.sh`。脚本校验 [EasyTier 2.7.2 官方源代码](https://github.com/EasyTier/EasyTier/tree/v2.7.2) 的归档摘要，使用上游 Cargo.lock 与 LGPL-3.0 许可。修改限于 JNI 模块注册、关闭原生日志、加入本目录 network.rs 的 Android 底层套接字选网回调。脚本将通过校验的动态库与许可复制到根目录的 `.nas-native/`，Gradle clean 保留此目录，禁止将其提交。已有验证包产物可直接执行 `tools/nas-probe/native.sh reuse` 离线复核并复用。验证包中该库 SHA-256 为 `1e44ad4d53c5f14c185d18be2bfb151ce057064556ff5c17e5126339c1575f47`。许可 SHA-256 为 `e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118`。不同工具链生成的库摘要可能变化，需独立复核构建来源及变更后同步更新脚本和共享模块的校验值。
-3. 执行下列测试与构建。签名前后检查 APK 的实际应用 ID、证书和 lib/arm64-v8a/libeasytier_android_jni.so 是否存在，避免误用其他变体。请勿把验证 APK 当作常规下载器分发。
+下载器和东看看默认从仓库根目录的 `.nas-native/` 加载 EasyTier 2.7.2。Windows 和 macOS 都能直接通过 Android Studio 或 Gradle 构建 Debug 与 Release。打包机无需安装 Rust 或重新编译 JNI。组网功能需要 Android 设备支持 `arm64-v8a`，账号和组网配置仍由用户在应用内提供。
+
+在 Windows PowerShell 中执行
+
+```powershell
+.\gradlew.bat :app:assembleDebug :blitzwatch:assembleDebug
+python tools/nas-probe/check-apks.py --app app/build/outputs/apk/debug/app-debug.apk --watch blitzwatch/build/outputs/apk/debug/blitzwatch-debug.apk
+```
+
+在 macOS 中执行
+
+```sh
+./gradlew :app:assembleDebug :blitzwatch:assembleDebug
+python3 tools/nas-probe/check-apks.py --app app/build/outputs/apk/debug/app-debug.apk --watch blitzwatch/build/outputs/apk/debug/blitzwatch-debug.apk
+```
+
+`-PnasNative=true` 与默认构建一致。仅局域网版本需显式指定 `-PnasNative=false`，检查时加 `--lan-only`。若曾在用户级 `gradle.properties` 配置 `nasNative=false`，移除该项后再同步 Gradle。组网构建会检查文件清单和 SHA-256，文件缺失或校验失败时请核对当前提交的 `.nas-native/`。如有本地改动，先备份再恢复。检出时由 `.gitattributes` 固定许可文件的 LF 换行并保留二进制原始字节。
+
+## 原生库来源与重新编译
+
+1. 共享模块随组网 APK 提供 [LGPLv3](../../.nas-native/assets/EasyTier-LGPL.txt) 和 [GPLv3](../../.nas-native/assets/EasyTier-GPL.txt) 文本。上游为 [EasyTier 2.7.2](https://github.com/EasyTier/EasyTier/tree/v2.7.2)，[对应源码归档](https://codeload.github.com/EasyTier/EasyTier/tar.gz/refs/tags/v2.7.2) 的 SHA-256 为 `0c8140d17cee4ffdba84b944219fd892f8883b460b01f5d40cd11811691efdc4`。本项目在 2026-12-29 修改了 JNI 模块注册和原生日志级别，增加 [Android 套接字选网回调](network.rs)。[构建脚本](native.sh) 包含全部补丁步骤和编译参数。
+2. 重新编译使用 Apple Silicon、JDK 17、Android SDK 36、NDK 27.2.12479018 和 Rust 1.101.0（含 aarch64-linux-android 目标）。将 protoc 32.1 放到 PATH，配套 include/google/protobuf 放到仓库 build/et-check/include/google/protobuf。原生脚本优先使用 build/et-check/cargo/bin 内已有的本机工具。
+3. 在仓库根目录执行 `tools/nas-probe/native.sh`。脚本校验源码归档，使用上游 Cargo.lock，并将构建路径映射为固定前缀。仅校验通过后才写入库和 LGPL 文本。已有同版本原生构建目录可执行 `tools/nas-probe/native.sh reuse` 离线复核。替换库时核对源代码、编译工具链和导出的 JNI 接口，同步更新脚本与 [共享模块](../../core/nas-transport/build.gradle.kts) 中的校验值，然后重新打包并测试。
+
+## 独立验证包
+
+执行下列测试与构建。签名前后检查 APK 的实际应用 ID、证书和 lib/arm64-v8a/libeasytier_android_jni.so 是否存在，避免误用其他变体。请勿把验证 APK 当作常规下载器分发。
 
 ```sh
 ./gradlew -PnasProbe=true :app:testDebugUnitTest --tests 'com.blitz.downloader.probe.*' :app:assembleDebug :app:assembleDebugAndroidTest
@@ -14,10 +38,6 @@ adb -s emulator-5582 install -r app/build/outputs/apk/debug/app-debug.apk
 adb -s emulator-5582 install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb -s emulator-5582 shell am instrument -w -e class com.blitz.downloader.probe.NativeSmoke com.blitz.downloader.nasprobe.test/androidx.test.runner.AndroidJUnitRunner
 ```
-
-## 正式应用构建
-
-`:core:nas-transport` 统一提供 JNI、arm64-v8a 动态库和 EasyTier-LGPL.txt。执行 `./gradlew -PnasNative=true :app:assembleDebug :blitzwatch:assembleDebug` 强制检查原生产物及许可。原生构建适用于 ARM64 设备。未准备原生产物或用 `-PnasNative=false` 时，普通应用构建给出警告，家庭站点仅支持局域网。验证包必须包含原生库。验证包和正式应用各在自己的应用沙盒保存设置，不能互相导入。
 
 ## 1.4 配置记忆
 

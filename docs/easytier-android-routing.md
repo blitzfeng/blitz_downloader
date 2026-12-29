@@ -19,7 +19,7 @@
 
 ### 本地回归与设备验收
 
-按[原生库准备说明](../tools/nas-probe/README.md)核对来源和许可。在仓库根目录构建并检查两个应用。
+仓库已包含 Android ARM64 原生库和许可，默认构建会校验并打包。Windows 与 macOS 的打包命令及原生库来源见[组网构建说明](../tools/nas-probe/README.md#日常构建)。在仓库根目录构建并检查两个应用。
 
 ```sh
 ./gradlew -PnasNative=true :core:nas-transport:testDebugUnitTest :app:testDebugUnitTest :blitzwatch:testDebugUnitTest :app:assembleDebug :blitzwatch:assembleDebug

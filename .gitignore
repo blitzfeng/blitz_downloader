@@ -9,7 +9,17 @@
 /.idea/assetWizardSettings.xml
 .DS_Store
 /build
-/.nas-native/
+# 只跟踪已校验的 Android 组网库和随包许可。
+/.nas-native/*
+!/.nas-native/assets/
+/.nas-native/assets/*
+!/.nas-native/assets/EasyTier-LGPL.txt
+!/.nas-native/assets/EasyTier-GPL.txt
+!/.nas-native/jniLibs/
+/.nas-native/jniLibs/*
+!/.nas-native/jniLibs/arm64-v8a/
+/.nas-native/jniLibs/arm64-v8a/*
+!/.nas-native/jniLibs/arm64-v8a/libeasytier_android_jni.so
 /.codex-attachments/
 /captures
 .externalNativeBuild
