@@ -85,6 +85,7 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("debug")
 dependencies {
     implementation(project(":core:designsystem"))
     implementation(project(":core:pairing"))
+    implementation(project(":core:nas-transport"))
     implementation(project(":core:cloud-contract"))
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)

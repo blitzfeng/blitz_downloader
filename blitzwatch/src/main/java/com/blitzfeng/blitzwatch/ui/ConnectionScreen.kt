@@ -66,7 +66,10 @@ internal val Publication.description get() =
     "第 $sequence 版 · " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(completedAt))
 
 @Composable
-internal fun ConnectionScreen(state: ConnectionState, editor: ConnectionEditor, car: Boolean, onBack: () -> Unit) {
+internal fun ConnectionScreen(
+    state: ConnectionState, editor: ConnectionEditor, car: Boolean,
+    configureNas: (() -> Unit)? = null, onBack: () -> Unit,
+) {
     var pairing by remember(state.step == Step.RESTORE) {
         mutableStateOf(car && state.saved == null && !state.locked && state.step == Step.IDLE &&
             state.username.isEmpty() && state.address.isEmpty())
@@ -111,6 +114,13 @@ internal fun ConnectionScreen(state: ConnectionState, editor: ConnectionEditor, 
                     }
                     Text("网盘配置", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold)
+                }
+                if (configureNas != null) {
+                    SettingsRow("家庭 NAS", "单独配置家庭短视频、合集和家庭视频", enabled = state.editable && !state.checking) {
+                        focus.clearFocus()
+                        editor.leave()
+                        configureNas()
+                    }
                 }
                 SettingsRow("手机扫码配置", "使用手机下载器发送站点和视频库",
                     enabled = state.editable && !state.checking) {
@@ -165,7 +175,7 @@ private fun LoginFields(state: ConnectionState, editor: ConnectionEditor, modifi
 }
 
 @Composable
-private fun LoginField(label: String, value: String, enabled: Boolean, type: KeyboardType, change: (String) -> Unit) {
+internal fun LoginField(label: String, value: String, enabled: Boolean, type: KeyboardType, change: (String) -> Unit) {
     val password = type == KeyboardType.Password
     val focus = LocalFocusManager.current
     OutlinedTextField(

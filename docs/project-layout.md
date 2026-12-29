@@ -16,6 +16,7 @@
 | --- | --- |
 | `app/` | BlitzDownloader Android 客户端，负责下载、备份及恢复 |
 | `blitzwatch/`、`blitzwatch/docs/` | 东看看 Android 视频播放器及专属文档 |
+| `core/nas-transport/` | 下载器和东看看共用的家庭 HTTPS、EasyTier 直连、会话管理与组网配置。原生库准备和独立验证见 [tools/nas-probe](../tools/nas-probe/README.md) |
 | `core/cloud-contract/` | Android 共用的云端 v1 协议解析 |
 | `core/designsystem/`、`core/pairing/` | Compose 主题与组件、二维码配对 |
 | `web/src/`、`web/tests/` | Vue 3 只读媒体库及测试，`web/dist/` 为发布产物，部署路径为 `/library/` |

@@ -8,6 +8,8 @@ plugins {
 // Android 本地集成测试单独启用，常规编译和 JVM 测试无需 Android 模拟运行库。
 val diagnosticValidation = providers.gradleProperty("diagnosticValidation").orNull == "true"
 
+// 独立验证包只在显式指定时使用。普通构建不打入验证素材和测试界面。
+val nasProbe = providers.gradleProperty("nasProbe").orNull == "true"
 android {
     namespace = "com.blitz.downloader"
     compileSdk = 36
@@ -55,6 +57,32 @@ android {
         }
     }
 
+    if (nasProbe) {
+        check(providers.gradleProperty("recoveryValidation").orNull != "true")
+        defaultConfig {
+            applicationId = "com.blitz.downloader.nasprobe"
+            versionCode = 7
+            versionName = "1.6"
+            ndk { abiFilters += "arm64-v8a" }
+        }
+        sourceSets.getByName("main") {
+            manifest.srcFile("src/nasProbe/AndroidManifest.xml")
+            java.srcDir("src/nasProbe/java")
+            res.srcDir("src/nasProbe/res")
+        }
+        sourceSets.getByName("test").java.srcDir("src/nasProbeTest/java")
+        sourceSets.getByName("androidTest").java.setSrcDirs(listOf("src/nasProbeDeviceTest/java"))
+        buildTypes.getByName("debug") {
+            isDebuggable = false
+            signingConfig = signingConfigs.create("probeLocal") {
+                storeFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
@@ -90,6 +118,7 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation(project(":core:cloud-contract"))
+    implementation(project(":core:nas-transport"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)

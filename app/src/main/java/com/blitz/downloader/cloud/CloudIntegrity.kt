@@ -1,6 +1,7 @@
 package com.blitz.downloader.cloud
 
 import android.os.BatteryManager
+import com.blitz.core.nas.NasTransport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -52,6 +53,12 @@ internal fun Publication.checkIntegrity(expectedVersion: String, allowReadback: 
     return IntegrityReport(done,missing,damaged,examples)
 }
 
+// 完成标记写入时断线，恢复任务不能仅凭同名版本就登记成功。
+internal fun Publication.verifyInterruptedCommit(version: String) {
+    val report = checkIntegrity(version, allowReadback = true)
+    ensure(report.damaged == 0 && report.missing == 0, "上次未确认的家庭备份存在缺件或内容损坏，请检查备份库")
+}
+
 internal suspend fun CloudStore.checkIntegrity(allowReadback: Boolean, progress: (Int,Int) -> Unit) =
     readOnlyCloud { pub,version -> pub.checkIntegrity(version,allowReadback,progress) }
 
@@ -72,11 +79,13 @@ internal suspend fun <T> CloudStore.readOnlyCloud(block: (Publication,String) ->
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now < nextCheck) return
                 nextCheck = now + 500
-                ensure(!config.wifi || onWifi(app),"请连接 Wi-Fi 后重试")
+                ensure(!config.wifi || (if (target == BackupTarget.HOME) NasTransport.get(app).isWifi() else onWifi(app)),
+                    "请确认实际承载网络为 Wi-Fi 后重试")
                 ensure(!config.charging || battery.isCharging,"请连接充电器后重试")
             }
             guard()
-            val pub = Publication(app.cloudClient(config.account,::guard),config.library)
-            block(pub,version).also { guard() }
+            withDav(config.account, config.wifi, ::guard) { dav ->
+                block(Publication(dav,config.library),version).also { dav.guard() }
+            }
         } finally { CloudStore.transfer.unlock() }
     }

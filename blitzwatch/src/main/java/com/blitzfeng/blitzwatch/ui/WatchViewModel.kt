@@ -20,6 +20,9 @@ import com.blitzfeng.blitzwatch.data.library.CoverLoader
 import com.blitzfeng.blitzwatch.data.library.CoverStorage
 import com.blitzfeng.blitzwatch.data.library.WatchDatabase
 import com.blitzfeng.blitzwatch.data.library.VideoOrder
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onStart
 
@@ -40,7 +43,9 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
         library.sync = com.blitzfeng.blitzwatch.data.library.SyncCoordinator(viewModelScope,
             { WatchDatabase.get(application) }, library.state, cloud::playlistSession)
     }
-    val connection = ConnectionEditor(viewModelScope, cloud, library::activate)
+    val connection = ConnectionEditor(viewModelScope, cloud) { scope, saved ->
+        if (state.value.settings?.homeShorts == false && !state.value.temporary) library.activate(scope, saved)
+    }
     private val cache = com.blitzfeng.blitzwatch.playback.PlaybackCache.get(application)
     val offline = com.blitzfeng.blitzwatch.data.library.OfflineRepository(
         viewModelScope, { WatchDatabase.get(application) }, library.state, cache,
@@ -53,10 +58,32 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
             if (current.readFailed) settings.copy(steeringEnabled = false) else settings
         }, route = application::route, copies = offline)
 
-    // 读取成功后需将上限应用到已初始化的离线仓库和播放缓存。
-    init { preferences.start() }
+    val nas = NasWatch(application, viewModelScope) { state.value.settings ?: WatchSettings() }
 
-    override fun onCleared() = playback.close()
+    // 读取成功后需将上限应用到已初始化的离线仓库和播放缓存。
+    init {
+        preferences.start()
+        // 等来源偏好和账号都就绪后再启动 VPS，避免冷启动时短暂加载另一个盘。
+        viewModelScope.launch {
+            state.mapNotNull { current -> if (current.temporary) null else current.settings?.homeShorts }
+                .distinctUntilChanged().collect { home ->
+                    if (home) {
+                        playback.cancelStartup()
+                        library.activate(null, false)
+                    } else {
+                        nas.shorts.reset()
+                        val saved = connection.state.value.saved
+                        if (saved != library.state.value.scope) library.activate(saved, false)
+                    }
+                }
+        }
+    }
+
+    override fun onCleared() {
+        playback.close()
+        nas.playback.close()
+        nas.shorts.playback.close()
+    }
 
     private suspend fun restoreLimits(settings: WatchSettings) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -77,6 +104,12 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun retryRead() = preferences.retryRead()
+
+    fun selectShorts(home: Boolean) = preferences.save(Preference.SHORTS) {
+        playback.cancelStartup()
+        nas.shorts.playback.cancelStartup()
+        repository.setHomeShorts(home)
+    }
 
     fun selectOrder(order: VideoOrder) = preferences.save(Preference.ORDER) { repository.setOrder(order) }
     fun setPlayCount(count: PlayCount) = preferences.save(Preference.COUNT) { repository.setPlayCount(count) }

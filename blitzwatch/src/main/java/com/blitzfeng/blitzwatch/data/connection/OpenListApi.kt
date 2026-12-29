@@ -82,19 +82,24 @@ internal class OpenListApi(internal val http: OkHttpClient) {
         val scope = revision.scope
         if (scope.site != session.site.toString() || scope.accountId != session.accountId ||
             session.accountId <= 0 || !validToken(session.token)) fail(Problem.UNLOCK)
-        if (!safeId.matches(scope.libraryId) || asset.localId != revision.localId ||
-            asset.videoId.isBlank() || asset.role != "video") fail(Problem.SIGNATURE)
-        try {
-            Member(1, asset.role, asset.path, asset.size, asset.sha256).check()
-        } catch (_: IllegalArgumentException) {
-            fail(Problem.SIGNATURE)
-        }
+        if (!safeId.matches(scope.libraryId)) fail(Problem.SIGNATURE)
+        asset.checkCloudVideo(revision)
         val path = "/v1/${scope.libraryId}/${asset.path}"
         val data = api(session.site, "fs/get", session.token, JsonObject().apply { addProperty("path", path) })
         if (data.boolean("is_dir") != false || data.integer("size") != asset.size ||
             data.has("name") && data.string("name") != path.substringAfterLast('/')) fail(Problem.DAMAGED)
         val url = session.site.signedFile(data.string("raw_url"), path)
         return VideoLink(http, url, asset.size)
+    }
+
+    // 家庭盘不允许在 /p/ 或 /d/ 与指定路径之间插入额外目录。
+    suspend fun homeLink(session: Session, path: String, expectedSize: Long? = null): HttpUrl {
+        val data = api(session.site, "fs/get", session.token, JsonObject().apply { addProperty("path", path) })
+        if (data.boolean("is_dir") != false || expectedSize != null && data.integer("size") != expectedSize ||
+            data.has("name") && data.string("name") != path.substringAfterLast('/')) fail(Problem.DAMAGED)
+        return session.site.signedFile(data.string("raw_url"), path).also {
+            if (it.pathSegments.drop(1) != path.removePrefix("/").split('/')) fail(Problem.SIGNATURE)
+        }
     }
 
     private suspend fun download(session: Session, path: String, limit: Long): ByteArray {
@@ -134,6 +139,15 @@ internal class OpenListApi(internal val http: OkHttpClient) {
 
 internal fun validToken(value: String) = value.length in 1..8192 && value.all { it in '!'..'~' }
 
+internal fun Asset.checkCloudVideo(revision: HomeRevision) {
+    if (localId != revision.localId || videoId.isBlank() || role != "video") fail(Problem.SIGNATURE)
+    try {
+        Member(1, role, path, size, sha256).check()
+    } catch (_: IllegalArgumentException) {
+        fail(Problem.SIGNATURE)
+    }
+}
+
 internal fun Cover.validate() {
     if (size !in 1..4L * 1024 * 1024) fail(Problem.DAMAGED)
     try {
@@ -155,10 +169,13 @@ internal fun JsonObject.integer(key: String) =
 internal fun JsonObject.boolean(key: String) =
     (get(key) as? JsonPrimitive)?.takeIf { it.isBoolean }?.asBoolean
 
-internal fun parseResponse(bytes: ByteArray, integersOnly: Boolean = false): JsonObject = try {
+internal fun parseResponse(bytes: ByteArray, integersOnly: Boolean = false): JsonObject =
+    parseDocument(bytes, integersOnly) as? JsonObject ?: fail(Problem.RESPONSE)
+
+internal fun parseDocument(bytes: ByteArray, integersOnly: Boolean = false): JsonElement = try {
     JsonReader(InputStreamReader(bytes.inputStream(), Charsets.UTF_8.newDecoder())).use {
         it.strictness = Strictness.STRICT
-        val root = it.element(0, integersOnly) as JsonObject
+        val root = it.element(0, integersOnly)
         require(it.peek() == JsonToken.END_DOCUMENT)
         root
     }

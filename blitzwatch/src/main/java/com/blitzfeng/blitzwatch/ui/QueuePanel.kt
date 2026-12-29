@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.blitzfeng.blitzwatch.R
 import com.blitzfeng.blitzwatch.data.WatchSettings
+import com.blitzfeng.blitzwatch.data.connection.homeSource
 import com.blitzfeng.blitzwatch.data.library.*
 import com.blitzfeng.core.designsystem.BlitzSpacing
 import com.blitzfeng.core.designsystem.SettingsSwitchRow
@@ -95,11 +96,12 @@ internal fun Details(
                 SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(Date(it * 1000))
             }
             val size = film.asset.size.takeIf { it > 0 }?.let { String.format(Locale.ROOT, "%,d 字节", it) }
-            for ((label, value) in listOf(
+            val entries = if (revision?.scope?.homeSource == null) listOf(
                 "作者" to film.author, "发布时间" to published, "标签" to film.tags.joinToString(" · "),
                 "分辨率" to resolution, "文件大小" to size, "本机缓存" to status,
                 "离线副本" to if (film.asset.videoId in LocalOffline.current.files) "已离线" else "未离线",
-            )) {
+            ) else listOf("目录或合集" to film.author, "分辨率" to resolution, "文件大小" to size, "本机缓存" to status)
+            for ((label, value) in entries) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.inline)) {
                     Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)

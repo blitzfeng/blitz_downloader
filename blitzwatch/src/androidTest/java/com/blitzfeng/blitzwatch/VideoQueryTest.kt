@@ -22,6 +22,7 @@ internal class VideoQueryTest {
     @Test fun migratePopulatedV5AndKeepOffline() = migrate(5)
     @Test fun migratePopulatedV6AndKeepAll() = migrate(6)
     @Test fun migratePopulatedV7WithoutGuessingTarget() = migrate(7)
+    @Test fun migratePopulatedV8KeepsVpsVideosOutsideHomeOrder() = migrate(8)
 
     private fun migrate(version: Int) = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -77,7 +78,8 @@ internal class VideoQueryTest {
                     assertTrue(base.complete)
                     val revision = HomeRevision(demo, "old", 17, "v17", "digest", 1)
                     assertEquals(revision, base.library!!.revision)
-                    assertEquals(8, db.openHelper.readableDatabase.version)
+                    assertEquals(9, db.openHelper.readableDatabase.version)
+                    assertNull(db.library().allVideos("old").single().homeOrder)
                     assertNull(db.playlists().quickTarget("old"))
                     if (version >= 5) {
                         val copy = db.offline().files("old").single()

@@ -31,7 +31,20 @@ internal class Candidate(val marker: PublicCommit, val older: List<String>, val 
     val publication get() = Publication(marker.libraryId, marker.completedAt, marker.sequence, fallback)
 }
 
-internal class CloudMediaResolver(private val api: OpenListApi, private val session: Session) {
+internal const val HOME_BACKUP_ROOT = "/BlitzDownloader"
+
+internal class CloudMediaResolver(
+    private val api: OpenListApi, private val session: Session, private val homeShort: Boolean = false,
+) {
+    // 协议和完成标记内的路径始终相对 /v1；只有家庭只读账号需要站点根下的备份目录前缀。
+    private fun remote(path: String) = if (homeShort) HOME_BACKUP_ROOT + path else path
+
+    private suspend fun file(path: String, limit: Long): ByteArray {
+        if (!homeShort) return api.file(session, path, limit)
+        checkPublicResource(path)
+        return api.downloadHome(session, remote(path), limit)
+    }
+
     private suspend fun entries(path: String, directories: Boolean = true): List<String> {
         val names = HashSet<String>()
         val results = mutableListOf<String>()
@@ -39,7 +52,7 @@ internal class CloudMediaResolver(private val api: OpenListApi, private val sess
         var page = 1
         do {
             currentCoroutineContext().ensureActive()
-            val data = api.list(session, path, page++)
+            val data = api.list(session, remote(path), page++)
             val count = data.integer("total") ?: fail(Problem.PAGING)
             if (count !in 0..100_000L || total != null && count != total) fail(Problem.PAGING)
             total = count
@@ -61,7 +74,7 @@ internal class CloudMediaResolver(private val api: OpenListApi, private val sess
     }
 
     suspend fun discover(): List<Candidate> {
-        if ("v1" !in entries("/")) fail(Problem.EMPTY)
+        if (!homeShort && "v1" !in entries("/")) fail(Problem.EMPTY)
         val candidates = mutableListOf<Candidate>()
         var damaged = false
         for (id in entries("/v1").filter(safeId::matches).sorted()) {
@@ -79,7 +92,7 @@ internal class CloudMediaResolver(private val api: OpenListApi, private val sess
     private suspend fun marker(id: String, names: List<String>): Candidate? {
         for ((index, name) in names.withIndex()) {
             val commit = validOrNull {
-                val bytes = api.file(session, "/v1/$id/commits/$name", MARKER_LIMIT)
+                val bytes = file("/v1/$id/commits/$name", MARKER_LIMIT)
                 CloudV1.readCommit(id, name, bytes)
             } ?: continue
             return Candidate(commit, names.subList(index + 1, names.size), fallback = index > 0)
@@ -89,6 +102,7 @@ internal class CloudMediaResolver(private val api: OpenListApi, private val sess
 
     // 首次发现与日常检查共用身份检查。序号和版本 ID 必须一一对应，冲突不允许回退。
     private suspend fun markers(id: String): List<String> {
+        if (!safeId.matches(id)) fail(Problem.SIGNATURE)
         val names = entries("/v1/$id/commits", directories = false)
         val sequences = sortedMapOf<Long, String>(reverseOrder())
         val versions = mutableSetOf<String>()
@@ -100,6 +114,14 @@ internal class CloudMediaResolver(private val api: OpenListApi, private val sess
         return sequences.values.toList()
     }
 
+    suspend fun shortCatalog(id: String, needs: (PublicCommit) -> Boolean): VideoCatalog? {
+        check(homeShort)
+        val names = markers(id)
+        if (names.isEmpty()) fail(Problem.EMPTY)
+        val candidate = marker(id, names) ?: fail(Problem.DAMAGED)
+        return verifiedIfNeeded(candidate, needs)?.second
+    }
+
     suspend fun latest(id: String): PublicCommit {
         val selected = markers(id).firstOrNull() ?: fail(Problem.EMPTY)
         return marker(id, listOf(selected))?.marker ?: fail(Problem.DAMAGED)
@@ -107,7 +129,7 @@ internal class CloudMediaResolver(private val api: OpenListApi, private val sess
 
     suspend fun read(commit: PublicCommit): VideoCatalog {
         val path = "/v1/${commit.libraryId}/${commit.catalog.path}"
-        val bytes = api.file(session, path, commit.catalog.size)
+        val bytes = file(path, commit.catalog.size)
         currentCoroutineContext().ensureActive()
         return try {
             readVideoCatalog(commit, bytes)
@@ -118,10 +140,17 @@ internal class CloudMediaResolver(private val api: OpenListApi, private val sess
 
     suspend fun verify(candidate: Candidate): Publication = verifiedCatalog(candidate).first
 
-    suspend fun verifiedCatalog(candidate: Candidate): Pair<Publication, VideoCatalog> {
+    suspend fun verifiedCatalog(candidate: Candidate): Pair<Publication, VideoCatalog> =
+        requireNotNull(verifiedIfNeeded(candidate) { true })
+
+    private suspend fun verifiedIfNeeded(
+        candidate: Candidate, needs: (PublicCommit) -> Boolean,
+    ): Pair<Publication, VideoCatalog>? {
         var current = candidate
         while (true) {
             val commit = current.marker
+            // 每次回退都先与本地已确认版本比对，禁止用低版本覆盖本机索引。
+            if (!needs(commit)) return null
             val catalog = validOrNull { read(commit) }
             if (catalog != null) return current.publication.copy(fallback = current !== candidate || current.fallback) to catalog
             current = marker(commit.libraryId, current.older) ?: fail(Problem.DAMAGED)

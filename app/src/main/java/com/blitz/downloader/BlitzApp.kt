@@ -78,7 +78,8 @@ open class BlitzApp : Application() {
             runCatching { com.blitz.downloader.cloud.CloudRestore(this).recoverInterrupted() }
                 .onFailure { cloud.prefs.edit().putBoolean("paused",true).putString("state","上次恢复待检查，请勿继续写入").commit() }
         }
-        val abandoned = cloud.root.listFiles().orEmpty().filter {
+        val home = java.io.File(noBackupFilesDir, com.blitz.downloader.cloud.BackupTarget.HOME.directory)
+        val abandoned = listOf(cloud.root, home).flatMap { it.listFiles().orEmpty().asList() }.filter {
             it.isDirectory && (it.name.startsWith("preview-") || it.name.startsWith("restore-"))
         }
         appScope.launch {

@@ -37,6 +37,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.blitzfeng.blitzwatch.R
 import com.blitzfeng.blitzwatch.data.PlayCount
+import com.blitzfeng.blitzwatch.data.connection.homeSource
 import com.blitzfeng.blitzwatch.data.library.*
 import com.blitzfeng.blitzwatch.playback.PlaybackError
 import com.blitzfeng.blitzwatch.playback.PlaybackSession
@@ -181,13 +182,13 @@ internal fun PlaybackScreen(
                         }
                         DropdownMenu(panel == PlayerPanel.MORE, { panel = null }) {
                             DropdownMenuItem({ Text("视频详情") }, { panel = PlayerPanel.DETAILS })
-                            DropdownMenuItem({ Text("加入播放列表") }, { panel = null; input.save(true) })
+                            if (lists != null) DropdownMenuItem({ Text("加入播放列表") }, { panel = null; input.save(true) })
                             DropdownMenuItem({ Text("清理播放缓存") }, { panel = PlayerPanel.CLEAR })
                         }
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    if (preview == null) Feedback(session, state.playbackError, login)
+                    if (preview == null) Feedback(session, state.playbackError, revision?.scope?.homeSource != null, login)
                     if (adding != null) QuickFeedback(adding, Modifier.align(Alignment.BottomCenter))
                 }
                 Column(Modifier.fillMaxWidth().background(bottomShade).padding(BlitzSpacing.content)
@@ -235,10 +236,10 @@ internal fun PlaybackScreen(
             val round = session.round
             val turn = session.turn
             if (round != null && turn != null && revision != null) {
-                QueuePanel(revision, store, covers, round, turn.index, close, session::jump) {
+                QueuePanel(revision, store, covers, round, turn.index, close, session::jump, if (lists == null) null else ({
                     close()
                     input.save(true)
-                }
+                }))
             }
         }
         PlayerPanel.ORDER -> WatchSheet("播放顺序", close) {
@@ -255,7 +256,7 @@ internal fun PlaybackScreen(
 private enum class PlayerPanel { ORDER, QUEUE, MORE, DETAILS, CLEAR }
 
 @Composable
-private fun Feedback(session: PlaybackSession, writeError: String?, login: () -> Unit) {
+private fun Feedback(session: PlaybackSession, writeError: String?, home: Boolean, login: () -> Unit) {
     val problem = session.error
     val message = when {
         problem != null -> problem.message
@@ -276,11 +277,11 @@ private fun Feedback(session: PlaybackSession, writeError: String?, login: () ->
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.inline)) {
                     if (problem == PlaybackError.LOGIN) Button(login) { Text("重新登录") }
                     Button(session::retry) { Text("重试") }
-                    if (problem == PlaybackError.OFFLINE) {
+                    if (problem == PlaybackError.OFFLINE && !home) {
                         Button(session::playOffline, enabled = session.offlineIds.isNotEmpty()) { Text("播放已离线视频") }
                     } else if (session.next) TextButton({ session.move(true) }) { Text("跳过", color = Color.White) }
                 }
-                if (problem == PlaybackError.OFFLINE && session.offlineIds.isEmpty()) {
+                if (problem == PlaybackError.OFFLINE && !home && session.offlineIds.isEmpty()) {
                     Text(if (session.checkingCopies) "正在检查离线视频" else "本库暂无已离线视频",
                         style = MaterialTheme.typography.bodySmall)
                 }

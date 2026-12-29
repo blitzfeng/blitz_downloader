@@ -24,7 +24,7 @@ internal class Transfer(
     private val authorized: () -> Boolean,
     private val onNetwork: () -> Unit = {},
     private val restricted: () -> Unit = {},
-    private val resolve: suspend () -> VideoLink,
+    private val resolve: suspend () -> StreamTarget,
 ) {
     val key = videoKey(scope, asset)
     val generation = cache.epoch
@@ -63,7 +63,7 @@ internal class Transfer(
 
     fun hit(count: Int) { traffic?.record(key, pass, prefetch, ByteSource.CACHE, count) }
 
-    fun stream(): VideoStream {
+    fun stream(): MediaStream {
         checkActive()
         if (!online()) throw StreamFailure(Problem.NETWORK)
         val link = try {
@@ -74,7 +74,11 @@ internal class Transfer(
             throw StreamFailure(Problem.NETWORK)
         }
         if (link.size != asset.size) throw StreamFailure(Problem.DAMAGED)
-        val group = StreamCalls(link)
+        if (link is HomeLink) return HomeStream(link, job) { count ->
+            onNetwork()
+            traffic?.record(key, pass, prefetch, ByteSource.MEDIA, count)
+        }
+        val group = StreamCalls(link as VideoLink)
         calls.set(group)
         checkActive()
         if (!online()) throw StreamFailure(Problem.NETWORK)
@@ -128,7 +132,7 @@ internal class SegmentReader(private val task: Transfer) : AutoCloseable {
     private var locked = false
     private var position = 0L
     private var end = 0L
-    private var upstream: VideoStream? = null
+    private var upstream: MediaStream? = null
     private var gapEnd = 0L
     private var used = 0
     private var cursor = 0

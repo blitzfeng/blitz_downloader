@@ -47,10 +47,12 @@ internal data class WatchSettings(
     val autoResume: Boolean = false,
     val offlineQuota: Long? = null,
     val cacheLimit: CacheLimit = CacheLimit.THREE,
+    val homeShorts: Boolean = false,
 )
 
 /** 只观察已落盘的偏好。写入使用单键事务，失败交给界面提示，保留上次确认的选择。 */
 internal class SettingsRepository(private val store: DataStore<Preferences>) {
+    private val shortKey = booleanPreferencesKey("home_shorts")
     private val layoutKey = stringPreferencesKey("layout")
     private val appearanceKey = stringPreferencesKey("appearance")
     private val portraitKey = booleanPreferencesKey("startup_portrait")
@@ -69,6 +71,7 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
 
     val settings: Flow<WatchSettings> = store.data.map { values ->
         WatchSettings(
+            homeShorts = values[shortKey] ?: false,
             layout = LayoutMode.entries.find { it.name == values[layoutKey] } ?: LayoutMode.AUTO,
             appearance = Appearance.entries.find { it.name == values[appearanceKey] } ?: Appearance.SYSTEM,
             startupPortrait = values[portraitKey],
@@ -88,6 +91,8 @@ internal class SettingsRepository(private val store: DataStore<Preferences>) {
             cacheLimit = CacheLimit.entries.find { it.name == values.asMap()[cacheKey] } ?: CacheLimit.THREE,
         )
     }.distinctUntilChanged()
+
+    suspend fun setHomeShorts(home: Boolean) { store.edit { it[shortKey] = home } }
 
     suspend fun setQuota(bytes: Long) {
         require(bytes > 0)

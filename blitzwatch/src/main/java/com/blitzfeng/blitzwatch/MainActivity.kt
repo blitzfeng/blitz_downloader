@@ -54,9 +54,10 @@ class MainActivity : ComponentActivity() {
             }
             val systemDark = isSystemInDarkTheme()
             val dark = settings.isDark(systemDark)
-            WatchSystemBars(dark || model.playback.active)
+            val playing = model.playback.active || model.nas.playback.active || model.nas.shorts.playback.active
+            WatchSystemBars(dark || playing)
             WatchTheme(dark) {
-                Surface(color = if (model.playback.active) androidx.compose.ui.graphics.Color.Black
+                Surface(color = if (playing) androidx.compose.ui.graphics.Color.Black
                     else MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
                     BoxWithConstraints(
                         Modifier.fillMaxSize().windowInsetsPadding(

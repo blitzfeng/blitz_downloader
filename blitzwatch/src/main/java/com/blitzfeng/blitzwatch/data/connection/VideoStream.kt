@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
 // 只有这个短期对象知道签名地址。播放器、异常链及媒体标识均不接触真实 URL。
-internal class VideoLink(client: OkHttpClient, private val url: HttpUrl, val size: Long) {
+internal class VideoLink(client: OkHttpClient, private val url: HttpUrl, override val size: Long) : StreamTarget {
     private val media = client.newBuilder()
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
         .callTimeout(0, TimeUnit.MILLISECONDS)
@@ -49,12 +49,12 @@ internal class StreamCalls(private val link: VideoLink) {
 
 internal class VideoStream(
     private val calls: StreamCalls, private val size: Long, private val onBytes: (Int, Boolean) -> Unit,
-) : AutoCloseable {
+) : MediaStream {
     private var call: Call? = null
     private var response: Response? = null
     private var remaining = 0L
 
-    fun open(start: Long, length: Long): Long = protectedRead {
+    override fun open(start: Long, length: Long): Long = protectedRead {
         if (start !in 0..size || length < -1 || call != null) throw StreamFailure(Problem.DAMAGED)
         remaining = if (length == -1L) size - start else minOf(length, size - start)
         if (remaining == 0L) return@protectedRead 0L
@@ -98,7 +98,7 @@ internal class VideoStream(
         remaining
     }
 
-    fun read(buffer: ByteArray, offset: Int, length: Int): Int = protectedRead {
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = protectedRead {
         if (length == 0) return@protectedRead 0
         if (remaining == 0L) return@protectedRead -1
         val body = response?.body ?: throw StreamFailure(Problem.NETWORK)

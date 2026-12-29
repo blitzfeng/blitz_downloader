@@ -79,6 +79,11 @@ internal data class MediaGap(val work: String, val type: String, val reason: Str
     val description get() = (if (type == "image") "图集 " else "视频 ") + work + " · " + reason +
         if (keepPrevious) "（保留云端旧版）" else ""
 }
+// 只记录需用户确认的缺件，不读取 VPS、不把 VPS 对象路径写入家庭恢复清单。
+internal fun VideoLink.homeGap(label: String, previous: Boolean): MediaGap =
+    MediaGap(label, "video", "本机已释放，不能从 VPS 自动复制到家庭 NAS，请先回存到手机", previous,
+        hash(json.toJson(listOf("vps-only", work, path, target, video.sha256))))
+
 internal data class Plan(val catalog: Catalog, val sources: Map<String,List<Source>>, val database: File?,
     val diagnostics: List<Diagnostic>, val review: List<String>, val gaps: List<MediaGap>,
     val cloudPaths: Map<String,List<String>> = emptyMap(), val tagsOnly: Boolean = false,
@@ -99,7 +104,8 @@ internal data class Plan(val catalog: Catalog, val sources: Map<String,List<Sour
 }
 
 internal class CloudSnapshot(private val app: BlitzApp, private val access: RecoveryMediaAccess = app.mediaRecovery.access,
-    private val target: String? = null, private val incremental: Boolean = false) {
+    private val target: String? = null, private val incremental: Boolean = false,
+    private val backupTarget: BackupTarget = BackupTarget.VPS) {
     internal var reused = 0
         private set
     private val images by lazy { access.list("Download/bDouyin/images").filterNot { it.directory }.groupBy {
@@ -282,6 +288,10 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
                 val selected = mutableListOf<Source>()
                 val released = if (type == "video") app.videoIndex.get(work)?.takeIf { it.released && it.path == main } else null
                 if (released != null) {
+                    if (backupTarget == BackupTarget.HOME) {
+                        gaps += released.homeGap(label, old != null)
+                        return@rows
+                    }
                     ensure(access.releasedVideoMissing(main), "仅云端视频原路径被占用或无法核对，请检查目录或回存")
                     ensure(target == released.target && old?.members?.singleOrNull()?.ref?.digest == released.video.ref.digest,
                         "仅云端视频与当前库不匹配，请先连接原备份库或回存")
@@ -321,7 +331,7 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
                         return@rows
                     }
                 } catch (e: Exception) {
-                    if (e is java.util.concurrent.CancellationException) throw e
+                    if (e is java.util.concurrent.CancellationException || e is com.blitz.core.nas.NasFailure) throw e
                     throw Problem("作品 $label · 第 " + (selected.size+1) + " 项：" +
                         ((e as? Problem)?.reason ?: "文件不可读，请检查目录授权"))
                 }

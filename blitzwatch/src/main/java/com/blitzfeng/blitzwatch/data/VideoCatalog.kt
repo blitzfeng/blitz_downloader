@@ -5,7 +5,8 @@ import com.blitz.core.cloud.Item
 import com.blitz.core.cloud.Label
 import com.blitz.core.cloud.PublicCommit
 
-internal data class VideoCandidate(val item: Item, val author: Label, val tags: List<Label>)
+internal data class VideoCandidate(val item: Item, val author: Label, val tags: List<Label>,
+    val albumCover: com.blitz.core.cloud.Member? = null)
 
 internal data class VideoCatalog(val commit: PublicCommit, val videos: List<VideoCandidate>)
 

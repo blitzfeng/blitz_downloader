@@ -67,6 +67,7 @@ internal data class Video(
     val collected: Boolean,
     val cloudOnly: Boolean,
     val available: Boolean = true,
+    val homeOrder: Int? = null,
 )
 
 @Entity(
@@ -110,8 +111,8 @@ internal data class WatchedVideo(val localId: String, val videoId: String)
     ],
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7),
-        AutoMigration(from = 7, to = 8)],
-    version = 8, exportSchema = true,
+        AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9)],
+    version = 9, exportSchema = true,
 )
 internal abstract class WatchDatabase : RoomDatabase() {
     abstract fun library(): LibraryDao

@@ -4,6 +4,7 @@ import com.blitzfeng.blitzwatch.data.PlayCount
 import com.blitzfeng.blitzwatch.data.WatchSettings
 import com.blitzfeng.blitzwatch.data.library.*
 import kotlin.random.Random
+import com.blitzfeng.blitzwatch.data.connection.homeSource
 
 internal const val OFFLINE_SOURCE = "已离线"
 
@@ -17,10 +18,17 @@ internal class Selection(
     val cold: Boolean = false,
     private val prepared: PlaylistStart? = null,
     private val offlineIds: List<String>? = null,
+    private val homeIds: List<String>? = null,
 ) {
     val resume get() = prepared?.resume ?: point?.takeUnless { jump || it.intent == PlayIntent.ENDED }
 
     suspend fun resolve(library: MediaLibraryRepository, settings: WatchSettings): PlaybackQueue? {
+        if (homeIds != null) {
+            if (!Access(revision, session).valid(library.state.value)) return null
+            if (point != null && !point.matches(library.film(revision, selected)?.asset)) return null
+            val source = revision.scope.homeSource ?: return null
+            return PlaybackQueue.start(homeIds, selected, settings.shuffle, settings.loop, source.title)
+        }
         if (offlineIds != null) {
             if (!Access(revision, session).valid(library.state.value)) return null
             return PlaybackQueue.start(offlineIds, selected, settings.shuffle, settings.loop, OFFLINE_SOURCE)

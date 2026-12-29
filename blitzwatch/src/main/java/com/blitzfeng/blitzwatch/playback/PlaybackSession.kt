@@ -49,7 +49,7 @@ internal class PlaybackSession(
     private val context: Context,
     private val owner: CoroutineScope,
     private val library: MediaLibraryRepository,
-    private val resolve: suspend (HomeRevision, Asset) -> VideoLink,
+    private val resolve: suspend (HomeRevision, Asset) -> StreamTarget,
     private val online: () -> Boolean,
     private val settings: () -> WatchSettings,
     val cache: PlaybackCache = PlaybackCache.get(context),
@@ -135,7 +135,7 @@ internal class PlaybackSession(
     private var load: Job? = null
     private var monitor: Job? = null
     private var transfer: Transfer? = null
-    private class Signature { @Volatile var link: VideoLink? = null }
+    private class Signature { @Volatile var link: StreamTarget? = null }
     private var signature = Signature()
     private var scheduler: Job? = null
     private var nextJob: Job? = null
@@ -230,7 +230,8 @@ internal class PlaybackSession(
                 val stable = foreground.value && playing && frame && !buffering && !ended && error == null &&
                     engine != null && engine.isPlaying && network != Route.NONE && !offlineOnly &&
                     cache.limit > 0 && (held != null || transfer?.generation == cache.epoch) && !limited
-                val id = if (stable) queue?.preview(settings().playCount) else null
+                val id = if (stable && request.revision.scope.homeSource == null &&
+                    request.revision.scope.shortLibraryId == null) queue?.preview(settings().playCount) else null
                 if (id == null || engine == null) {
                     if (buffering && transfer?.complete != true || !foreground.value || network == Route.NONE || !wantsPlay ||
                         ended || error != null || cache.limit == 0L || settings().playCount.times == null ||
@@ -765,7 +766,7 @@ internal class PlaybackSession(
         if (!frame) return failPlayback(PlaybackError.DECODE)
         direction = true
         if (!current.complete(source, settings().playCount)) return
-        if (current.ended) intent = PlayIntent.ENDED
+        if (current.ended || selection?.revision?.scope?.homeSource != null) intent = PlayIntent.ENDED
         checkpoint()
         watched = null
         periodic?.cancel()
@@ -820,7 +821,8 @@ internal class PlaybackSession(
             return skipUnavailable()
         }
         val wait = budget.backoff(problem) ?: return failPlayback(problem.playbackError())
-        if (problem == Problem.SIGN_EXPIRED) signature = Signature()
+        // 家庭链接每次打开都会重新取址，保留同一次点播的响应版本校验。
+        if (problem == Problem.SIGN_EXPIRED && signature.link !is HomeLink) signature = Signature()
         if (focus.waiting) {
             focus.reset()
             queue?.pause()

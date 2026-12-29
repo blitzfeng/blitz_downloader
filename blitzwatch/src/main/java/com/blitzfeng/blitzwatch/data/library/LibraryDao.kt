@@ -83,6 +83,21 @@ internal abstract class LibraryDao {
     )
     abstract suspend fun counts(id: String): Counts
 
+    @Query("""
+        SELECT v.videoId, v.title, v.authorKey AS folder, a.name AS groupTitle, v.downloadedAtMs AS modified,
+               c.path AS cover_path, c.sha256 AS cover_sha256, c.size AS cover_size,
+               b.path AS album_path, b.sha256 AS album_sha256, b.size AS album_size,
+               p.positionMs, p.updatedMs, p.intent
+        FROM videos v JOIN authors a USING(localId, authorKey)
+        JOIN media_assets m ON m.localId=v.localId AND m.videoId=v.videoId AND m.role='video'
+        LEFT JOIN media_assets c ON c.localId=v.localId AND c.videoId=v.videoId AND c.role='cover'
+        LEFT JOIN media_assets b ON b.localId=v.localId AND b.videoId=v.videoId AND b.role='album_cover'
+        LEFT JOIN playback_progress p ON p.localId=v.localId AND p.purpose='home/' || v.videoId
+            AND p.sha256=m.sha256 AND p.size=m.size
+        WHERE v.localId=:id AND v.available=1 AND v.homeOrder IS NOT NULL ORDER BY v.homeOrder
+    """)
+    abstract suspend fun homeRows(id: String): List<HomeRow>
+
     @Query("SELECT * FROM videos WHERE localId = :id")
     abstract suspend fun allVideos(id: String): List<Video>
     @Query("SELECT * FROM authors WHERE localId = :id")

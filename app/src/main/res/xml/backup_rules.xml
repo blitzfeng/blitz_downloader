@@ -7,8 +7,10 @@
 -->
 <full-backup-content>
     <exclude domain="sharedpref" path="blitz_openai_settings.xml" />
-        <exclude domain="sharedpref" path="cloud_queue.xml" />
-        <exclude domain="sharedpref" path="album_counts.xml" />
+    <exclude domain="sharedpref" path="cloud_queue.xml" />
+    <exclude domain="sharedpref" path="home_cloud_queue.xml" />
+    <exclude domain="sharedpref" path="cloud_backup_policy.xml" />
+    <exclude domain="sharedpref" path="album_counts.xml" />
     <!--
    <include domain="sharedpref" path="."/>
    <exclude domain="sharedpref" path="device.xml"/>

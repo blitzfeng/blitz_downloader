@@ -24,8 +24,155 @@ import org.junit.*
 import org.junit.Assert.*
 import java.io.File
 
+// 旧网盘用例明确选择 VPS，避免依赖设备上一次保存的策略。
+internal class BackupSelectionRule(private val selection: BackupTarget? = BackupTarget.VPS) : org.junit.rules.ExternalResource() {
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val prefs get() = context.getSharedPreferences("cloud_backup_policy", 0)
+    private var previous: String? = null
+
+    override fun before() {
+        check(context.packageName.endsWith(".recoveryvalidation"))
+        previous = prefs.getString("selectedTarget", null)
+        if (selection == null) prefs.edit().clear().commit() else BackupPolicy.select(context, selection)
+    }
+
+    override fun after() {
+        prefs.edit().putString("selectedTarget", previous).commit()
+    }
+}
+
+class BackupPolicyDeviceTest {
+    @get:Rule(order = 0) val selection: org.junit.rules.TestRule = BackupSelectionRule(null)
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<CloudActivity>()
+
+    @Test fun defaultHomeAndExplicitSelectionSurviveRecreationAndNotifications() {
+        val app = compose.activity.application as RecoveryValidationApp
+        val home = compose.onNodeWithText("家庭 NAS")
+        val vps = compose.onNodeWithText("VPS")
+        home.assertIsSelected()
+        vps.assertIsNotSelected()
+        compose.onNodeWithText("查看 VPS 配置").performScrollTo().performClick()
+        compose.onNodeWithText("配置东看看设备").assertExists()
+        home.assertIsSelected()
+        vps.performScrollTo().performClick()
+        compose.activityRule.scenario.recreate()
+        vps.assertIsSelected()
+        assertEquals(BackupTarget.VPS, BackupPolicy.selected(app))
+        compose.activityRule.scenario.onActivity {
+            // 保留 ActivityScenario 的入口标识，确保重建后仍能跟踪同一页面。
+            it.startActivity(android.content.Intent(it.intent)
+                .setFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra(BackupTarget.EXTRA, BackupTarget.HOME.name))
+        }
+        compose.waitUntil(10000) {
+            compose.onAllNodesWithText("家庭 NAS 配置").fetchSemanticsNodes().isNotEmpty()
+        }
+        vps.assertIsSelected()
+        assertEquals(BackupTarget.VPS, BackupPolicy.selected(app))
+        home.performScrollTo().performClick()
+        compose.activityRule.scenario.recreate()
+        home.assertIsSelected()
+        assertEquals(BackupTarget.HOME, BackupPolicy.selected(app))
+    }
+
+    @Test fun unconfiguredHomeDoesNotFallBackOrTriggerVpsTags() = runBlocking<Unit> {
+        val app = compose.activity.application as RecoveryValidationApp
+        val vps = CloudStore(app)
+        val home = CloudStore(app, BackupTarget.HOME)
+        CloudStore.transfer.lock()
+        try {
+            vps.save(Config(Account("https://example.invalid/dav/", "fixture", "synthetic"),
+                "saved", Scope(false, false, false), null, true, false, false))
+            val before = vps.prefs.all
+            val site = BackupPolicy.selected(app)
+            assertEquals(BackupTarget.HOME, site)
+            assertEquals(QuickBackup.SETUP, CloudStore(app, site).shortcut())
+            vps.onTagsChanged()
+            home.onTagsChanged()
+            assertEquals(before, vps.prefs.all)
+            assertFalse(home.prefs.contains("request"))
+            BackupPolicy.select(app, BackupTarget.VPS)
+            vps.onTagsChanged()
+            assertEquals((before["request"] as Long) + 1, vps.prefs.getLong("request", 0))
+            assertFalse(home.prefs.contains("request"))
+        } finally {
+            vps.save(null)
+            CloudStore.transfer.unlock()
+        }
+    }
+
+    @Test fun bothConfiguredOnlySelectedQueueChanges() = runBlocking<Unit> {
+        val app = compose.activity.application as RecoveryValidationApp
+        val vps = CloudStore(app)
+        val home = CloudStore(app, BackupTarget.HOME)
+        val site = "https://media.example.org:5245/"
+        CloudStore.transfer.lock()
+        try {
+            for (store in listOf(vps, home)) {
+                val url = if (store === home) site + "dav/" else "https://example.invalid/dav/"
+                store.save(Config(Account(url, "fixture", "synthetic"), "library",
+                    Scope(false, false, false), null, false, false, false))
+                store.prefs.edit().putLong("done", store.prefs.getLong("request", 0)).commit()
+            }
+            val vpsBefore = vps.prefs.all
+            val next = home.prefs.getLong("request", 0) + 1
+            assertEquals(QuickBackup.SETUP, home.shortcut())
+            assertEquals(QuickBackup.QUEUED, CloudStore(app, BackupPolicy.selected(app)).backupChanges(site))
+            assertEquals(next, home.prefs.getLong("request", 0))
+            assertEquals(vpsBefore, vps.prefs.all)
+            val homeBefore = home.prefs.all
+            BackupPolicy.select(app, BackupTarget.VPS)
+            assertEquals(QuickBackup.QUEUED, CloudStore(app, BackupPolicy.selected(app)).shortcut())
+            assertEquals((vpsBefore["request"] as Long) + 1, vps.prefs.getLong("request", 0))
+            assertEquals(homeBefore, home.prefs.all)
+        } finally {
+            home.save(null)
+            vps.save(null)
+            CloudStore.transfer.unlock()
+        }
+    }
+}
+
 class CloudPanelTest {
-    @get:Rule val compose = createAndroidComposeRule<CloudActivity>()
+    @get:Rule(order = 0) val selection: org.junit.rules.TestRule = BackupSelectionRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<CloudActivity>()
+
+    @Test fun homeSetupKeepsVpsFieldsAndBothQueuesSeparate() {
+        val app = compose.activity.application as RecoveryValidationApp
+        val stores = BackupTarget.entries.map { CloudStore(app, it) }
+        val before = stores.map { it.prefs.all }
+        fun field(label: String) = compose.onNode(hasSetTextAction() and hasText(label))
+        fun awaitEnabled(label: String) = compose.waitUntil(10000) {
+            compose.onAllNodes(hasText(label) and isEnabled()).fetchSemanticsNodes().size == 1
+        }
+        awaitEnabled("测试读写连接")
+        field("普通账号").performScrollTo().performTextReplacement("vps-draft")
+        compose.onNodeWithText("家庭 NAS").performScrollTo().performClick()
+        awaitEnabled("保存连接")
+        compose.onNodeWithText("测试读写连接").assertDoesNotExist()
+        compose.onNodeWithText("vps-draft").assertDoesNotExist()
+        field("HTTPS 站点根地址").performScrollTo().performTextReplacement("https://media.example.org:5245/")
+        compose.onNodeWithText("保存连接").performScrollTo().performClick()
+        awaitEnabled("只读测试家庭账号")
+        compose.onNodeWithText("WebDAV 目录 · https://media.example.org:5245/dav/").assertExists()
+        field("家庭备份账号").performScrollTo().performTextReplacement("dedicated-draft")
+        compose.onNodeWithText("全盘普通账号").performScrollTo().performClick()
+        compose.onNodeWithText("dedicated-draft").assertDoesNotExist()
+        compose.onNodeWithText("WebDAV 目录 · https://media.example.org:5245/dav/BlitzDownloader/").assertExists()
+        field("家庭备份账号").performScrollTo().performTextReplacement("home-draft")
+        compose.activityRule.scenario.recreate()
+        awaitEnabled("只读测试家庭账号")
+        compose.onNodeWithText("home-draft").assertDoesNotExist()
+        compose.onNodeWithText("清除连接配置").performScrollTo().performClick()
+        compose.onNodeWithText("确认清除").performScrollTo().performClick()
+        compose.waitUntil(10000) {
+            compose.onAllNodesWithText("家庭连接已清除").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("只读测试家庭账号").assertDoesNotExist()
+        compose.onNodeWithText("VPS").performScrollTo().performClick()
+        awaitEnabled("测试读写连接")
+        assertEquals(before, stores.map { it.prefs.all })
+    }
     @Test fun singleBackupActionTracksQueue() = runBlocking<Unit> {
         val app = compose.activity.application as RecoveryValidationApp
         val store = CloudStore(app)
@@ -74,7 +221,8 @@ class CloudPanelTest {
 }
 
 class CloudConnectionTest {
-    @get:Rule val compose = createAndroidComposeRule<CloudActivity>()
+    @get:Rule(order = 0) val selection: org.junit.rules.TestRule = BackupSelectionRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<CloudActivity>()
 
     @Test fun successfulTestPersistsOnlyCredentialsAndRefillsAfterReopen() {
         val app = compose.activity.application as RecoveryValidationApp
@@ -157,7 +305,8 @@ class CloudConnectionTest {
 }
 
 class CloudPreviewTest {
-    @get:Rule val compose = createAndroidComposeRule<CloudActivity>()
+    @get:Rule(order = 0) val selection: org.junit.rules.TestRule = BackupSelectionRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<CloudActivity>()
 
     @Test fun localRecoveryIdAndPrivateScopesCanBePreviewedBeforeKeyConfirmation() = runBlocking<Unit> {
         val app = compose.activity.application as RecoveryValidationApp
@@ -475,7 +624,8 @@ class CloudHistoryTest {
 }
 
 class CloudReleaseTest {
-    @get:Rule val compose = createAndroidComposeRule<CloudActivity>()
+    @get:Rule(order = 0) val selection: org.junit.rules.TestRule = BackupSelectionRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<CloudActivity>()
 
     @Test fun releasedBlankVideoSurvivesCumulativeTagsAndNewFullBackup() = runBlocking<Unit> {
         val app = compose.activity.application as RecoveryValidationApp
@@ -844,6 +994,7 @@ class CloudRestartTest {
 }
 
 class CloudDeviceTest {
+    @get:Rule(order = 0) val selection: org.junit.rules.TestRule = BackupSelectionRule()
     private val inst = InstrumentationRegistry.getInstrumentation()
     private val app = inst.targetContext.applicationContext as RecoveryValidationApp
     // 从合成版本另建旧格式网盘，旧版连 JPG 一起加密且完成标记没有 diagnosticImages。
@@ -1180,7 +1331,8 @@ class CloudReceiverTest {
 }
 
 class CloudShortcutTest {
-    @get:Rule val compose = createEmptyComposeRule()
+    @get:Rule(order = 0) val selection: org.junit.rules.TestRule = BackupSelectionRule()
+    @get:Rule(order = 1) val compose = createEmptyComposeRule()
 
     @Test fun manageBacksUpNewFilesAndShowsForegroundProgress() = runBlocking<Unit> {
         val instrument = InstrumentationRegistry.getInstrumentation()
@@ -1343,7 +1495,8 @@ class CloudShortcutTest {
 }
 
 class CloudQueueTest {
-    @get:Rule val compose = createAndroidComposeRule<CloudActivity>()
+    @get:Rule(order = 0) val selection: org.junit.rules.TestRule = BackupSelectionRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<CloudActivity>()
 
     @Test fun oldSchedulesAreRetiredOnceWithoutLosingProgress() = runBlocking<Unit> {
         val app = compose.activity.application as RecoveryValidationApp

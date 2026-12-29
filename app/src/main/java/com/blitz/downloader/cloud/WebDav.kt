@@ -35,14 +35,15 @@ private val strongETag = Regex("\"[!#-~]{1,512}\"")
 private fun Response.strongTag() = headers("ETag").singleOrNull()?.takeIf(strongETag::matches)
 
 internal class WebDav(account: Account, builder: OkHttpClient.Builder = OkHttpClient.Builder(),
-                      val guard: () -> Unit = {}, private val clock: () -> Long = System::nanoTime) {
+                      val guard: () -> Unit = {}, private val clock: () -> Long = System::nanoTime,
+                      registerPool: (ConnectionPool) -> ConnectionPool = { it }, private val home: Boolean = false) {
     private val root = account.root()
     private val auth = Credentials.basic(account.user, account.password, Charsets.UTF_8)
     private val http = builder.followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).readTimeout(90, TimeUnit.SECONDS).writeTimeout(90, TimeUnit.SECONDS).build()
     // 三个上传协程分用三个池，元数据和校验复用主池。只在首次使用时创建额外客户端。
     private val uploads = List(UPLOAD_WORKERS) { worker ->
-        lazy { if (worker == 0) http else http.newBuilder().connectionPool(ConnectionPool()).build() }
+        lazy { if (worker == 0) http else http.newBuilder().connectionPool(registerPool(ConnectionPool())).build() }
     }
     private val directories = ConcurrentHashMap<String,Lazy<Unit>>()
     private var status: ChecksumStatus? = null
@@ -176,12 +177,12 @@ internal class WebDav(account: Account, builder: OkHttpClient.Builder = OkHttpCl
 
     fun list(path: String, optional: Boolean = false): List<String> = list(path, optional, http)
 
-    fun inventory(path: String): List<DavChild> {
+    fun inventory(path: String, requireCollection: Boolean = false): List<DavChild> {
         val xml = """<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/>
             <D:getcontentlength/><D:getlastmodified/></D:prop></D:propfind>"""
         return request("PROPFIND",path,xml.toRequestBody("application/xml; charset=utf-8".toMediaType())) {
             ensure(it.code == 207,"网盘未返回完整的目录属性")
-            parseInventory(url(path),it.body!!.source().readByteStringAtMost(8388608))
+            parseInventory(url(path),it.body!!.source().readByteStringAtMost(8388608), requireCollection)
         }
     }
 
@@ -281,6 +282,7 @@ internal class WebDav(account: Account, builder: OkHttpClient.Builder = OkHttpCl
     // 仅发布队列可拆开上传与校验。PUT 总是带排他条件，成功后还需独立比对摘要。
     fun upload(path: String, digest: Digest, open: () -> InputStream, checkedMissing: Boolean = false,
                worker: Int = 0, tick: (Long) -> Unit = {}) {
+        if (home) ensure(path.startsWith("v1/"), "家庭备份仅允许写入已选根下的 v1 目录")
         ensure(digest.size in 1..LIMIT, "文件为空或超过 2 GiB")
         var dir = ""
         for (part in path.split('/').dropLast(1)) {
@@ -305,12 +307,26 @@ internal class WebDav(account: Account, builder: OkHttpClient.Builder = OkHttpCl
         },client = uploads[worker].value) {}
     }
 
+    // 只读确认所选目录已经存在。全盘模式始终从固定子目录开始，不枚举或创建其父目录。
+    fun checkHomeRoot() {
+        val mode = HomeBackupRoot.check(root.encodedPath)
+        val entries = inventory("", requireCollection = true)
+        val outside = setOf("blitzdownloader", "media", "cinema", "collections", "inbox", "documents", ".blitz")
+        ensure(entries.none { it.name.lowercase() in outside ||
+            it.name.equals("v1", true) && (it.name != "v1" || !it.directory) },
+            if (mode == HomeBackupRoot.DEDICATED) "账号可见全盘目录或 v1 目录异常，请核对账号类型和备份目录"
+            else "请检查全盘账号下的 /BlitzDownloader 目录和 v1 目录")
+    }
+
+    fun libraries() = list("v1", true).filter { safeId.matches(it) }
+
     fun probe(): List<String> {
+        ensure(!home, "家庭账号仅支持只读测试")
         list("")
         val bytes = "Blitz WebDAV v1\n".toByteArray()
         val digest = bytes.inputStream().transfer()
         val path = "blitz-probe-v1.txt"
         if (size(path) == null) put(path, digest, bytes::inputStream) else read(path, digest)
-        return list("v1", true).filter { safeId.matches(it) }
+        return libraries()
     }
 }

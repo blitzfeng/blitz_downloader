@@ -31,6 +31,8 @@ class PairingScreenTest {
     @get:Rule val compose = createAndroidComposeRule<CloudActivity>()
 
     @Test fun entranceAndReturn() {
+        if (BackupPolicy.selected(compose.activity) == BackupTarget.HOME)
+            compose.onNodeWithText("查看 VPS 配置").performScrollTo().performClick()
         compose.onNodeWithText("配置东看看设备").performScrollTo().performClick()
         compose.waitUntilExactlyOneExists(hasText("扫描设备二维码"), 5000)
         compose.onNodeWithText("取消并返回").performScrollTo().performClick()

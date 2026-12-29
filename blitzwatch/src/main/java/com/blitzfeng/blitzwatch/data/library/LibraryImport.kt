@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.blitz.core.cloud.PublicCommit
 import com.blitzfeng.blitzwatch.data.VideoCatalog
 import com.blitzfeng.blitzwatch.data.connection.LibraryScope
+import com.blitzfeng.blitzwatch.data.connection.shortLibraryId
 import com.blitzfeng.blitzwatch.data.connection.Problem
 import com.blitzfeng.blitzwatch.data.connection.fail
 import java.util.UUID
@@ -16,7 +17,7 @@ internal data class Baseline(val library: Library?, val actual: Counts?) {
     /** 相同版本必须指向同一份原始字节。即使本地需要修复，也不能接受身份冲突。 */
     fun needsCatalog(commit: PublicCommit): Boolean {
         val previous = library ?: return true
-        if (commit.libraryId != previous.scope.libraryId || commit.sequence < previous.sequence ||
+        if (commit.libraryId != (previous.scope.shortLibraryId ?: previous.scope.libraryId) || commit.sequence < previous.sequence ||
             (commit.sequence == previous.sequence) != (commit.versionId == previous.versionId)
         ) fail(Problem.REVISION)
         if (commit.sequence > previous.sequence) return true
@@ -45,8 +46,15 @@ internal data class Changes(
 // 网络和比较均在写事务外进行。失效作品保留原身份与最后一次资源，公开查询只包含有效作品。
 internal suspend fun LibraryDao.compare(scope: LibraryScope, base: Baseline, catalog: VideoCatalog): Changes {
     val marker = catalog.commit
-    if (scope.libraryId != marker.libraryId) fail(Problem.REVISION)
+    if ((scope.shortLibraryId ?: scope.libraryId) != marker.libraryId) fail(Problem.REVISION)
     if (!base.needsCatalog(marker)) return Changes(requireNotNull(base.library), 0)
+    return compare(scope, base, marker.sequence, marker.versionId, marker.catalog.sha256, marker.catalog.size, catalog.videos)
+}
+
+internal suspend fun LibraryDao.compare(
+    scope: LibraryScope, base: Baseline, sequence: Long, version: String, digest: String, bytes: Long,
+    candidates: List<com.blitzfeng.blitzwatch.data.VideoCandidate>, home: Boolean = false,
+): Changes {
     val id = base.library?.localId ?: UUID.randomUUID().toString()
     val authors = mutableMapOf<String, Author>()
     val tags = mutableMapOf<String, Tag>()
@@ -59,7 +67,8 @@ internal suspend fun LibraryDao.compare(scope: LibraryScope, base: Baseline, cat
     var added = 0
     var linkCount = 0
     var assetCount = 0
-    for ((item, author, labels) in catalog.videos) {
+    for ((ordinal, candidate) in candidates.withIndex()) {
+        val (item, author, labels, albumCover) = candidate
         currentCoroutineContext().ensureActive()
         authors.getOrPut(author.key) { Author(id, author.key, author.name) }
         for (label in labels.distinctBy { it.key }) {
@@ -71,20 +80,20 @@ internal suspend fun LibraryDao.compare(scope: LibraryScope, base: Baseline, cat
         val video = Video(
             id, item.id, item.authorKey, item.title, item.summary,
             item.downloadedAtMs, item.publishedAtSec, item.diggCount,
-            item.liked, item.collected, item.cloudOnly,
+            item.liked, item.collected, item.cloudOnly, homeOrder = ordinal.takeIf { home },
         )
         val before = oldVideos.remove(item.id)
         if (before != video) videos.add(video)
         if (before?.available != true && base.complete) added++
-        for (file in item.files()) {
+        for (file in item.files() + listOfNotNull(albumCover)) {
             val asset = Asset(id, item.id, file.role, file.path, file.sha256, file.size)
             assetCount++
             if (oldAssets.remove(item.id to file.role) != asset) assets.add(asset)
         }
     }
     oldVideos.values.filter { it.available }.mapTo(videos) { it.copy(available = false) }
-    val counts = Counts(catalog.videos.size, authors.size, tags.size, linkCount, assetCount)
-    val library = Library(id, scope, marker.sequence, marker.versionId, marker.catalog.sha256, marker.catalog.size, 0, counts)
+    val counts = Counts(candidates.size, authors.size, tags.size, linkCount, assetCount)
+    val library = Library(id, scope, sequence, version, digest, bytes, 0, counts)
     for (author in allAuthors(id)) authors.remove(author.authorKey, author)
     for (tag in allTags(id)) tags.remove(tag.tagKey, tag)
     return Changes(

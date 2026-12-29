@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,34 +19,99 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.dp
+import com.blitz.core.nas.NasSettings
 import com.blitz.downloader.BlitzApp
 import com.blitz.downloader.ui.theme.BlitzTheme
+import com.blitzfeng.core.designsystem.BlitzSpacing
+import com.blitzfeng.core.designsystem.SettingsRow
 import kotlinx.coroutines.*
 import java.io.File
 import java.text.DateFormat
 import java.util.Locale
 
 class CloudActivity : ComponentActivity() {
+    private var policy by mutableStateOf(BackupTarget.HOME)
+    // 从通知查看另一目标或管理旧账号时，不能隐式改变后续备份的去向。
+    private var viewing by mutableStateOf<BackupTarget?>(null)
+
+    private fun targetOf(name: String?) = BackupTarget.entries.find { it.name == name }
+
+    override fun onStart() {
+        super.onStart()
+        policy = BackupPolicy.selected(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        viewing = targetOf(intent.getStringExtra(BackupTarget.EXTRA))
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(BackupTarget.EXTRA, viewing?.name)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        policy = BackupPolicy.selected(this)
+        viewing = targetOf(if (state == null) intent.getStringExtra(BackupTarget.EXTRA) else state.getString(BackupTarget.EXTRA))
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             BlitzTheme {
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState())
-                        .padding(16.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        .padding(BlitzSpacing.content),verticalArrangement = Arrangement.spacedBy(BlitzSpacing.cardGap)) {
                         Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
                             Text("网盘备份与恢复",Modifier.weight(1f),style = MaterialTheme.typography.titleLarge)
                             TextButton(onClick = { finish() }) { Text("关闭") }
                         }
-                        com.blitzfeng.core.designsystem.SettingsRow("配置东看看设备", "扫码发送站点与视频库，需独立只读账号") {
-                            startActivity(Intent(this@CloudActivity, PairingActivity::class.java))
+                        Text("备份策略", style = MaterialTheme.typography.titleMedium)
+                        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+                            Column(Modifier.selectableGroup()) {
+                                for (item in listOf(BackupTarget.HOME, BackupTarget.VPS)) {
+                                    SettingsRow(item.title, if (item == BackupTarget.HOME)
+                                        "手动备份到家庭硬盘，保留手机原件"
+                                    else "备份到远程网盘，可按设置自动同步标签",
+                                        selected = policy == item) {
+                                        BackupPolicy.select(this@CloudActivity, item)
+                                        policy = item
+                                        viewing = null
+                                    }
+                                }
+                            }
                         }
-                        CloudPanel(application as BlitzApp) {
-                            val launch = packageManager.getLaunchIntentForPackage(packageName)!!
-                            startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-                            finishAffinity()
-                            android.os.Process.killProcess(android.os.Process.myPid())
+                        Hint("管理页快捷备份只使用所选目标。切换不会启动备份，已排队的任务仍使用原目标。")
+                        val target = viewing ?: policy
+                        val selected = target == policy
+                        val other = if (target == BackupTarget.HOME) BackupTarget.VPS else BackupTarget.HOME
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("${target.title} 配置", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            TextButton(onClick = { viewing = other.takeUnless { it == policy } }) {
+                                Text("查看 ${other.title} 配置")
+                            }
+                        }
+                        if (!selected) Hint("当前管理 ${target.title} 配置。如需向这里备份，请先在上方选中该目标。")
+                        // 切换目标时销毁上个表单及其前台请求，不复用密码、密钥或预览。
+                        key(target) {
+                            if (target == BackupTarget.VPS) {
+                                SettingsRow("配置东看看设备", "扫码发送站点与视频库，需独立只读账号") {
+                                    startActivity(Intent(this@CloudActivity, PairingActivity::class.java))
+                                }
+                                CloudPanel(application as BlitzApp, target, selected) {
+                                    val launch = packageManager.getLaunchIntentForPackage(packageName)!!
+                                    startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                                    finishAffinity()
+                                    android.os.Process.killProcess(android.os.Process.myPid())
+                                }
+                            } else {
+                                Hint("选用家庭 NAS 时不会向 VPS 自动同步标签。释放手机空间和恢复仍使用 VPS。")
+                                var site by remember { mutableStateOf<String?>(null) }
+                                NasSettings(onSiteChanged = { site = it })
+                                site?.let { root ->
+                                    key(root) { CloudPanel(application as BlitzApp, target, selected, root) {} }
+                                }
+                            }
                         }
                     }
                 }
@@ -176,15 +242,16 @@ private data class Preview(val text: String, val delta: Long, val head: String?,
     val gaps: List<MediaGap>, val canPublish: Boolean)
 
 @Composable
-private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
-    val store = remember { CloudStore(app) }
+private fun CloudPanel(app: BlitzApp, target: BackupTarget, selected: Boolean, site: String = "", restart: () -> Unit) {
+    val home = target == BackupTarget.HOME
+    val store = remember { CloudStore(app, target) }
     val requestNotifications = rememberBackupNotificationRequest()
     val prefs = store.prefs
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(true) }
     var checking by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    var address by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf(HomeBackupRoot.DEDICATED.address(site)) }
     var user by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var tagBackup by remember { mutableStateOf(false) }
@@ -202,9 +269,8 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
     var library by remember { mutableStateOf("") }
     var saved by remember { mutableStateOf(prefs.contains("generation")) }
     var remembered by remember { mutableStateOf(false) }
-    var activeAttachments by remember { mutableStateOf(false) }
-    var activeDatabase by remember { mutableStateOf(false) }
-    var activeAccount by remember { mutableStateOf<Account?>(null) }
+    var activeConfig by remember { mutableStateOf<Config?>(null) }
+    var readTask by remember { mutableStateOf<Job?>(null) }
     var filledPassword by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var action by remember { mutableStateOf(store.action()) }
@@ -213,17 +279,34 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
         busy = true
         message = ""
         scope.launch {
-            try { block() } catch (e: Exception) { message = e.display() } finally { busy = false }
+            try {
+                block()
+            } catch (e: CancellationException) {
+                message = "已取消"
+                throw e
+            } catch (e: Exception) {
+                message = e.display()
+            } finally {
+                busy = false
+            }
         }
+    }
+    fun readJob(block: suspend () -> Unit) = runJob {
+        if (home) readTask = currentCoroutineContext().job
+        try { block() } finally { readTask = null }
     }
     LaunchedEffect(Unit) {
         try {
             val (config, connection) = withContext(Dispatchers.IO) { store.config() to store.testedAccount() }
-            activeAccount = config?.account
-            activeAttachments = config?.scope?.attachments == true
-            activeDatabase = config?.scope?.database == true
+            activeConfig = config
+            if (home && config != null && !HomeBackupRoot.matches(site, config.account.address) && action == BackupAction.PAUSE) {
+                withContext(Dispatchers.IO) { store.pause("家庭站点已更改或清除，已暂停") }
+            }
             remembered = connection != null
-            (connection ?: activeAccount)?.let {
+            val savedAccount = listOfNotNull(connection, config?.account).firstOrNull {
+                !home || HomeBackupRoot.matches(site, it.address)
+            }
+            savedAccount?.let {
                 if (config != null && config.account.destination() == it.destination()) library = config.library
                 it.root()
                 storageAccount = it
@@ -232,7 +315,7 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
                 password = it.password
                 filledPassword = true
             }
-            if (config != null && (connection == null || connection.destination() == config.account.destination())) {
+            if (config != null && savedAccount?.destination() == config.account.destination()) {
                 tagBackup = config.tagBackup
                 wifi = config.wifi
                 charging = config.charging
@@ -279,34 +362,41 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
             delay(500)
         }
     }
-    val active = activeAccount
+    val config = activeConfig
+    val active = config?.account
     val usingActive = active != null && active.address == address.trim() &&
         active.user == user.trim() && active.password == password
-    Text(if (saved) status else "云备份已关闭")
+    // 只有暂停可以忽略表单变化。不得用旧账号、库或旧网络限制发起家庭任务。
+    val matches = !home || (usingActive && config.library == library &&
+        config.wifi == wifi && config.charging == charging && config.scope == Scope(database, attachments, summary) &&
+        (!config.scope.needsRecoveryKey || config.recovery == key?.export()))
+    Text(if (saved) status else if (home) "家庭备份已关闭" else "云备份已关闭")
     if (saved) {
-        if (activeAttachments) Hint("当前备份包含 AI 诊断附件。新版本的诊断图片可由有权限的网盘账号直接读取，历史密文保持不变。")
+        if (config?.scope?.attachments == true) Hint("当前备份包含 AI 诊断附件。新版本的诊断图片可由有权限的网盘账号直接读取，历史密文保持不变。")
         Hint("立即备份只上传新增和变更的文件。要核对已备份的原件，请使用完整性检查。")
-        if (!usingActive) Hint("下方连接与当前备份配置不同。后台任务和立即备份仍使用原配置，确认开始备份后才会切换。")
-        TextButton(enabled = !busy,onClick = {
+        if (home && !HomeBackupRoot.matches(site, active?.address)) Hint("家庭站点已更改或清除。请恢复原站点，或测试新账号并重新确认备份。")
+        else if (!matches) Hint("下方账号、备份库或设置有变化。请先预览并确认家庭备份，正在运行的任务可先暂停。")
+        else if (!usingActive) Hint("下方连接与当前备份配置不同。后台任务和立即备份仍使用原配置，确认开始备份后才会切换。")
+        TextButton(enabled = !busy && ((selected && matches) || action == BackupAction.PAUSE),onClick = {
             val expected = action
             if (expected != BackupAction.PAUSE) requestNotifications()
             runJob { action = withContext(Dispatchers.IO) { store.perform(expected) } }
         }) { Text(action.label) }
-        if (activeDatabase) {
+        if (!home && config?.scope?.database == true) {
             Hint("同日标签修改使用加密增量。跨日首次同步会更新一次整库。下方按钮只更新整库和标签，新媒体请用立即备份。")
-            TextButton(enabled = !busy && action == BackupAction.START && prefs.contains("head"),onClick = {
+            TextButton(enabled = selected && !busy && action == BackupAction.START && prefs.contains("head"),onClick = {
                 requestNotifications()
                 runJob { withContext(Dispatchers.IO) { store.backupDatabase() }; action = store.action() }
             }) { Text("备份完整数据库") }
         }
-        IntegrityPanel(store, !busy && action != BackupAction.PAUSE, lastSuccess) { checking = it; busy = it }
-        RetentionPanel(store, !busy && action != BackupAction.PAUSE && prefs.contains("head"), lastSuccess) {
+        IntegrityPanel(store, !busy && matches && action != BackupAction.PAUSE, lastSuccess) { checking = it; busy = it }
+        if (!home) RetentionPanel(store, !busy && action != BackupAction.PAUSE && prefs.contains("head"), lastSuccess) {
             checking = it
             busy = it
         }
     }
     var space by remember(storageAccount, library) { mutableStateOf<DiskSpace?>(null) }
-    storageAccount?.let { connection ->
+    storageAccount?.takeUnless { home }?.let { connection ->
         var loading by remember(connection, library) { mutableStateOf(true) }
         LaunchedEffect(connection, library, storageRefresh, lastSuccess) {
             loading = true
@@ -320,42 +410,19 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
         }
         StoragePanel(space, loading) { storageRefresh++ }
     }
-    var cacheSize by remember { mutableStateOf(0L) }
-    var limit by remember { mutableStateOf(VideoCache.limit(app)) }
-    var chooseLimit by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { cacheSize = withContext(Dispatchers.IO) { VideoCache.size(app) } }
-    Text("视频播放缓存 · ${size(cacheSize)}",style = MaterialTheme.typography.titleMedium)
-    Row {
-        Box {
-            TextButton(enabled = !busy,onClick = { chooseLimit = true }) { Text("上限 $limit MiB") }
-            DropdownMenu(expanded = chooseLimit,onDismissRequest = { chooseLimit = false }) {
-                VideoCache.limits.forEach { value ->
-                    DropdownMenuItem(text = { Text("$value MiB") },onClick = {
-                        chooseLimit = false
-                        runJob {
-                            cacheSize = withContext(Dispatchers.IO) { VideoCache.resize(app,value); VideoCache.size(app) }
-                            limit = value
-                        }
-                    })
-                }
-            }
-        }
-        TextButton(enabled = !busy,onClick = {
-            runJob {
-                cacheSize = withContext(Dispatchers.IO) { VideoCache.clear(app); VideoCache.size(app) }
-            }
-        }) { Text("清空播放缓存") }
-    }
+    if (!home) VideoCachePanel(app, busy, ::runJob)
     if (saved || remembered) {
         TextButton(enabled = !busy,onClick = {
             runJob {
                 withContext(Dispatchers.IO) { store.save(null) }
                 saved = false
                 remembered = false
-                activeAccount = null
+                activeConfig = null
                 storageAccount = null
                 tested = null
-                address = ""
+                if (!home) address = ""
+                library = ""
+                libraries = emptyList()
                 user = ""
                 password = ""
                 filledPassword = false
@@ -370,8 +437,41 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
             }
         }) { Text(if (saved) "关闭并清除本机授权" else "清除已保存的连接") }
     }
-    Hint("预览和恢复期间请保留此页面。确认开始备份后可切到后台或锁屏，上传进度可回到这里查看。")
-    Hint("普通账号的 WebDAV 根目录，例如 https://example.org/dav/。测试会读取目录，并写入或校验一个不含个人内容的小文件。")
+    if (home) {
+        if (address.isEmpty()) {
+            Hint("请先保存家庭站点，再测试备份账号。")
+            return
+        }
+        Text("家庭账号类型", style = MaterialTheme.typography.titleMedium)
+        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+            Column(Modifier.selectableGroup()) {
+                HomeBackupRoot.entries.forEach { mode ->
+                    val root = mode.address(site)
+                    SettingsRow(mode.title, mode.hint, enabled = !busy, selected = address == root) {
+                        if (address == root) return@SettingsRow
+                        address = root
+                        tested = null
+                        storageAccount = null
+                        library = ""
+                        libraries = emptyList()
+                        user = ""
+                        password = ""
+                        filledPassword = false
+                        key = null
+                        database = false
+                        attachments = false
+                        summary = false
+                        message = "账号类型已更改，请重新填写并测试。确认备份前，原任务仍使用已保存的配置。"
+                    }
+                }
+            }
+        }
+        Hint("请使用非管理员账号。只读测试会检查备份目录，无法验证写入权限。确认后仅向 /BlitzDownloader/v1/ 发布，回读校验可能产生大量流量。")
+        Choice("仅 Wi-Fi", !busy, wifi) { wifi = it }
+    } else {
+        Hint("预览和恢复期间请保留此页面。确认开始备份后可切到后台或锁屏，上传进度可回到这里查看。")
+        Hint("普通账号的 WebDAV 根目录，例如 https://example.org/dav/。测试会读取目录，并写入或校验一个不含个人内容的小文件。")
+    }
     Hint(if (filledPassword && tested == null) "已回填上次保存的连接。请重新测试以查看备份库。"
         else "测试成功后，地址、账号和密码会加密保存在本机。测试不会启动备份。")
     @Composable fun field(label: String, value: String, secret: Boolean = false, change: (String) -> Unit) {
@@ -388,17 +488,18 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
             keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text),
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None)
     }
-    field("HTTPS WebDAV 地址",address) { address = it }
-    field("普通账号",user) { user = it }
+    if (home) Text("WebDAV 目录 · $address", style = MaterialTheme.typography.bodyMedium)
+    else field("HTTPS WebDAV 地址",address) { address = it }
+    field(if (home) "家庭备份账号" else "普通账号",user) { user = it }
     field("密码",password,true) { password = it }
     Button(enabled = !busy,onClick = {
         tested = null
         storageAccount = null
-        runJob {
+        readJob {
             ensure(address.isNotBlank() && user.isNotBlank(), "请填写 WebDAV 地址和普通账号")
             ensure(password.isNotEmpty(), "请填写密码。更改地址或账号后需重新输入密码")
             val account = Account(address.trim(),user.trim(),password)
-            libraries = store.testAndRemember(account)
+            libraries = store.testAndRemember(account, home && wifi)
             remembered = true
             if (active != null && account.destination() != active.destination()) {
                 key = null
@@ -414,17 +515,22 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
             filledPassword = true
             message = "连接成功，已加密保存到本机。" + if (libraries.isEmpty()) "未发现备份库" else "请选择备份库"
         }
-    }) { Text("测试读写连接") }
+    }) { Text(if (home) "只读测试家庭账号" else "测试读写连接") }
     if (message.isNotBlank()) Text(message)
     if (busy && !checking) LinearProgressIndicator(Modifier.fillMaxWidth())
+    readTask?.let { job ->
+        TextButton(onClick = { job.cancel() }) { Text(if (tested == null) "取消账号测试" else "取消预览") }
+    }
     val account = tested
     if (account != null) {
         libraries.forEach { lib ->
             TextButton(enabled = !busy,onClick = { library = lib }) { Text((if (lib == library) "✓ " else "") + lib) }
         }
         key(account,library) {
-            val pub = remember { Publication(app.cloudClient(account) {},library) }
-            if (libraries.isNotEmpty()) RestorePanel(app,pub,busy,{ busy = it },restart)
+            if (!home && libraries.isNotEmpty()) {
+                val pub = remember { Publication(app.cloudClient(account) {},library) }
+                RestorePanel(app,pub,busy,{ busy = it },restart)
+            }
             Text("备份范围",style = MaterialTheme.typography.titleLarge)
             Hint("原始媒体、封面和网页索引由有权限的网盘账号直接读取。本机删除不清理云端。文件级续传，未完成文件重传，单文件上限 2 GiB。回读核验会消耗下行流量。")
             Choice("加密数据库（含全库历史）",!busy,database) { database = it }
@@ -439,28 +545,31 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
                 else secret?.let { Hint("当前密钥编号 " + it.keyId) }
                 KeyPicker(true) { key = it }
             }
-            Choice("修改标签后自动增量备份",!busy,tagBackup) { tagBackup = it }
-            Hint("自动同步已备份作品的标签。勾选数据库后每天最多自动备份一次整库，同日其余修改使用加密增量。AI 批量分析页退出时合并一次。新媒体请手动备份。")
-            Choice("仅 Wi-Fi",!busy,wifi) { wifi = it }
+            if (!home) {
+                Choice("修改标签后自动增量备份",selected && !busy,tagBackup) { tagBackup = it }
+                Hint("自动同步已备份作品的标签。勾选数据库后每天最多自动备份一次整库，同日其余修改使用加密增量。AI 批量分析页退出时合并一次。新媒体请手动备份。")
+                Choice("仅 Wi-Fi",!busy,wifi) { wifi = it }
+            }
             Choice("仅充电",!busy,charging) { charging = it }
             var preview by remember(selection,tagBackup,wifi,charging) { mutableStateOf<Preview?>(null) }
             var allowGaps by remember(preview) { mutableStateOf(false) }
             var accepted by remember(preview,secret) { mutableStateOf(false) }
             Button(enabled = !busy,onClick = {
-                runJob {
+                readJob {
                     preview = null
                     accepted = false
                     allowGaps = false
-                    val context = currentCoroutineContext()
                     preview = withContext(Dispatchers.IO) {
                         val dir = File(store.root,"preview-" + id()).apply { mkdirs() }
                         try {
-                            val history = pub.history(latestOnly = true)
+                            val history = store.withDav(account, wifi) { dav ->
+                                Publication(dav, library).history(latestOnly = true)
+                            }
                             history.writable()
-                            val plan = CloudSnapshot(app,target = hash(account.destination()+library)).scan(dir,library,selection,history.latest?.catalog,
+                            val plan = CloudSnapshot(app, target = target.destination(account,library), backupTarget = target).scan(dir,library,selection,history.latest?.catalog,
                                 scanning = { n,total ->
                                     if (n % 50 == 0) scope.launch { message = "正在核对作品 $n/$total…" }
-                                }) { context.ensureActive() }
+                                }) { ensureActive() }
                             val previous = (history.latest?.catalog?.items.orEmpty().flatMap { it.files() }.map { it.ref } +
                                 history.latest?.commit?.diagnosticImages.orEmpty()).map { it.sha256 to it.path.substringAfterLast('.') }.toSet()
                             val delta = plan.bytes - plan.unique.filter {
@@ -498,25 +607,58 @@ private fun CloudPanel(app: BlitzApp, restart: () -> Unit) {
                     if (expanded) Hint(p.review.joinToString())
                 }
                 if (needsKey) Hint("尚未确认恢复密钥。请在上方导入或回读密钥后再开始备份。")
-                Choice("已核对范围和图集，确认其他发布设备已停止",!busy && !needsKey,accepted) { accepted = it }
-                Button(enabled = !busy && !needsKey && accepted && p.canPublish && (p.gaps.isEmpty() || allowGaps),onClick = {
+                val consent = when {
+                    !home -> "已核对范围和图集，确认其他发布设备已停止"
+                    address == HomeBackupRoot.FULL_DISK.address(site) ->
+                        "确认使用全盘普通账号的 /BlitzDownloader/v1/，已核对范围和图集，其他发布设备已停止"
+                    else -> "确认账号根映射到 /BlitzDownloader，已核对范围和图集，其他发布设备已停止"
+                }
+                Choice(consent,!busy && !needsKey,accepted) { accepted = it }
+                Button(enabled = selected && !busy && !needsKey && accepted && p.canPublish && (p.gaps.isEmpty() || allowGaps),onClick = {
                     runJob {
-                        withContext(Dispatchers.IO) {
-                            store.save(Config(account,library,selection,secret?.export(),tagBackup,wifi,charging,
-                                approvedGaps = p.gaps.map { it.signature }.toSet()),p.head)
-                        }
+                        val next = Config(account,library,selection,secret?.export(),!home && tagBackup,wifi,charging,
+                            approvedGaps = p.gaps.map { it.signature }.toSet())
+                        withContext(Dispatchers.IO) { store.save(next, p.head) }
                         requestNotifications()
                         saved = true
                         action = store.action()
-                        activeAccount = account
-                        activeAttachments = selection.attachments
-                        activeDatabase = selection.database
+                        activeConfig = next
                         remembered = false
                         preview = null
                         message = "已保存并安排备份，进度见页首"
                     }
-                }) { Text("确认并开始备份") }
+                }) { Text(if (home) "确认并开始家庭备份" else "确认并开始备份") }
             }
         }
+    }
+}
+
+@Composable
+private fun VideoCachePanel(app: BlitzApp, busy: Boolean, runJob: (suspend () -> Unit) -> Unit) {
+    var cacheSize by remember { mutableStateOf(0L) }
+    var limit by remember { mutableStateOf(VideoCache.limit(app)) }
+    var chooseLimit by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { cacheSize = withContext(Dispatchers.IO) { VideoCache.size(app) } }
+    Text("视频播放缓存 · ${Formatter.formatFileSize(app,cacheSize)}",style = MaterialTheme.typography.titleMedium)
+    Row {
+        Box {
+            TextButton(enabled = !busy,onClick = { chooseLimit = true }) { Text("上限 $limit MiB") }
+            DropdownMenu(expanded = chooseLimit,onDismissRequest = { chooseLimit = false }) {
+                VideoCache.limits.forEach { value ->
+                    DropdownMenuItem(text = { Text("$value MiB") },onClick = {
+                        chooseLimit = false
+                        runJob {
+                            cacheSize = withContext(Dispatchers.IO) { VideoCache.resize(app,value); VideoCache.size(app) }
+                            limit = value
+                        }
+                    })
+                }
+            }
+        }
+        TextButton(enabled = !busy,onClick = {
+            runJob {
+                cacheSize = withContext(Dispatchers.IO) { VideoCache.clear(app); VideoCache.size(app) }
+            }
+        }) { Text("清空播放缓存") }
     }
 }

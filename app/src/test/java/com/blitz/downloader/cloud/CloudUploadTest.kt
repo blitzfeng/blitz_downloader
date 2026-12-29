@@ -6,6 +6,7 @@ import kotlinx.coroutines.*
 import okhttp3.Connection
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.*
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
@@ -100,7 +101,8 @@ class CloudUploadTest {
         }
     }
 
-    private fun withServer(configure: OkHttpClient.Builder.() -> Unit = {}, test: suspend (WebDav) -> Unit) {
+    private fun withServer(configure: OkHttpClient.Builder.() -> Unit = {}, home: HomeBackupRoot? = null,
+                           test: suspend (WebDav) -> Unit) {
         val cert = HeldCertificate.Builder().addSubjectAlternativeName(TEST_LOOPBACK).build()
         val server = HandshakeCertificates.Builder().heldCertificate(cert).build()
         val client = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
@@ -109,12 +111,13 @@ class CloudUploadTest {
             s.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest) = respond(request)
             }
-            val account = Account(s.startDav(),"fixture","synthetic")
+            val address = s.startDav()
+            val account = Account(home?.address(address.removeSuffix("dav/")) ?: address,"fixture","synthetic")
             val builder = OkHttpClient.Builder().sslSocketFactory(client.sslSocketFactory(),client.trustManager)
             builder.configure()
             runBlocking {
                 withTimeout(30000) {
-                    test(WebDav(account,builder,guard = { if (paused.get()) throw CancellationException() }))
+                    test(WebDav(account,builder,guard = { if (paused.get()) throw CancellationException() }, home = home != null))
                 }
             }
         }
@@ -124,6 +127,157 @@ class CloudUploadTest {
                                 report: (PublishProgress) -> Unit = {}) =
         Publication(dav,"demo").publish(plan,scope,null,History(emptyList(),emptyList()),temp.root,
             journal = journal,progress = report)
+
+    @Test fun dedicatedHomeDiscoveryRejectsFullDiskAndUnconfirmedCollection() {
+        val requests = mutableListOf<String>()
+        var child = ""
+        fun folder(path: String) = """
+            <D:response><D:href>/dav/$path</D:href><D:propstat>
+            <D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>
+            <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>"""
+        withServer({
+            addInterceptor { chain ->
+                val r = chain.request()
+                val path = r.url.encodedPath
+                requests += r.method + " " + path
+                if (path != "/dav/") return@addInterceptor chain.proceed(r)
+                val entries = if (child == "missing") "" else folder("") + child
+                okhttp3.Response.Builder().request(r).code(207).message("Multi-Status")
+                    .protocol(Protocol.HTTP_1_1)
+                    .body("""<D:multistatus xmlns:D="DAV:">$entries</D:multistatus>""".toResponseBody()).build()
+            }
+        }) { dav ->
+            fun discover(): List<String> {
+                dav.checkHomeRoot()
+                return BackupTarget.HOME.discover(dav)
+            }
+            assertTrue(discover().isEmpty())
+            child = folder("v1/")
+            files["v1/demo"] = ByteArray(0)
+            assertEquals(listOf("demo"), discover())
+            for (folder in listOf(folder("BlitzDownloader/"),folder("Media/"),folder("V1/"),"missing")) {
+                child = folder
+                assertThrows(Problem::class.java) { discover() }
+            }
+            assertEquals(2, requests.count { it == "PROPFIND /dav/v1" })
+            assertTrue(requests.all { it == "PROPFIND /dav/" || it == "PROPFIND /dav/v1" })
+            assertTrue(puts.isEmpty())
+        }
+    }
+
+    @Test fun fullDiskChecksExistingFolderAndNeverWritesToTheDriveRoot() {
+        val root = "/dav/BlitzDownloader/"
+        val requests = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String>>()
+        var missing = true
+        offline = true
+        withServer({
+            addInterceptor { chain ->
+                val r = chain.request()
+                val path = r.url.encodedPath
+                requests.add(r.method to path)
+                if (path != root) return@addInterceptor chain.proceed(r)
+                val body = """<D:multistatus xmlns:D="DAV:"><D:response><D:href>$root</D:href>
+                    <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>
+                    <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"""
+                okhttp3.Response.Builder().request(r).code(if (missing) 404 else 207).message("Fixture")
+                    .protocol(Protocol.HTTP_1_1).body(body.toResponseBody()).build()
+            }
+        }, home = HomeBackupRoot.FULL_DISK) { dav ->
+            assertThrows(Problem::class.java) { dav.checkHomeRoot() }
+            assertEquals(listOf("PROPFIND" to root), requests.toList())
+            missing = false
+            dav.checkHomeRoot()
+            assertTrue(BackupTarget.HOME.discover(dav).isEmpty())
+            assertTrue(requests.all { it.first == "PROPFIND" })
+            assertThrows(Problem::class.java) { dav.probe() }
+            val pub = Publication(dav, "demo")
+            val commit = pub.publish(plan(1), scope, null, pub.history(), temp.root)
+            assertEquals(commit, pub.history().latest!!.commit)
+            assertTrue(puts.any { it.startsWith("BlitzDownloader/v1/demo/commits/") })
+            assertTrue(requests.all { (_, path) -> path.startsWith(root) })
+            assertTrue(requests.filter { it.first in setOf("PUT", "MKCOL") }.all { (_, path) ->
+                path == root + "v1" || path.startsWith(root + "v1/")
+            })
+        }
+    }
+
+    @Test fun homeCancellationWithoutChecksumResumesByReadbackAndRechecksUnknownCommit() {
+        offline = true
+        val local = plan(1)
+        val originals = local.unique.map { it.open().use { stream -> stream.transfer() } }
+        val values = mutableMapOf<String,String>()
+        val vps = mutableMapOf("head" to "vps-only")
+        val log = journal(values)
+        val writes = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val reads = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        withServer({
+            addInterceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                when (req.method) {
+                    "PUT" -> {
+                        assertEquals("*", req.header("If-None-Match"))
+                        assertTrue(path.startsWith("/dav/v1/demo/"))
+                        writes.add(path)
+                    }
+                    "GET" -> reads.add(path)
+                    "MKCOL" -> assertTrue(path == "/dav/v1" || path == "/dav/v1/demo" || path.startsWith("/dav/v1/demo/"))
+                    else -> assertTrue(req.method in setOf("HEAD","PROPFIND"))
+                }
+                chain.proceed(req)
+            }
+        }) { dav ->
+            val failure = runCatching {
+                publish(dav,local,log) { if (it.files >= 1) paused.set(true) }
+            }.exceptionOrNull()
+            assertTrue(failure is CancellationException)
+            assertTrue(writes.isNotEmpty())
+            assertFalse(files.keys.any { "/commits/" in it })
+            paused.set(false)
+            val pub = Publication(dav,"demo")
+            val marker = pub.publish(local,scope,null,pub.history(),temp.root,journal = journal(values))
+            assertEquals(writes.size, writes.distinct().size)
+            assertTrue(writes.last().endsWith("/commits/" + marker.name))
+            assertTrue(reads.containsAll(writes))
+            val writeCount = writes.size
+            pub.verifyInterruptedCommit(marker.versionId)
+            val media = base + local.unique.first().member.path
+            files.getValue(media)[0] = 0
+            assertThrows(Problem::class.java) { pub.verifyInterruptedCommit(marker.versionId) }
+            files.remove(media)
+            assertThrows(Problem::class.java) { pub.verifyInterruptedCommit(marker.versionId) }
+            assertEquals(writeCount, writes.size)
+            assertEquals(originals,local.unique.map { it.open().use { stream -> stream.transfer() } })
+            assertTrue(local.unique.all { journal(vps).media(it.member) == null })
+            assertEquals(mapOf("head" to "vps-only"),vps)
+        }
+    }
+
+    @Test fun homeCorruptReadbackCannotPublishAndRetryLeavesConflictingObjectUntouched() {
+        offline = true
+        val local = plan(1)
+        val member = local.unique.single().member
+        val media = base + member.path
+        val damaged = ByteArray(member.size.toInt())
+        val first = AtomicBoolean(true)
+        withServer({
+            addInterceptor { chain ->
+                val request = chain.request()
+                if (request.method == "GET" && request.url.encodedPath.endsWith(media) && first.getAndSet(false))
+                    files[media] = damaged
+                chain.proceed(request)
+            }
+        }) { dav ->
+            assertTrue(runCatching { publish(dav,local) }.exceptionOrNull() is Problem)
+            val pub = Publication(dav,"demo")
+            assertNull(pub.history().latest)
+            val commit = pub.publish(local,scope,null,pub.history(),temp.root)
+            val saved = pub.loadVersion(commit).catalog.items.single().members.single()
+            assertNotEquals(member.path,saved.path)
+            assertArrayEquals(damaged,files.getValue(media))
+            assertEquals(member.ref.digest,files.getValue(base + saved.path).inputStream().transfer())
+        }
+    }
 
     @Test fun productionReaderRejectsCoercedFieldsAndBrokenPrivateScope() {
         withServer { dav ->

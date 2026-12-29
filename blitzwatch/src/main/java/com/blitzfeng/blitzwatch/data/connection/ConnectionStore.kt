@@ -33,6 +33,14 @@ internal class KeystoreConnectionStore(
     private val file get() = File(context.noBackupFilesDir, name)
     private val alias get() = "com.blitzfeng.blitzwatch.$name.v$VERSION"
 
+    fun clear() {
+        val keys = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+        if (keys.containsAlias(alias)) keys.deleteEntry(alias)
+        for (record in listOf(file, File(context.noBackupFilesDir, "$name.new"))) {
+            check(!record.exists() || record.delete())
+        }
+    }
+
     private fun key(create: Boolean): SecretKey {
         val keys = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (keys.getKey(alias, null) as? SecretKey)?.let { return it }

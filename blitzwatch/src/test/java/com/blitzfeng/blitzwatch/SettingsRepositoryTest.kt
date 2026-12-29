@@ -179,6 +179,20 @@ class SettingsRepositoryTest {
         assertEquals(WatchSettings(appearance = Appearance.LIGHT), repository.settings.first())
     }
 
+    @Test fun shortSourceDefaultsToVpsAndPersistsAcrossRestarts() {
+        withStore {
+            val repo = SettingsRepository(it)
+            assertEquals(false, repo.settings.first().homeShorts)
+            repo.setHomeShorts(true)
+        }
+        withStore {
+            val repo = SettingsRepository(it)
+            assertEquals(true, repo.settings.first().homeShorts)
+            repo.setHomeShorts(false)
+        }
+        withStore { assertEquals(false, SettingsRepository(it).settings.first().homeShorts) }
+    }
+
     @Test fun homeOrderSurvivesColdStartAndUnknownValuesKeepDisplaySettings() {
         withStore {
             SettingsRepository(it).setLayout(LayoutMode.CAR)

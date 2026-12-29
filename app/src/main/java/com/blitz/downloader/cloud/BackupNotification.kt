@@ -22,10 +22,11 @@ internal fun PublishProgress.transferPercent(total: Long): Int? {
     return ((bytes + pending).toDouble() / total * 100).toInt().coerceIn(0, 99)
 }
 
-internal class BackupNotification(private val context: Context) {
+internal class BackupNotification(private val context: Context, private val target: BackupTarget = BackupTarget.VPS) {
     private val manager = context.getSystemService(NotificationManager::class.java)
-    private val open = PendingIntent.getActivity(context, ID,
-        Intent(context, CloudActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    private val open = PendingIntent.getActivity(context, target.notificationId,
+        Intent(context, CloudActivity::class.java).putExtra(BackupTarget.EXTRA, target.name)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     private var lastPhase = ""
     private var lastUpdate = 0L
@@ -35,8 +36,8 @@ internal class BackupNotification(private val context: Context) {
             manager.createNotificationChannel(NotificationChannel(CHANNEL, "云备份", NotificationManager.IMPORTANCE_LOW))
         }
         val first = build("正在核对备份历史", "点按查看进度或暂停", null)
-        return if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(ID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            else ForegroundInfo(ID, first)
+        return if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(target.notificationId, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            else ForegroundInfo(target.notificationId, first)
     }
 
     fun scan(done: Int, count: Int, now: Long) {
@@ -67,7 +68,7 @@ internal class BackupNotification(private val context: Context) {
     private fun build(stage: String, detail: String, percent: Int?): Notification =
         NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_cloud_backup)
-            .setContentTitle("网盘备份 · $stage")
+            .setContentTitle(if (target == BackupTarget.HOME) "家庭 NAS 备份 · $stage" else "网盘备份 · $stage")
             .setContentText(detail)
             .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
             .setProgress(100, percent ?: 0, percent == null)
@@ -84,7 +85,7 @@ internal class BackupNotification(private val context: Context) {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         try {
-            manager.notify(ID, notification)
+            manager.notify(target.notificationId, notification)
         } catch (_: SecurityException) {
             // 用户可以在任务运行中撤销通知权限，传输继续。
         }

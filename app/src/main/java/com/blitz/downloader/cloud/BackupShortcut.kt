@@ -42,32 +42,37 @@ internal fun BackupShortcut() {
     val requestNotifications = rememberBackupNotificationRequest()
     var submitting by remember { mutableStateOf(false) }
     fun message(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
-    fun openBackup() = context.startActivity(Intent(context, CloudActivity::class.java))
+    fun openBackup(target: BackupTarget) = context.startActivity(
+        Intent(context, CloudActivity::class.java).putExtra(BackupTarget.EXTRA, target.name)
+    )
 
     IconButton(enabled = !submitting, onClick = {
         if (submitting) return@IconButton
+        val target = BackupPolicy.selected(context)
         submitting = true
         scope.launch(Dispatchers.Main.immediate) {
             val result = try {
                 withContext(Dispatchers.IO) {
-                    CloudStore(context.applicationContext as BlitzApp).backupChanges()
+                    CloudStore(context.applicationContext as BlitzApp, target).shortcut()
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                message("无法启动备份，请检查网盘备份设置")
+                message("无法启动 ${target.title} 备份，请检查连接与授权")
+                openBackup(target)
                 return@launch
             } finally {
                 submitting = false
             }
             when (result) {
                 QuickBackup.SETUP -> {
-                    message("请先设置网盘并确认备份范围")
-                    openBackup()
+                    message("请先设置 ${target.title} 连接并确认备份范围")
+                    openBackup(target)
                 }
-                QuickBackup.BUSY -> openBackup()
+                QuickBackup.BUSY -> openBackup(target)
                 QuickBackup.QUEUED, QuickBackup.RESUMED -> {
-                    message(if (result == QuickBackup.RESUMED) "已继续网盘备份" else "已安排增量备份")
+                    message(if (result == QuickBackup.RESUMED) "已继续 ${target.title} 备份"
+                        else "已安排 ${target.title} 增量备份")
                     requestNotifications()
                 }
             }

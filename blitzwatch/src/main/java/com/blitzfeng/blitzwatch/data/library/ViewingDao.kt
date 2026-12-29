@@ -125,6 +125,10 @@ internal suspend fun WatchDatabase.saveViewing(point: PlaybackPoint, round: Roun
         })
     }
     save(point)
+    // 家庭视频独立保留逐条进度。只写断点，不为每个视频复制整份队列。
+    if (library().video(id, point.videoId)?.homeOrder != null) {
+        dao.write(point.copy(purpose = "home/${point.videoId}"))
+    }
     round.origin?.let { origin ->
         val lists = playlists()
         val row = lists.find(id, origin.playlistId)

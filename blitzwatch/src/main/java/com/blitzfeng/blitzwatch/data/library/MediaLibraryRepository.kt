@@ -5,6 +5,12 @@ import com.blitzfeng.blitzwatch.data.connection.ConnectionFailure
 import com.blitzfeng.blitzwatch.data.connection.LibraryRequest
 import com.blitzfeng.blitzwatch.data.connection.LibraryScope
 import com.blitzfeng.blitzwatch.data.connection.Problem
+import com.blitzfeng.blitzwatch.data.connection.HomeIndex
+import com.blitzfeng.blitzwatch.data.connection.homeSource
+import com.blitzfeng.blitzwatch.data.connection.shortLibraryId
+import com.blitzfeng.blitzwatch.data.VideoCatalog
+import com.blitz.core.cloud.PublicCommit
+import com.blitzfeng.blitzwatch.data.connection.fail
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +46,8 @@ internal class MediaLibraryRepository(
     private val current = MutableStateFlow(LibraryState())
     val state = current.asStateFlow()
     var sync: SyncCoordinator? = null
+    var loadHome: (suspend (LibraryScope) -> HomeIndex)? = null
+    var loadShort: (suspend (LibraryScope, (PublicCommit) -> Boolean) -> VideoCatalog?)? = null
     fun syncDao() = database().sync()
     val viewing = ViewingStore(database) { current.value }
     fun playlists(revision: HomeRevision, session: Long) =
@@ -108,7 +116,8 @@ internal class MediaLibraryRepository(
                 val base = db.library().baseline(scope)
                 if (generation != request) return@launch
                 val local = base.library?.takeIf { base.complete }
-                val check = !startup || checkOnStart()
+                // 首次选择的家庭库可能在导入前被打断。没有完整快照时仍需完成首次加载。
+                val check = !startup || (scope.shortLibraryId != null && local == null) || checkOnStart()
                 if (generation != request) return@launch
                 current.value = LibraryState(
                     scope, local?.counts?.videos, local?.successMs, checking = check,
@@ -118,10 +127,27 @@ internal class MediaLibraryRepository(
                 )
                 if (!check) return@launch
                 val (applied, added) = withContext(Dispatchers.IO) {
-                    val access = begin(scope)
-                    val catalog = access.load(base::needsCatalog)
+                    if (scope.homeSource != null) {
+                        val edition = requireNotNull(loadHome)(scope)
+                        val last = base.library
+                        val same = last?.versionId == edition.version
+                        if (same && last?.sha256 != edition.digest) fail(Problem.REVISION)
+                        val sequence = (last?.sequence ?: 0L) + if (same) 0 else 1
+                        val delta = if (same && base.complete) Changes(requireNotNull(last), 0)
+                            else db.library().compare(scope, base, sequence, edition.version, edition.digest,
+                                edition.size, edition.videos, home = true)
+                        if (request != generation) fail(Problem.UNLOCK)
+                        return@withContext db.commit(base, delta) to delta.added
+                    }
+                    val access = if (scope.shortLibraryId == null) begin(scope) else null
+                    val catalog = if (access != null) access.load(base::needsCatalog)
+                        else requireNotNull(loadShort)(scope, base::needsCatalog)
                     val delta = if (catalog != null) db.library().compare(scope, base, catalog)
                         else Changes(requireNotNull(local), 0)
+                    if (access == null) {
+                        if (request != generation) fail(Problem.UNLOCK)
+                        return@withContext db.commit(base, delta) to delta.added
+                    }
                     var result: Library? = null
                     access.commitIfCurrent { result = db.commit(base, delta) }
                     requireNotNull(result) to delta.added

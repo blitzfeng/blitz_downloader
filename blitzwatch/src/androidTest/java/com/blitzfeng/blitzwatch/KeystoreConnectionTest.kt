@@ -30,6 +30,27 @@ internal class KeystoreConnectionTest {
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias) }
     }
 
+    @Test fun clearHomeLoginDropsPendingFileAndKeyWithoutErasingOtherStore() {
+        val home = KeystoreConnectionStore(context, "$name-home")
+        val saved = SavedConnection(Session(parseSite("https://home.invalid/"), 12, UUID.randomUUID().toString()), "home")
+        try {
+            store.write(saved)
+            home.write(saved)
+            val previous = File(context.noBackupFilesDir, "$name-home")
+            val partial = File(context.noBackupFilesDir, "$name-home.new")
+            previous.copyTo(partial, overwrite = true)
+            home.clear()
+            home.clear()
+            assertNull(home.read())
+            assertFalse(partial.exists())
+            assertFalse(KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .containsAlias("com.blitzfeng.blitzwatch.$name-home.v1"))
+            assertEquals(saved.scope, store.read()?.scope)
+        } finally {
+            home.clear()
+        }
+    }
+
     @Test fun authenticatedRestoreRandomIvNoPlaintextAndFailedWritePreservesOldRecord() {
         val token = UUID.randomUUID().toString()
         val session = Session(parseSite("https://local.invalid/offline/site/"), 987654, token)

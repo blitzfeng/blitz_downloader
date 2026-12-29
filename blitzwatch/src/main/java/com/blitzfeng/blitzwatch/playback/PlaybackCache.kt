@@ -9,6 +9,8 @@ import androidx.media3.datasource.cache.CacheEvictor
 import androidx.media3.datasource.cache.CacheSpan
 import androidx.media3.datasource.cache.SimpleCache
 import com.blitzfeng.blitzwatch.data.connection.LibraryScope
+import com.blitzfeng.blitzwatch.data.connection.homeSource
+import com.blitzfeng.blitzwatch.data.connection.shortLibraryId
 import com.blitzfeng.blitzwatch.data.library.Asset
 import okio.ByteString.Companion.encodeUtf8
 import java.io.File
@@ -28,7 +30,8 @@ internal fun reserve(car: Boolean) = if (car) 10 * GB else 5 * GB
 internal fun videoKey(scope: LibraryScope, asset: Asset): String {
     require(asset.role == "video" && asset.size > 0)
     val identity = listOf(scope.site, scope.accountId, scope.libraryId, asset.role, asset.sha256, asset.size)
-    return identity.joinToString("\u0000").encodeUtf8().sha256().hex()
+    val partition = if (scope.homeSource == null && scope.shortLibraryId == null) identity else identity + asset.videoId
+    return partition.joinToString("\u0000").encodeUtf8().sha256().hex()
 }
 
 internal data class Space(val used: Long?, val pending: Long, val available: Long?, val limit: Long)

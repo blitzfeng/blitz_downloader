@@ -15,6 +15,8 @@ import com.blitz.downloader.config.AppSettings
 import com.blitz.downloader.BlitzApp
 import com.blitz.downloader.activity.BatchTagReviewActivity
 import com.blitz.downloader.cloud.CloudStore
+import com.blitz.downloader.cloud.BackupPolicy
+import com.blitz.downloader.cloud.BackupTarget
 import com.blitz.downloader.data.db.*
 import com.blitz.downloader.llm.TagCandidate
 import com.blitz.downloader.viewmodel.BatchTagReviewViewModel
@@ -236,8 +238,10 @@ class BatchTagReviewIntegrationTest {
         val app = BlitzApp.instance
         check(app.packageName.endsWith(".recoveryvalidation"))
         val store = CloudStore(app)
+        val previous = BackupPolicy.selected(app)
         CloudStore.transfer.lock()
         try {
+            BackupPolicy.select(app, BackupTarget.VPS)
             store.save(null)
             store.prefs.edit().putString("generation", "review-test")
                 .putBoolean("tagBackup", true).putBoolean("paused", false).commit()
@@ -245,6 +249,7 @@ class BatchTagReviewIntegrationTest {
         } finally {
             scenario?.close()
             store.save(null)
+            BackupPolicy.select(app, previous)
             CloudStore.transfer.unlock()
         }
     }

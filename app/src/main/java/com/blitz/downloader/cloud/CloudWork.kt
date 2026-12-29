@@ -7,6 +7,8 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import androidx.work.*
+import com.blitz.core.nas.NasFailure
+import com.blitz.core.nas.NasTransport
 import com.blitz.downloader.BlitzApp
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -22,18 +24,19 @@ internal fun canTransfer(wifiOnly: Boolean, chargingOnly: Boolean, wifi: Boolean
     (!wifiOnly || wifi) && (!chargingOnly || charging)
 
 internal fun retryable(e: Exception, attempts: Int) = attempts < 4 && e is IOException && e !is Problem &&
-    e !is SSLException && e.message?.contains("ENOSPC") != true
+    e !is SSLException && e !is NasFailure && e.message?.contains("ENOSPC") != true
 
 internal class Config(val account: Account, val library: String, val scope: Scope, val recovery: String?,
     @com.google.gson.annotations.SerializedName("auto") val tagBackup: Boolean,
     val wifi: Boolean, val charging: Boolean, val generation: String = id(),
     // 旧版加密配置未包含此字段，按未授权跳过处理。
     val approvedGaps: Set<String>? = null) {
-    val destination get() = hash(account.destination() + library)
+    val destination get() = BackupTarget.VPS.destination(account, library)
 }
 
 internal fun Throwable.display(): String = when (this) {
     is Problem -> reason
+    is NasFailure -> message ?: "家庭连接已中断，请检查家庭站点后重试"
     is SSLException -> "HTTPS 证书或安全连接失败"
     is SecurityException -> "请重新授予存储权限"
     is android.database.sqlite.SQLiteFullException -> "本机空间不足"
@@ -47,14 +50,14 @@ internal enum class BackupAction(val label: String) {
 
 internal enum class QuickBackup { SETUP, QUEUED, RESUMED, BUSY }
 
-internal class CloudStore(val app: BlitzApp) {
-    val prefs = app.getSharedPreferences("cloud_queue",0)
-    val root = File(app.noBackupFilesDir.canonicalFile,"cloud").apply { mkdirs() }
+internal class CloudStore(val app: BlitzApp, val target: BackupTarget = BackupTarget.VPS) {
+    val prefs = app.getSharedPreferences(target.queue,0)
+    val root = File(app.noBackupFilesDir.canonicalFile,target.directory).apply { mkdirs() }
     private val file = AtomicFile(File(root,"account"))
     // 仅用于回填表单。后台任务只读取用户确认过的完整配置。
     private val connection = AtomicFile(File(root,"tested-account"))
     private fun key(): SecretKey {
-        val alias = "blitz.cloud.v1"
+        val alias = target.alias
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         return store.getKey(alias,null) as? SecretKey ?: KeyGenerator.getInstance("AES","AndroidKeyStore").run {
             init(KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -87,8 +90,8 @@ internal class CloudStore(val app: BlitzApp) {
 
     fun testedAccount(): Account? = synchronized(lock) { readSecret(connection,Account::class.java) }
 
-    suspend fun testAndRemember(account: Account): List<String> = withContext(Dispatchers.IO) {
-        val libraries = app.cloudClient(account) { ensureActive() }.probe()
+    suspend fun testAndRemember(account: Account, wifiOnly: Boolean = false): List<String> = withContext(Dispatchers.IO) {
+        val libraries = withDav(account, wifiOnly) { target.discover(it) }
         ensureActive()
         try {
             synchronized(lock) { writeSecret(connection,account) }
@@ -101,7 +104,7 @@ internal class CloudStore(val app: BlitzApp) {
     // 旧版的快捷增量和自动增量都使用 manual=false。仅对曾开启自动备份且
     // 无法确认来源的待执行请求暂停一次，保留版本、校验记录和账号配置。
     fun migrateTagBackups() = synchronized(lock) {
-        if (!prefs.contains("auto")) return@synchronized
+        if (target != BackupTarget.VPS || !prefs.contains("auto")) return@synchronized
         val work = WorkManager.getInstance(app)
         work.cancelUniqueWork("cloud-period")
         val pending = prefs.getLong("request",0) > prefs.getLong("done",0)
@@ -113,7 +116,7 @@ internal class CloudStore(val app: BlitzApp) {
                 .putBoolean("paused",true).putString("state","旧版待执行的增量备份已暂停，点击备份按钮继续")
         }
         edit.apply()
-        if (stop) work.cancelUniqueWork("cloud-publish")
+        if (stop) work.cancelUniqueWork(target.work)
     }
 
     fun save(config: Config?, head: String? = null) = synchronized(lock) {
@@ -128,14 +131,17 @@ internal class CloudStore(val app: BlitzApp) {
             writeSecret(file,config)
             connection.delete()
             val edit = prefs.edit()
-            if (prefs.getString("destination",null) != config.destination) edit.clear()
-            check(edit.putString("destination",config.destination).putString("generation",config.generation)
+            val destination = target.destination(config.account, config.library)
+            if (prefs.getString("destination",null) != destination) edit.clear()
+            check(edit.putString("destination",destination).putString("generation",config.generation)
                 .putString("head",head).putBoolean("tagBackup",config.tagBackup).putBoolean("paused",false)
                 .putBoolean("charging",config.charging).putBoolean("wifi",config.wifi).commit())
             enqueue()
         }
-        app.videoIndex.history.progress.value = HistoryProgress()
-        app.videoIndex.revision.value++
+        if (target == BackupTarget.VPS) {
+            app.videoIndex.history.progress.value = HistoryProgress()
+            app.videoIndex.revision.value++
+        }
     }
 
     fun action() = synchronized(lock) {
@@ -154,19 +160,28 @@ internal class CloudStore(val app: BlitzApp) {
         action()
     }
 
+    suspend fun shortcut(): QuickBackup {
+        if (action() == BackupAction.PAUSE) return QuickBackup.BUSY
+        val site = if (target == BackupTarget.HOME && prefs.contains("generation"))
+            NasTransport.get(app).savedSite() else null
+        return backupChanges(site)
+    }
+
     // 检查和入队必须原子执行。管理页只会启动或继续，不会把已在执行的备份暂停。
-    fun backupChanges(): QuickBackup = synchronized(lock) {
-        if (!prefs.contains("generation")) return QuickBackup.SETUP
+    fun backupChanges(site: String? = null): QuickBackup = synchronized(lock) {
+        val generation = prefs.getString("generation", null) ?: return QuickBackup.SETUP
+        if (!BackupPolicy.ready(target, config(), generation, prefs.getString("destination", null), site))
+            return QuickBackup.SETUP
         val action = action()
         if (action == BackupAction.PAUSE) return QuickBackup.BUSY
         enqueue(Trigger.SHORTCUT)
         if (action == BackupAction.RESUME) QuickBackup.RESUMED else QuickBackup.QUEUED
     }
 
-    fun pause() = synchronized(lock) {
-        prefs.edit().putBoolean("paused",true).putString("state","已暂停")
+    fun pause(reason: String = "已暂停") = synchronized(lock) {
+        prefs.edit().putBoolean("paused",true).putString("state",reason)
             .putLong("epoch",prefs.getLong("epoch",0)+1).commit()
-        WorkManager.getInstance(app).cancelUniqueWork("cloud-publish")
+        WorkManager.getInstance(app).cancelUniqueWork(target.work)
         Unit
     }
 
@@ -183,7 +198,8 @@ internal class CloudStore(val app: BlitzApp) {
 
     private fun enqueue(trigger: Trigger) = synchronized(lock) {
         val generation = prefs.getString("generation",null) ?: return
-        if (trigger == Trigger.TAG_EDIT && (!prefs.getBoolean("tagBackup",false) || prefs.getBoolean("paused",true))) return
+        if (trigger == Trigger.TAG_EDIT && !BackupPolicy.allowsTags(BackupPolicy.selected(app), target,
+                prefs.getBoolean("tagBackup", false), prefs.getBoolean("paused", true))) return
         val current = prefs.getLong("request",0)
         val pending = current > prefs.getLong("done",0)
         val continuing = prefs.getBoolean("paused",false) && pending
@@ -201,11 +217,11 @@ internal class CloudStore(val app: BlitzApp) {
         }
         edit.commit()
         val request = OneTimeWorkRequestBuilder<PublishWorker>()
-            .setInputData(workDataOf("generation" to generation,"epoch" to prefs.getLong("epoch",0)))
+            .setInputData(workDataOf(BackupTarget.EXTRA to target.name,"generation" to generation,"epoch" to prefs.getLong("epoch",0)))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED)
                 .setRequiresCharging(prefs.getBoolean("charging",false)).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build()
-        WorkManager.getInstance(app).enqueueUniqueWork("cloud-publish",ExistingWorkPolicy.APPEND_OR_REPLACE,request)
+        WorkManager.getInstance(app).enqueueUniqueWork(target.work,ExistingWorkPolicy.APPEND_OR_REPLACE,request)
         Unit
     }
 
@@ -217,7 +233,8 @@ internal class CloudStore(val app: BlitzApp) {
 
 class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
     private val app = applicationContext as BlitzApp
-    private val store = CloudStore(app)
+    private val target = requireNotNull(BackupTarget.fromWork(inputData.getString(BackupTarget.EXTRA)))
+    private val store = CloudStore(app, target)
     private val prefs = store.prefs
     private val generation = inputData.getString("generation")
     private val epoch = inputData.getLong("epoch",0)
@@ -229,7 +246,7 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
         if (sync) check(edit.commit()) else edit.apply()
     }
 
-    private val notification by lazy { BackupNotification(app) }
+    private val notification by lazy { BackupNotification(app, target) }
 
     override suspend fun getForegroundInfo(): ForegroundInfo = notification.foreground()
 
@@ -244,7 +261,9 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
             val dir = File(store.root,"staging")
             try {
                 val config = checkNotNull(store.config())
+                val destination = target.destination(config.account, config.library)
                 if (config.generation != generation) return@withLock Result.success()
+                ensure(destination == prefs.getString("destination", null), "备份目标已变化，请重新确认配置")
                 val cm = app.getSystemService(ConnectivityManager::class.java)
                 val battery = app.getSystemService(BatteryManager::class.java)
                 val checked = java.util.concurrent.atomic.AtomicLong()
@@ -254,9 +273,12 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                     val prior = checked.get()
                     if (now - prior < 500 && prior != 0L) return
                     if (!checked.compareAndSet(prior,now)) return
-                    if (!canTransfer(config.wifi,config.charging,
-                            cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true,
-                            battery.isCharging)) throw Waiting()
+                    val wifi = if (target == BackupTarget.HOME) {
+                        val confirmed = !config.wifi || NasTransport.get(app).isWifi()
+                        ensure(confirmed, "无法确认实际承载网络为 Wi-Fi，请连接 Wi-Fi 后继续")
+                        confirmed
+                    } else cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                    if (!canTransfer(config.wifi,config.charging,wifi,battery.isCharging)) throw Waiting()
                 }
                 guard()
                 setForeground(getForegroundInfo())
@@ -264,117 +286,123 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                 check(dir.mkdirs())
                 update(prefs.edit().putString("state","正在核对备份历史").remove("checksumMode"))
                 val journal = TransferJournal(prefs) { update(it,sync = true) }
-                val dav = app.cloudClient(config.account,::guard)
-                dav.onChecksumStatus = { status ->
-                    val reason = status.reason
-                    val edit = prefs.edit().putLong("checksumTime",System.currentTimeMillis())
-                        .putString("checksumMode",if (reason == null) "server" else "readback")
-                        .putInt("checksumDelay",status.retrySeconds)
-                    if (reason != null) edit.putString("checksumFailure",reason)
-                        .putLong("checksumFailureTime",System.currentTimeMillis())
-                    update(edit)
-                }
-                val pub = Publication(dav,config.library)
-                val history = pub.history(latestOnly = true)
-                history.writable()
-                val head = history.latest?.commit
-                if (head != null && head.versionId == prefs.getString("version",null) &&
-                    head.parentVersionId == prefs.getString("head",null)) {
-                    // 完成标记已上传但进程在保存成功时间前中断。
-                    val completed = journal.clearPrivate().putString("head",head.versionId).putLong("success",head.completedAt)
-                    prefs.getString("pending",null)?.let { completed.putString("fingerprint",it) }
-                    if (request == prefs.getLong("publishing",-1)) {
-                        update(completed.putLong("done",request).putBoolean("manual",false)
-                            .putString("state","备份完成" + prefs.getString("skipped","").orEmpty()),true)
-                        app.checkVideoHistory()
-                        return@withLock Result.success()
+                store.withDav(config.account, config.wifi, ::guard) { dav ->
+                    dav.onChecksumStatus = { status ->
+                        val reason = status.reason
+                        val edit = prefs.edit().putLong("checksumTime",System.currentTimeMillis())
+                            .putString("checksumMode",if (reason == null) "server" else "readback")
+                            .putInt("checksumDelay",status.retrySeconds)
+                        if (reason != null) edit.putString("checksumFailure",reason)
+                            .putLong("checksumFailureTime",System.currentTimeMillis())
+                        update(edit)
                     }
-                    update(completed,true)
-                }
-                ensure(head?.versionId == prefs.getString("head",null),"远端版本已变化，请重新测试并确认接管")
-                var last = 0L
-                val scanner = CloudSnapshot(app,target = config.destination,incremental = incremental)
-                val parent = history.latest?.catalog
-                if (tagsOnly && parent == null) {
-                    update(prefs.edit().putLong("done",request).putString("state","暂无已备份作品，请先手动备份"),true)
-                    return@withLock Result.success()
-                }
-                val key = config.recovery?.let(RecoveryKey::parse)
-                val forceDatabase = tagsOnly && prefs.getLong("databaseRequest",0) > prefs.getLong("done",0)
-                val plan = if (tagsOnly) {
-                    update(prefs.edit().putString("state","正在整理已备份作品的标签"))
-                    val old = requireNotNull(history.latest)
-                    val input = if (!forceDatabase && config.scope.database && old.commit.useTagDelta(System.currentTimeMillis()))
-                        pub.tagInput(old,requireNotNull(key),dir) else null
-                    scanner.tags(dir,old.catalog,config.scope,input,::guard)
-                } else scanner.scan(dir,config.library,config.scope,parent,
-                    scanning = { n,total ->
-                        val now = android.os.SystemClock.elapsedRealtime()
-                        if (n == 1 || now-last > 400 || n == total) {
-                            update(prefs.edit().putString("state","扫描本机作品 $n/$total"))
-                            notification.scan(n, total, now)
-                            last = now
+                    val pub = Publication(dav,config.library)
+                    val history = pub.history(latestOnly = true)
+                    history.writable()
+                    val head = history.latest?.commit
+                    if (head != null && head.versionId == prefs.getString("version",null) &&
+                        head.parentVersionId == prefs.getString("head",null)) {
+                        // 完成标记已上传但进程在保存成功时间前中断。
+                        if (target == BackupTarget.HOME) pub.verifyInterruptedCommit(head.versionId)
+                        val completed = journal.clearPrivate().putString("head",head.versionId).putLong("success",head.completedAt)
+                        prefs.getString("pending",null)?.let { completed.putString("fingerprint",it) }
+                        if (request == prefs.getLong("publishing",-1)) {
+                            update(completed.putLong("done",request).putBoolean("manual",false)
+                                .putString("state","备份完成" + prefs.getString("skipped","").orEmpty()),true)
+                            if (target == BackupTarget.VPS) app.checkVideoHistory()
+                            return@withDav Result.success()
                         }
-                    },guard = ::guard)
-                val approved = config.approvedGaps.orEmpty()
-                plan.requireApproved(approved)
-                val skipped = if (plan.gaps.isEmpty()) "" else "，跳过 ${plan.gaps.size} 部缺件作品，可补齐后重试"
-                val mode = when {
-                    plan.tagBase != null -> "delta:" + json.toJson(plan.tagBase)
-                    tagsOnly && plan.database != null -> "database:" + head?.versionId
-                    tagsOnly -> "tags:"
-                    else -> ""
-                }
-                val fingerprint = hash(mode + json.toJson(plan.catalog.copy(versionId = "pending")) +
-                    json.toJson(config.scope) + json.toJson(plan.gaps) + plan.database?.digest()?.sha256 +
-                    json.toJson(plan.sources.mapValues { it.value.map(Source::original) }) + json.toJson(plan.cloudPaths) +
-                    json.toJson(plan.diagnostics.map { listOf(it.uuid,it.work,it.name,it.digest.sha256) }) +
-                    config.generation + key?.keyId)
-                val sameCatalog = parent != null && parent == plan.catalog.copy(versionId = parent.versionId)
-                if (!forceDatabase && incremental && head != null && (prefs.getString("fingerprint",null) == fingerprint ||
-                        (sameCatalog && head.scope == config.scope && plan.database == null &&
-                            (tagsOnly || (!config.scope.attachments && plan.gaps.isEmpty()))))) {
-                    if (!tagsOnly) app.videoIndex.published(config.destination, checkNotNull(parent), plan)
-                    val state = if (tagsOnly) "已备份作品的标签没有变化" else "扫描完成，没有新变化$skipped"
-                    update(prefs.edit().putLong("done",request).putString("state",state)
-                        .putInt("files",0).putInt("count",0).putLong("bytes",0).putLong("total",0),true)
-                    return@withLock Result.success()
-                }
-                val version = journal.begin(fingerprint,plan,head?.versionId)
-                update(prefs.edit().putLong("publishing",request).putString("skipped",skipped),true)
-                var phase = ""
-                val result = pub.publish(plan,config.scope,key,history,dir,
-                    approvedGaps = approved,journal = journal,version = version,incremental = incremental) { snapshot ->
-                    val now = android.os.SystemClock.elapsedRealtime()
-                    val (state,n,b) = snapshot
-                    val next = state.substringBefore(' ')
-                    if (next != phase || now-last > 400 || n != prefs.getInt("files",0)) {
-                        update(prefs.edit().putString("state",state).putLong("total",pub.transferBytes).putInt("count",pub.transferCount)
-                            .putLong("bytes",b).putInt("files",n)
-                            .putLong("sent",snapshot.sent).putInt("uploaded",snapshot.uploaded)
-                            .putLong("speed",snapshot.bytesPerSecond).putLong("eta",snapshot.secondsLeft ?: -1)
-                            .putLong("measured",now))
-                        notification.transfer(snapshot, pub.transferCount, pub.transferBytes, now)
-                        last = now
-                        phase = next
+                        update(completed,true)
                     }
+                    ensure(head?.versionId == prefs.getString("head",null),"远端版本已变化，请重新测试并确认接管")
+                    var last = 0L
+                    val scanner = CloudSnapshot(app,target = destination,incremental = incremental, backupTarget = target)
+                    val parent = history.latest?.catalog
+                    if (tagsOnly && parent == null) {
+                        update(prefs.edit().putLong("done",request).putString("state","暂无已备份作品，请先手动备份"),true)
+                        return@withDav Result.success()
+                    }
+                    val key = config.recovery?.let(RecoveryKey::parse)
+                    val forceDatabase = tagsOnly && prefs.getLong("databaseRequest",0) > prefs.getLong("done",0)
+                    val plan = if (tagsOnly) {
+                        update(prefs.edit().putString("state","正在整理已备份作品的标签"))
+                        val old = requireNotNull(history.latest)
+                        val input = if (!forceDatabase && config.scope.database && old.commit.useTagDelta(System.currentTimeMillis()))
+                            pub.tagInput(old,requireNotNull(key),dir) else null
+                        scanner.tags(dir,old.catalog,config.scope,input,dav.guard)
+                    } else scanner.scan(dir,config.library,config.scope,parent,
+                        scanning = { n,total ->
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (n == 1 || now-last > 400 || n == total) {
+                                update(prefs.edit().putString("state","扫描本机作品 $n/$total"))
+                                notification.scan(n, total, now)
+                                last = now
+                            }
+                        },guard = dav.guard)
+                    val approved = config.approvedGaps.orEmpty()
+                    plan.requireApproved(approved)
+                    val skipped = if (plan.gaps.isEmpty()) "" else "，跳过 ${plan.gaps.size} 部缺件作品，可补齐后重试"
+                    val mode = when {
+                        plan.tagBase != null -> "delta:" + json.toJson(plan.tagBase)
+                        tagsOnly && plan.database != null -> "database:" + head?.versionId
+                        tagsOnly -> "tags:"
+                        else -> ""
+                    }
+                    val fingerprint = hash(mode + json.toJson(plan.catalog.copy(versionId = "pending")) +
+                        json.toJson(config.scope) + json.toJson(plan.gaps) + plan.database?.digest()?.sha256 +
+                        json.toJson(plan.sources.mapValues { it.value.map(Source::original) }) + json.toJson(plan.cloudPaths) +
+                        json.toJson(plan.diagnostics.map { listOf(it.uuid,it.work,it.name,it.digest.sha256) }) +
+                        config.generation + key?.keyId)
+                    val sameCatalog = parent != null && parent == plan.catalog.copy(versionId = parent.versionId)
+                    if (!forceDatabase && incremental && head != null && (prefs.getString("fingerprint",null) == fingerprint ||
+                            (sameCatalog && head.scope == config.scope && plan.database == null &&
+                                (tagsOnly || (!config.scope.attachments && plan.gaps.isEmpty()))))) {
+                        if (target == BackupTarget.VPS && !tagsOnly) app.videoIndex.published(destination, checkNotNull(parent), plan)
+                        val state = if (tagsOnly) "已备份作品的标签没有变化" else "扫描完成，没有新变化$skipped"
+                        update(prefs.edit().putLong("done",request).putString("state",state)
+                            .putInt("files",0).putInt("count",0).putLong("bytes",0).putLong("total",0),true)
+                        return@withDav Result.success()
+                    }
+                    val version = journal.begin(fingerprint,plan,head?.versionId)
+                    update(prefs.edit().putLong("publishing",request).putString("skipped",skipped),true)
+                    var phase = ""
+                    val result = pub.publish(plan,config.scope,key,history,dir,
+                        approvedGaps = approved,journal = journal,version = version,incremental = incremental) { snapshot ->
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        val (state,n,b) = snapshot
+                        val next = state.substringBefore(' ')
+                        if (next != phase || now-last > 400 || n != prefs.getInt("files",0)) {
+                            update(prefs.edit().putString("state",state).putLong("total",pub.transferBytes).putInt("count",pub.transferCount)
+                                .putLong("bytes",b).putInt("files",n)
+                                .putLong("sent",snapshot.sent).putInt("uploaded",snapshot.uploaded)
+                                .putLong("speed",snapshot.bytesPerSecond).putLong("eta",snapshot.secondsLeft ?: -1)
+                                .putLong("measured",now))
+                            notification.transfer(snapshot, pub.transferCount, pub.transferBytes, now)
+                            last = now
+                            phase = next
+                        }
+                    }
+                    dav.guard()
+                    val catalog = checkNotNull(pub.committedCatalog)
+                    if (target == BackupTarget.VPS) {
+                        if (tagsOnly) app.videoIndex.advanceTags(destination,requireNotNull(parent).versionId,catalog)
+                        else app.videoIndex.published(destination,catalog,plan)
+                    }
+                    val completedState = when {
+                        !tagsOnly -> "备份完成$skipped"
+                        plan.tagBase != null -> "标签增量已同步，沿用完整数据库 #" + plan.tagBase.sequence
+                        plan.database != null -> "已备份完整数据库和标签，新文件请手动备份"
+                        else -> "标签已更新，新文件请手动备份"
+                    }
+                    update(journal.clearPrivate().putString("fingerprint",fingerprint).putBoolean("manual",false)
+                        .putString("head",result.versionId).putLong("success",result.completedAt)
+                        .putLong("done",request).putString("state",completedState),true)
+                    if (target == BackupTarget.VPS) {
+                        app.videoIndex.history.progress.value = HistoryProgress()
+                        app.videoIndex.revision.value++
+                    }
+                    Result.success()
                 }
-                guard()
-                val catalog = checkNotNull(pub.committedCatalog)
-                if (tagsOnly) app.videoIndex.advanceTags(config.destination,requireNotNull(parent).versionId,catalog)
-                else app.videoIndex.published(config.destination,catalog,plan)
-                val completedState = when {
-                    !tagsOnly -> "备份完成$skipped"
-                    plan.tagBase != null -> "标签增量已同步，沿用完整数据库 #" + plan.tagBase.sequence
-                    plan.database != null -> "已备份完整数据库和标签，新文件请手动备份"
-                    else -> "标签已更新，新文件请手动备份"
-                }
-                update(journal.clearPrivate().putString("fingerprint",fingerprint).putBoolean("manual",false)
-                    .putString("head",result.versionId).putLong("success",result.completedAt)
-                    .putLong("done",request).putString("state",completedState),true)
-                app.videoIndex.history.progress.value = HistoryProgress()
-                app.videoIndex.revision.value++
-                Result.success()
             } catch (_: Waiting) {
                 update(prefs.edit().putString("state","等待 Wi-Fi 或充电"))
                 Result.retry()

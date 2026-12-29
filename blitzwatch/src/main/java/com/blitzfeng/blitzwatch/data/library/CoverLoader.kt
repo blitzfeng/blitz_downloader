@@ -9,6 +9,8 @@ import android.util.LruCache
 import coil.disk.DiskCache
 import com.blitzfeng.blitzwatch.data.connection.LibraryScope
 import com.blitzfeng.blitzwatch.data.connection.matches
+import com.blitzfeng.blitzwatch.data.connection.homeSource
+import com.blitzfeng.blitzwatch.data.connection.checkHome
 import com.blitzfeng.blitzwatch.data.connection.validate
 import java.io.File
 import java.io.IOException
@@ -66,9 +68,10 @@ internal class CoverLoader(
     // Coil 对磁盘键做摘要。相同内容跨资料版本复用，不把取址结果放入键。
     suspend fun load(revision: HomeRevision, cover: Cover): Bitmap? = withContext(Dispatchers.IO) {
         try {
-            cover.validate()
             val scope = revision.scope
-            val key = "${scope.site}|${scope.accountId}|${scope.libraryId}|cover|${cover.sha256}|${cover.size}"
+            scope.homeSource?.let { cover.checkHome(it) } ?: cover.validate()
+            val key = "${scope.site}|${scope.accountId}|${scope.libraryId}|cover|${cover.sha256}|${cover.size}" +
+                if (scope.homeSource != null) "|${revision.version}" else ""
             val flight = synchronized(flights) {
                 flights.getOrPut(key) {
                     Flight(owner.async(Dispatchers.IO) {

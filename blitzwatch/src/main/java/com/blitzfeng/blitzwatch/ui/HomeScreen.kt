@@ -1,6 +1,12 @@
 package com.blitzfeng.blitzwatch.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.input.pointer.pointerInput
+import com.blitzfeng.blitzwatch.data.connection.HomeSource
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -59,13 +65,17 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class Destination(val title: String, val icon: Int, val panel: Panel? = null) {
+internal enum class Destination(val title: String, val icon: Int, val panel: Panel? = null) {
     All("全部", R.drawable.ic_all),
     Playlists("播放列表", R.drawable.ic_playlist),
     Offline("已离线", R.drawable.ic_offline),
     Authors("作者", R.drawable.ic_author, Panel.AUTHORS),
     Tags("标签", R.drawable.ic_tag, Panel.TAGS),
     Search("搜索", R.drawable.ic_search, Panel.SEARCH),
+    Albums("全部合集", R.drawable.ic_all),
+    Folders("文件夹", R.drawable.ic_playlist),
+    Videos("全部视频", R.drawable.ic_all),
+    Recent("最近播放", R.drawable.ic_repeat),
     Settings("设置", R.drawable.ic_settings),
 }
 
@@ -86,15 +96,101 @@ internal fun HomeScreen(
     recentId: String? = null,
     storage: () -> Unit = {},
     orderUnavailable: Boolean = false,
+    nas: NasWatch? = null,
+    configureNas: () -> Unit = {},
+    playNas: () -> Unit = {},
+    homeShorts: Boolean = false,
+    selectShorts: (Boolean) -> Unit = {},
     onSettings: () -> Unit,
-) = key(library.session, library.revision?.localId) {
+) {
+    val pages = rememberSaveableStateHolder()
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    val change: (Int) -> Unit = { page = it.coerceIn(0, HomeSource.entries.size) }
+    // 仅在家庭短视频实际可见时发现视频库。
+    if (page == 0 && homeShorts && nas != null) {
+        LaunchedEffect(nas.shorts, nas.shorts.attempt) { nas.shorts.enter() }
+        DisposableEffect(nas.shorts) {
+            onDispose {
+                if (!nas.shorts.playback.active && nas.shorts.library.state.value.busy) nas.shorts.reset()
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize().pointerInput(page) {
+        var dx = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { dx = 0f },
+            onDragEnd = { if (kotlin.math.abs(dx) > 56.dp.toPx()) change(page + if (dx < 0) 1 else -1) },
+        ) { _, delta -> dx += delta }
+    }) {
+        Row(
+            Modifier.fillMaxWidth().padding(
+                start = if (car) BlitzSpacing.section else BlitzSpacing.content,
+                end = BlitzSpacing.inline, top = if (car) BlitzSpacing.cardGap else 4.dp,
+                bottom = if (car) BlitzSpacing.inline else 0.dp,
+            ).heightIn(min = if (car) 64.dp else BlitzSpacing.touchTarget),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.inline),
+        ) {
+            val wideBrand = car && LocalDensity.current.fontScale <= 1.25f
+            Image(painterResource(R.drawable.watch_logo), null, Modifier.size(if (wideBrand) 42.dp else 32.dp))
+            Text(
+                stringResource(R.string.app_name), Modifier.weight(1f),
+                style = if (wideBrand) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (page == 0 && nas != null) ShortSourcePicker(homeShorts, selectShorts, nas, library)
+            if (page == 0 && (library.count ?: 0) > 0 && library.revision != null) UpdateAction(car, library, refresh)
+            if (!car) {
+                IconButton(onClick = onSettings, modifier = Modifier.size(BlitzSpacing.touchTarget)) {
+                    Icon(painterResource(R.drawable.ic_settings), "设置", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
+        pages.SaveableStateProvider(if (page == 0 && homeShorts) "nas-shorts" else page) {
+            if (page == 0) key(library.session, library.revision?.localId) {
+                ShortVideos(car, cloud, onConfigure, library, refresh, repository, covers, order, onOrder,
+                    returned, onPlay, resumeBar, recentId, storage, orderUnavailable, onSettings, nas?.shorts?.takeIf { homeShorts }) { HomeTabs(page, change) }
+            } else if (nas != null) {
+                NasBrowser(car, HomeSource.entries[page - 1], nas, onSettings, configureNas, playNas) {
+                    HomeTabs(page, change)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeTabs(index: Int, select: (Int) -> Unit) {
+    PrimaryTabRow(selectedTabIndex = index, containerColor = MaterialTheme.colorScheme.background) {
+        listOf("短视频", "合集", "家庭视频").forEachIndexed { i, name ->
+            Tab(selected = i == index, onClick = { select(i) }) {
+                Box(Modifier.heightIn(min = BlitzSpacing.touchTarget), contentAlignment = Alignment.Center) {
+                    Text(name, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun ShortVideos(
+    car: Boolean, cloud: ConnectionState, onConfigure: () -> Unit, library: LibraryState, refresh: () -> Unit,
+    repository: MediaLibraryRepository?, covers: CoverLoader?, order: VideoOrder, onOrder: (VideoOrder) -> Unit,
+    returned: String?, onPlay: ((Selection) -> Unit)?, resumeBar: @Composable () -> Unit, recentId: String?,
+    storage: () -> Unit, orderUnavailable: Boolean, onSettings: () -> Unit, shorts: NasShorts?, tabs: @Composable () -> Unit,
+) {
     val libraryId = library.revision?.localId
     val filters = rememberSaveable(saver = HomeFilters.saver(libraryId, library.session)) { HomeFilters() }
     LaunchedEffect(car) {
         if (car && filters.draft != filters.applied) filters.apply(filters.applied, close = false)
     }
     val query = if (filters.applied.playlist == null) filters.applied.copy(order = order) else filters.applied
-    val lists = if (repository != null && covers != null && library.revision != null && !library.loginRequired)
+    val lists = if (shorts == null && repository != null && covers != null && library.revision != null && !library.loginRequired)
         rememberPlaylistHome(repository, library.revision, library.session, covers, filters, onPlay) else null
     val selected = lists?.active?.find { it.playlistId == query.playlist }
     val showLists = lists != null && filters.lists
@@ -132,7 +228,9 @@ internal fun HomeScreen(
         key(watchedKey) { choices(repository, revision, if (!car && panel == Panel.TAGS) filters.draft else query, Facet.TAG) }
     } else null
     val results: @Composable () -> Unit = {
-        if (filters.offline && enabled && covers != null && onPlay != null) {
+        if (shorts != null && revision == null) {
+            ShortLibraryPrompt(car, shorts, library, onConfigure)
+        } else if (shorts == null && filters.offline && enabled && covers != null && onPlay != null) {
             OfflineScreen(car, covers, highlighted, storage, onPlay) { filters.open(null) }
         } else if (!locating) key(watched.takeIf { query.watched != Watched.ANY }, selected?.revision) {
             LibraryContent(car, cloud, onConfigure, library, refresh, repository, covers, position,
@@ -151,58 +249,36 @@ internal fun HomeScreen(
     BackHandler(query.playlist != null && panel == null && !showLists) { filters.apply(VideoQuery()) }
     BackHandler(car && (panel != null || showLists)) { filters.open(null) }
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(
-                start = if (car) BlitzSpacing.section else BlitzSpacing.content,
-                end = BlitzSpacing.inline, top = if (car) BlitzSpacing.cardGap else 4.dp,
-                bottom = if (car) BlitzSpacing.inline else 0.dp,
-            ).heightIn(min = if (car) 64.dp else BlitzSpacing.touchTarget),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.inline),
-        ) {
-            val wideBrand = car && LocalDensity.current.fontScale <= 1.25f
-            Image(painterResource(R.drawable.watch_logo), null, Modifier.size(if (wideBrand) 42.dp else 32.dp))
-            Text(
-                stringResource(R.string.app_name), Modifier.weight(1f),
-                style = if (wideBrand) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (populated) UpdateAction(car, library, refresh)
-            if (!car) {
-                IconButton(onClick = onSettings, modifier = Modifier.size(BlitzSpacing.touchTarget)) {
-                    Icon(painterResource(R.drawable.ic_settings), "设置", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
         if (car) {
             Row(Modifier.weight(1f).fillMaxWidth()) {
-                CarRail(filters, enabled, onSettings)
-                BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
-                    val sideBySide = maxWidth >= 536.dp && maxWidth >= 440.dp * LocalDensity.current.fontScale
-                    val panelWidth = (maxWidth * 0.38f).coerceIn(212.dp, 288.dp)
-                    Row(Modifier.fillMaxSize()) {
-                        if (sideBySide && (panel != null || showLists)) {
-                            Box(Modifier.width(panelWidth)) { panelContent() }
+                CarRail(filters, enabled, onSettings, shorts == null)
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    tabs()
+                    BoxWithConstraints(Modifier.weight(1f)) {
+                        val sideBySide = maxWidth >= 536.dp && maxWidth >= 440.dp * LocalDensity.current.fontScale
+                        val panelWidth = (maxWidth * 0.38f).coerceIn(212.dp, 288.dp)
+                        Row(Modifier.fillMaxSize()) {
+                            if (sideBySide && (panel != null || showLists)) {
+                                Box(Modifier.width(panelWidth)) { panelContent() }
+                            }
+                            Box(Modifier.weight(1f)) { results() }
                         }
-                        Box(Modifier.weight(1f)) { results() }
-                    }
-                    if (!sideBySide && (panel != null || showLists)) {
-                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { panelContent() }
+                        if (!sideBySide && (panel != null || showLists)) {
+                            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { panelContent() }
+                        }
                     }
                 }
             }
             resumeBar()
         } else {
+            tabs()
             Box(Modifier.weight(1f)) { results() }
             panelContent()
             resumeBar()
             Row(Modifier.fillMaxWidth().padding(vertical = BlitzSpacing.inline)) {
-                listOf(
-                    Destination.All, Destination.Authors, Destination.Tags,
-                    Destination.Playlists, Destination.Offline,
-                ).forEach { item ->
+                val destinations = listOf(Destination.All, Destination.Authors, Destination.Tags) +
+                    if (shorts == null) listOf(Destination.Playlists, Destination.Offline) else emptyList()
+                destinations.forEach { item ->
                     val weight = if (LocalDensity.current.fontScale > 1.25f && item == Destination.Playlists) 1.4f else 1f
                     NavigationItem(item, false, 64.dp, filters, enabled, Modifier.weight(weight))
                 }
@@ -212,7 +288,7 @@ internal fun HomeScreen(
 }
 
 @Composable
-private fun CarRail(filters: HomeFilters, enabled: Boolean, onSettings: () -> Unit) {
+private fun CarRail(filters: HomeFilters, enabled: Boolean, onSettings: () -> Unit, vps: Boolean) {
     BoxWithConstraints(Modifier.fillMaxHeight()) {
         val width = if (maxWidth >= 600.dp) 104.dp else 80.dp
         val height = ((maxHeight - 24.dp) / 7).coerceIn(64.dp, 104.dp)
@@ -225,8 +301,10 @@ private fun CarRail(filters: HomeFilters, enabled: Boolean, onSettings: () -> Un
                 ) {
                     Column {
                         NavigationItem(Destination.All, true, height, filters, enabled)
-                        NavigationItem(Destination.Playlists, true, height, filters, enabled)
-                        NavigationItem(Destination.Offline, true, height, filters, enabled)
+                        if (vps) {
+                            NavigationItem(Destination.Playlists, true, height, filters, enabled)
+                            NavigationItem(Destination.Offline, true, height, filters, enabled)
+                        }
                     }
                     HorizontalDivider(Modifier.width(44.dp).padding(vertical = BlitzSpacing.inline))
                     Column {
@@ -271,6 +349,14 @@ private fun NavigationItem(
         item.panel != null -> ({ filters.open(item.panel) })
         else -> null
     }
+    NavigationButton(item, car, minHeight, active, onClick, modifier)
+}
+
+@Composable
+internal fun NavigationButton(
+    item: Destination, car: Boolean, minHeight: Dp, active: Boolean,
+    onClick: (() -> Unit)?, modifier: Modifier = Modifier,
+) {
     val colors = MaterialTheme.colorScheme
     val action = if (onClick != null) {
         Modifier.clickable(role = Role.Button, onClick = onClick)
@@ -319,8 +405,8 @@ private fun UpdateAction(car: Boolean, library: LibraryState, refresh: () -> Uni
         modifier = Modifier.heightIn(min = BlitzSpacing.touchTarget)
             .semantics { contentDescription = library.description },
     ) {
-        if (!compact) Icon(painterResource(R.drawable.ic_refresh), null, Modifier.size(if (car) 26.dp else 20.dp))
-        Column(Modifier.padding(start = BlitzSpacing.inline), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (car && !compact) Icon(painterResource(R.drawable.ic_refresh), null, Modifier.size(if (car) 26.dp else 20.dp))
+        Column(Modifier.padding(start = if (car) BlitzSpacing.inline else 0.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 when {
                     library.busy -> "检查中"
@@ -329,7 +415,7 @@ private fun UpdateAction(car: Boolean, library: LibraryState, refresh: () -> Uni
                 },
                 style = if (car) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
             )
-            if (!compact && library.successMs != null) {
+            if (car && !compact && library.successMs != null) {
                 val time = SimpleDateFormat("HH:mm", Locale.ROOT).format(Date(library.successMs))
                 Text("上次成功 $time", style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -366,7 +452,7 @@ private fun LibraryContent(
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        selected?.name ?: "短视频", Modifier.semantics { heading() },
+                        selected?.name ?: "作品", Modifier.semantics { heading() },
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = if (large) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
@@ -430,6 +516,21 @@ private fun LibraryStatus(
     car: Boolean, cloud: ConnectionState, onConfigure: () -> Unit,
     library: LibraryState, refresh: () -> Unit, modifier: Modifier,
 ) {
+    LibraryPrompt(
+        car, cloud.summary,
+        if (cloud.saved == null) "使用 OpenList 只读账号连接视频库。" else library.description,
+        if (cloud.saved == null) "网盘配置" else library.action,
+        if (cloud.saved == null) onConfigure else refresh, modifier,
+        enabled = cloud.step != Step.RESTORE && !library.busy,
+        alternate = onConfigure.takeIf { cloud.saved != null },
+    )
+}
+
+@Composable
+internal fun LibraryPrompt(
+    car: Boolean, title: String, description: String, action: String, primary: () -> Unit, modifier: Modifier,
+    enabled: Boolean = true, alternate: (() -> Unit)? = null,
+) {
     Column(
         modifier.fillMaxWidth().padding(end = BlitzSpacing.inline, top = BlitzSpacing.section, bottom = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -437,26 +538,25 @@ private fun LibraryStatus(
     ) {
         LibraryIllustration(Modifier.width(if (car) 216.dp else 176.dp))
         Text(
-            cloud.summary, Modifier.padding(top = BlitzSpacing.content), textAlign = TextAlign.Center,
+            title, Modifier.padding(top = BlitzSpacing.content), textAlign = TextAlign.Center,
             style = if (car) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
         )
         Text(
-            if (cloud.saved == null) "使用 OpenList 只读账号连接视频库。"
-            else library.description,
+            description,
             Modifier.padding(top = BlitzSpacing.inline),
             textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = if (car) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
         )
         Button(
-            onClick = if (cloud.saved == null) onConfigure else refresh,
-            enabled = cloud.step != Step.RESTORE && !library.busy,
+            onClick = primary,
+            enabled = enabled,
             modifier = Modifier.padding(top = BlitzSpacing.section).heightIn(min = BlitzSpacing.touchTarget),
         ) {
-            Text(if (cloud.saved == null) "网盘配置" else library.action, style = MaterialTheme.typography.titleMedium)
+            Text(action, style = MaterialTheme.typography.titleMedium)
         }
-        if (cloud.saved != null) {
-            TextButton(onClick = onConfigure, modifier = Modifier.heightIn(min = BlitzSpacing.touchTarget)) {
+        if (alternate != null) {
+            TextButton(onClick = alternate, modifier = Modifier.heightIn(min = BlitzSpacing.touchTarget)) {
                 Text("网盘配置")
             }
         }

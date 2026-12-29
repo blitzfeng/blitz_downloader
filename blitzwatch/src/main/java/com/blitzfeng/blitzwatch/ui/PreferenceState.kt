@@ -15,7 +15,7 @@ internal enum class Preference(val label: String) {
     ORDER("首页排序"), COUNT("每条播放次数"), SHUFFLE("随机播放"), LOOP("列表循环"),
     AUTO_RESUME("启动自动续播"), HIDE("自动隐藏播放控件"), RESUME("返回前台恢复播放"),
     LAYOUT("布局模式"), THEME("外观模式"), PORTRAIT("启动竖屏"), STEERING("方向盘切换"),
-    CHECK("启动时检查视频库"),
+    CHECK("启动时检查视频库"), SHORTS("短视频来源"),
 }
 
 internal data class WatchState(
