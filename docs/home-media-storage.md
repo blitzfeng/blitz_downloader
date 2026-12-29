@@ -2,6 +2,8 @@
 
 **2026-12-29**　家庭 OpenList、私网 HTTPS 和 EasyTier 已部署。硬盘按四类媒体来源组织。[Mac 扫描工具](../tools/media-indexer/README.md) 已完成 Collections 实盘发布和增量复核。家庭版 [Library](../web/README.md) 已在 Mac 本机通过私网 HTTPS 完成合集登录与播放联调。原 USB2JFFS 卷出现 EXT4 错误后已换用独立供电 Hub 和 SSD。机械数据盘已恢复读写，WebDAV 小文件写入与回读通过。手机首次备份、影视导入和路由器端 Library 部署需要分别验收。本文记录目录约定与验收方法，不保存实际站点、账号、密钥或签名链接。
 
+外网新设备接入的改进方案见[登录 VPS OpenList 后自动配置家庭 NAS（讨论稿）](home-nas-auto-config.md)。目前的手动配置方法见[两个应用的家庭配置](easytier-android-routing.md#两个应用的家庭配置)。
+
 ## 机械硬盘目录
 
 以下路径相对希捷 NTFS 卷根目录。一级名称和列出的二级名称供程序定位。分类、年份、合集名称等由使用者自行命名，无需建立示例文件夹。
