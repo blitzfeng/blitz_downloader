@@ -6,7 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Android 应用（Kotlin），用于批量下载抖音视频与图集。实现思路刻意对齐 Python 项目 [F2](https://github.com/Johnserf-Seed/f2)：**纯 HTTP API 模拟**（Retrofit/OkHttp + 签名查询参数 + Cookie），而非 WebView DOM 抓取。WebView 仅作为登录界面以及 Cookie / UA 的引导来源。
 
-单 module `:app`，包名 `com.blitz.downloader`，applicationId 同上。minSdk 24 / target 与 compile SDK 36，Kotlin + Java 11，同时启用 View Binding 与 **Compose**（`buildFeatures { viewBinding = true; compose = true }`），Room 走 KSP 处理。版本号锁定在 `gradle/libs.versions.toml`（含 compose-bom 与 `kotlin-compose` 编译器插件）；零散依赖（cardview、viewpager2、fragment-ktx、lifecycle、okhttp 4.12、retrofit 2.9、gson 2.11、coil 2.7、kotlinx-coroutines 1.9）直接写在 `app/build.gradle.kts` 里。
+仓库包含 `:app`、`:blitzwatch` 和多个共享模块。Android、Web、服务端及工具的归属见[仓库目录规划](docs/project-layout.md)。
+
+下载器模块 `:app`，包名 `com.blitz.downloader`，applicationId 同上。minSdk 24 / target 与 compile SDK 36，Kotlin + Java 11，同时启用 View Binding 与 **Compose**（`buildFeatures { viewBinding = true; compose = true }`），Room 走 KSP 处理。版本号锁定在 `gradle/libs.versions.toml`（含 compose-bom 与 `kotlin-compose` 编译器插件）；零散依赖（cardview、viewpager2、fragment-ktx、lifecycle、okhttp 4.12、retrofit 2.9、gson 2.11、coil 2.7、kotlinx-coroutines 1.9）直接写在 `app/build.gradle.kts` 里。
 
 ## 构建与运行
 

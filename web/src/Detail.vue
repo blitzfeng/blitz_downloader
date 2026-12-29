@@ -41,7 +41,9 @@ const motion = computed(() => live.find((m) => m.ordinal === index.value + 1))
 const file = computed(() => (album ? photos[index.value] : props.item.members[0]))
 const showLive = ref(false)
 const videoMode = computed(() => !album || showLive.value)
-const { src, error, failed } = useMedia(() => (showLive.value ? motion.value! : file.value))
+const { src, error, failed } = useMedia(() =>
+  showLive.value ? motion.value! : (props.item.home?.display ?? file.value),
+)
 const { src: poster } = useMedia(() => (!album ? props.item.cover : null))
 const stage = ref<HTMLElement>()
 const video = ref<HTMLVideoElement>()
@@ -250,18 +252,11 @@ function changeRate(event: Event) {
               <component :is="playing ? Pause : Play" fill="currentColor" />
             </button>
             <button title="下一个" @click="emit('step', 1)" :disabled="!next.length"><SkipForward /></button>
-            <button
-              title="静音切换"
-              @click="toggleMute"
-            >
+            <button title="静音切换" @click="toggleMute">
               <component :is="muted ? VolumeX : Volume2" />
             </button>
             <span>{{ clock(elapsed) }} / {{ clock(duration) }}</span>
-            <select
-              aria-label="倍速"
-              v-model="rate"
-              @change="changeRate"
-            >
+            <select aria-label="倍速" v-model="rate" @change="changeRate">
               <option v-for="n in [0.5, 0.75, 1, 1.25, 1.5, 2]" :value="n" :key="n">
                 {{ n === 1 ? '倍速' : n + '×' }}
               </option>
@@ -311,7 +306,7 @@ function changeRate(event: Event) {
       </div>
       <h1>{{ title(item) }}</h1>
       <small>{{ published(item, true) }}</small>
-      <div class="relations">
+      <div v-if="!item.home" class="relations">
         <Heart :class="{ liked: item.liked }" />{{ likes(item)
         }}<Bookmark :class="{ accent: item.collected }" :fill="item.collected ? 'currentColor' : 'none'" />{{
           item.collected ? '已收藏' : '未收藏'
@@ -327,7 +322,7 @@ function changeRate(event: Event) {
         <button class="secondary" v-if="motion" @click="save(motion)"><CircleDot />下载实况</button>
       </div>
       <p v-if="feedback" role="alert" class="error">{{ feedback }}</p>
-      <section v-if="album">
+      <section v-if="album && !item.home">
         <h2><Images />图集信息</h2>
         <p>
           图片数量<span>{{ photos.length }} 张</span>

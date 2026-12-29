@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { catalog, libraryKey, marker, type Edition, type Member } from './catalog'
 
+export const homeMode = import.meta.env?.MODE === 'home'
 export class Failure extends Error {}
 class InvalidVersion extends Error {}
 const pageSchema = z.object({
@@ -35,7 +36,7 @@ export function signedUrl(raw: string, path: string, origin: string) {
     url.password ||
     url.hash ||
     !/^\/(p|d)\//.test(url.pathname) ||
-    !url.pathname.endsWith(path) ||
+    !(homeMode ? decodeURIComponent(url.pathname.slice(2)) === path : url.pathname.endsWith(path)) ||
     !url.searchParams.get('sign')
   ) {
     throw new Failure('网盘未返回有效的同源签名链接')
@@ -137,7 +138,7 @@ export class OpenList {
     let seen = 0
     for (let page = 1; ; page++) {
       const { content, total } = pageSchema.parse(
-        await this.api('fs/list', { path, page, per_page: 200, refresh: true }),
+        await this.api('fs/list', { path, page, per_page: 200, refresh: !homeMode }),
       )
       const rows = content ?? []
       entries.push(...rows.filter((x) => x.is_dir === directories).map((x) => x.name))
@@ -147,6 +148,10 @@ export class OpenList {
     }
   }
   async libraries() {
+    if (homeMode) {
+      const names = await this.list('/.blitz/indexes', true)
+      return ['Collections', 'Media'].filter((s) => names.includes(s.toLowerCase()))
+    }
     if (!(await this.list('/', true)).includes('v1')) return []
     return (await this.list('/v1', true)).filter((x) => libraryKey.test(x)).sort()
   }
@@ -177,6 +182,7 @@ export class OpenList {
     return signedUrl(data.raw_url, path, location.origin)
   }
   async media(library: string, m: Member) {
+    if (homeMode) return this.link('/' + m.path)
     return this.link('/v1/' + library + '/' + m.path)
   }
   private async read(path: string, max: number) {
@@ -211,6 +217,10 @@ export class OpenList {
     return broken()
   }
   async load(library: string) {
+    if (homeMode) {
+      const { homeEdition } = await import('./home')
+      return homeEdition(library, (p, max) => this.read(p, max))
+    }
     if (!libraryKey.test(library)) return broken()
     const base = '/v1/' + library + '/'
     if (!(await this.list('/v1/' + library, true)).includes('commits')) return null
