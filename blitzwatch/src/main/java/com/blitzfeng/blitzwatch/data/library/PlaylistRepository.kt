@@ -73,7 +73,9 @@ internal class PlaylistRepository(
         arguments(changes.map { EditArgument(operation, it.videoId, it.relation, it.ordinal) })
     }
 
-    private suspend fun PlaylistDao.newList(input: String, videos: List<String>, auto: Boolean): String {
+    private suspend fun PlaylistDao.newList(
+        input: String, videos: List<String>, auto: Boolean, remember: Boolean = true,
+    ): String {
         val name = checkedName(input)
         val list = uuid()
         val op = uuid()
@@ -81,6 +83,7 @@ internal class PlaylistRepository(
         val row = Playlist(id, list, name, created, created, autoOffline = auto)
         commit(row, "create", op, videos.distinct().mapIndexed { i, v -> Membership(id, list, v, op, i) },
             name, created)
+        if (remember && videos.isNotEmpty()) rememberTarget(QuickTarget(id, list))
         return list
     }
 
@@ -164,6 +167,7 @@ internal class PlaylistRepository(
     suspend fun delete(list: String, version: Long) = transaction {
         val row = current(list, version)
         commit(row.copy(activeName = null, recent = false, autoOffline = false, epoch = row.epoch + 1), "delete")
+        forgetTarget(id, list)
     }
 
     suspend fun restore(list: String, version: Long, input: String) = transaction {
@@ -197,7 +201,7 @@ internal class PlaylistRepository(
         videos(id, list)
     }
 
-    private suspend fun PlaylistDao.append(row: Playlist, videos: List<String>): String? {
+    private suspend fun PlaylistDao.append(row: Playlist, videos: List<String>, remember: Boolean = true): String? {
         val present = items(id, row.playlistId).filter { it.ordinal != null }.mapTo(hashSetOf()) { it.videoId }
         val start = present.size
         val op = uuid()
@@ -206,6 +210,7 @@ internal class PlaylistRepository(
         }
         if (changes.isEmpty()) return null
         commit(row, "append", op, changes)
+        if (remember) rememberTarget(QuickTarget(id, row.playlistId))
         return op
     }
 
@@ -278,13 +283,17 @@ internal class PlaylistRepository(
             arrange(row, items(id, list).filter { it.ordinal != null && it.videoId != before.video }
                 .map { it.videoId }, "edit")
         }
-        for (list in selected - before.relations.keys) append(current(list), listOf(before.video))
-        if (create != null) newList(create, listOf(before.video), auto)
+        // 仅有一张表真正新增时才更新偏好，不能让多选集合的迭代顺序决定下一次快加。
+        val additions = selected - before.relations.keys
+        val unique = additions.size + (if (create == null) 0 else 1) == 1
+        for (list in additions) append(current(list), listOf(before.video), remember = unique)
+        if (create != null) newList(create, listOf(before.video), auto, remember = unique)
     }
 
     suspend fun quick(video: String): QuickAddition? = transaction {
-        val target = active(id).singleOrNull { it.recent } ?: return@transaction null
-        QuickAddition(id, target.playlistId, target.name, video, append(target, listOf(video)), bindingRevision())
+        val target = quickTarget(id) ?: return@transaction null
+        val operation = append(target, listOf(video), remember = false)
+        QuickAddition(id, target.playlistId, target.name, video, operation, bindingRevision())
     }
 
     // 目标为空表示撤销。更改和新建与撤回同事务，重复添加没有撤销资格。

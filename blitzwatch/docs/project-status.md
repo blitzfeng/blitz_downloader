@@ -2,6 +2,10 @@
 
 [使用说明](../README.md) · [工作包和提交](progress.md) · [综合 Debug 报告](verification/p8.3/README.md) · [43 项验收矩阵](../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/acceptance.md) · [20 项实测步骤](../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/field-checks.md)
 
+## P9.2b 开发与隔离验证
+
+[变更任务](../../openspec/changes/blitzwatch-playlist-first-sync/tasks.md) · [操作顺序与验收证据](verification/p9.2b/README.md)。正式服务保持只读，手机已由用户强制停止。车机首传、非空快照和真实双向同步待办。
+
 ## P9.2a 只读上线
 
 2026-12-28，独立列表服务已上线，正式账号仅允许读取列表，入口同时拒绝写入。空库快照与隔离恢复已验证，原有网盘入口检查通过。见[验收报告](verification/p9.2a/README.md)与[NAS 迁移条件](nas-migration.md)。车机现有列表尚未上传，M6–M10 需继续真实账号和设备联调。

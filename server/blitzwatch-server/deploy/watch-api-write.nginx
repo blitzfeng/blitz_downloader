@@ -1,0 +1,32 @@
+# P9.2b 待启用候选。仅在确认首传时替换只读 include，不能同时引用。
+location ^~ /watch-api/ {
+    access_log off;
+    error_log /dev/null;
+    default_type application/json;
+    client_max_body_size 4m;
+    client_body_timeout 5s;
+    limit_req zone=bw_watch_rate burst=20 nodelay;
+    limit_req_status 429;
+    limit_conn bw_watch_conn 12;
+    limit_conn_status 429;
+
+    # 校验原始请求目标。Android 使用固定长度的 JSON 字节数组。
+    set $bw_route "$request_method:$request_uri";
+    if ($bw_route !~ "^(GET:/watch-api/v1/libraries/[A-Za-z0-9_-]{1,80}/(access|snapshot|changes[?].+)|POST:/watch-api/v1/libraries/[A-Za-z0-9_-]{1,80}/operations)$") {
+        return 403 '{"code":"forbidden"}';
+    }
+    if ($http_transfer_encoding != "") { return 400 '{"code":"invalid"}'; }
+    if ($http_content_encoding != "") { return 400 '{"code":"invalid"}'; }
+
+    proxy_cache off;
+    proxy_buffering off;
+    proxy_request_buffering on;
+    proxy_pass_request_headers off;
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header Content-Length $content_length;
+    proxy_set_header Content-Type $content_type;
+    proxy_connect_timeout 2s;
+    proxy_read_timeout 15s;
+    proxy_send_timeout 5s;
+    proxy_pass http://127.0.0.1:8765;
+}

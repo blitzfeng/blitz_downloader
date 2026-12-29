@@ -45,7 +45,7 @@ Beta 1 共 19 个工作包，均已归档。首个变更为 [blitzwatch-foundati
 | --- | --- |
 | [P9.1](../../openspec/changes/archive/2026-12-28-blitzwatch-windows-offline-tests/proposal.md) | 修复 Windows 测试地址与证书不匹配，复核下载、缓存、蜂窝提示和列表行为。验证默认解析环境下的 Debug 单测、构建和 Lint |
 | [P9.2a](../../openspec/changes/archive/2026-12-29-blitzwatch-playlist-deployment/proposal.md) | 部署独立服务及只读入口，核实原有站点、身份拒绝、快照和隔离恢复。见[验收记录](verification/p9.2a/README.md) |
-| P9.2b | 共用账号，车机优先。实际登录核对身份及本机待办，开放列表编辑后先完成车机首传、非空快照和复核，再接入手机 |
+| [P9.2b](../../openspec/changes/blitzwatch-playlist-first-sync/proposal.md) | 本机最近添加目标、放大提示与左置更改。先隔离验收，正式入口保持只读。待停车核对后车机优先首传，验证非空快照、覆盖升级，再接入手机。见[分步验收](verification/p9.2b/README.md) |
 | P9.3 | 按[实测清单](project-status.md)分开记录手机、双设备、热点与停车状态下的车机结果，复测反馈修复 |
 | P9.4 | 汇总回归与发布风险，最终核对 Release 构建、签名与安装升级 |
 

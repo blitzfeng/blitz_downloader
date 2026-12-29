@@ -119,6 +119,44 @@ internal class PlaylistSyncTest {
         }
     }
 
+    @Test fun carFirstUploadKeepsPendingAndDeviceTargetsSeparate() = runBlocking {
+        endpoint.requireServer()
+        val name = UUID.randomUUID().toString().take(8)
+        LibraryFixture().use { first ->
+            LibraryFixture().use { second ->
+                val scope = LibraryScope(site.toString(), 10, "demo")
+                // 两个独立 Room 库共用账号。测试身份 reader 只读访问同一服务空间。
+                val car = Device(first, first.apply(Sample(5), scope).library.revision, "reader")
+                val phone = Device(second, second.apply(Sample(5), scope).library.revision, "phone")
+                val key = car.repo.create(name, listOf("02", "00"))
+                val pending = car.db.playlists().pending(car.id).single()
+                car.sync()
+                assertEquals(0, car.writes)
+                assertEquals(pending.operationId, car.db.playlists().pending(car.id).single().operationId)
+                assertEquals(listOf("02", "00"), car.ids(key))
+                car.who = "phone"
+                car.sync()
+                car.sync()
+                assertEquals(1, car.writes)
+                assertTrue(car.db.playlists().pending(car.id).isEmpty())
+                control("checkpoint")
+                phone.sync()
+                assertEquals(car.ids(key), phone.ids(key))
+                assertNull(phone.repo.quick("03"))
+                val other = phone.repo.create("$name-手机", listOf("01"))
+                phone.sync()
+                car.sync()
+                assertEquals(key, car.repo.quick("03")!!.list)
+                assertEquals(other, phone.repo.quick("04")!!.list)
+                car.sync()
+                phone.sync()
+                car.sync()
+                assertEquals(listOf("02", "00", "03"), phone.ids(key))
+                assertEquals(listOf("01", "04"), car.ids(other))
+            }
+        }
+    }
+
     @Test fun earlierBackupKeepsPendingAndLocalState() = scenario { a, b, prefix ->
         val root = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "p83-$prefix")
         val owner = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -379,10 +417,12 @@ internal class PlaylistSyncTest {
     }
 
     @Test fun automaticSourcesAfterMissedCycle() = scenario { a, b, prefix ->
-        val key = a.repo.create(prefix, listOf("00", "01"), true)
         val other = a.repo.create("$prefix-其他", listOf("01"), true)
+        val key = a.repo.create(prefix, listOf("00", "01"), true)
         a.sync()
         b.sync()
+        assertEquals(key, a.db.playlists().quickTarget(a.id)!!.playlistId)
+        assertNull(b.db.playlists().quickTarget(b.id))
         a.db.offline().exclude(Exclusion(a.id, "00"))
         a.watch(key, "00", 1)
         b.repo.add(key, b.version(key), listOf("02"))
@@ -533,6 +573,8 @@ internal class PlaylistSyncTest {
             a.repo.delete(key, a.version(key))
             a.repo.restore(key, a.version(key), prefix)
             assertFalse(a.row(key).recent || a.row(key).autoOffline)
+            assertNull(a.repo.quick("04"))
+            a.repo.add(key, a.version(key), listOf("0${index + 2}"))
             a.repo.automatic(key, a.version(key), true)
             a.watch(key, "01", 2)
             if (index == 1) {
@@ -542,6 +584,7 @@ internal class PlaylistSyncTest {
             }
             a.sync()
             assertTrue(a.row(key).recent && a.row(key).autoOffline)
+            assertEquals(key, a.db.playlists().quickTarget(a.id)!!.playlistId)
             assertEquals(index + 1L, a.row(key).epoch)
         }
         b.sync()

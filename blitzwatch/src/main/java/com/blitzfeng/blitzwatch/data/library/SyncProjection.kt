@@ -47,6 +47,7 @@ internal class SyncProjection(private val db: WatchDatabase, private val id: Str
 
     suspend fun resetDevice(key: String, purged: Boolean = false) {
         val p = local.find(id, key) ?: return
+        local.forgetTarget(id, key)
         local.write(p.copy(activeName = if (purged) null else p.activeName, epoch = p.epoch + 1,
             recent = false, autoOffline = false, revision = p.revision + 1))
     }
@@ -152,6 +153,7 @@ internal class SyncProjection(private val db: WatchDatabase, private val id: Str
                 continue
             }
             val p = local.find(id, key) ?: Playlist(id, key, row.name, local.nextCreation(id), row.manual)
+            if (row.deletedAt != null) local.forgetTarget(id, key)
             val name = labels[key] ?: row.name
             local.write(p.copy(name = name, activeName = labels[key], serverVersion = row.version,
                 manual = row.manual, revision = p.revision + 1, recent = p.recent && row.deletedAt == null,

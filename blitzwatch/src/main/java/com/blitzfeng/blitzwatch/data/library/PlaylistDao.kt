@@ -13,6 +13,13 @@ internal data class Playlist(
     val epoch: Long = 0, val played: Long? = null, val recent: Boolean = false, val autoOffline: Boolean = false,
 )
 
+// 每个授权库只保留本机最近成功新增视频的目标。与播放排序、服务端列表分别存储。
+@Entity(tableName = "quick_targets",
+    foreignKeys = [ForeignKey(Playlist::class, ["localId", "playlistId"], ["localId", "playlistId"],
+        onDelete = ForeignKey.CASCADE)],
+    indices = [Index("localId", "playlistId")])
+internal data class QuickTarget(@PrimaryKey val localId: String, val playlistId: String)
+
 // 不外键关联视频。保留最后一次移除的操作身份，防止旧撤销复活后来再次移除的关系。
 @Entity(tableName = "playlist_items", primaryKeys = ["localId", "playlistId", "videoId"],
     foreignKeys = [ForeignKey(Playlist::class, ["localId", "playlistId"], ["localId", "playlistId"])],
@@ -104,6 +111,15 @@ internal interface PlaylistDao {
     @Query("""SELECT a.* FROM sync_arguments a JOIN sync_operations o USING(operationId)
         WHERE o.localId=:id AND a.operationId=:op ORDER BY a.ordinal, a.videoId""")
     suspend fun arguments(id: String, op: String): List<EditArgument>
+
+    @Upsert suspend fun rememberTarget(target: QuickTarget)
+
+    @Query("""SELECT p.* FROM quick_targets t JOIN playlists p USING(localId, playlistId)
+        WHERE t.localId=:id AND p.activeName IS NOT NULL""")
+    suspend fun quickTarget(id: String): Playlist?
+
+    @Query("DELETE FROM quick_targets WHERE localId=:id AND playlistId=:list")
+    suspend fun forgetTarget(id: String, list: String)
 
     @Query("UPDATE playlists SET recent=0 WHERE localId=:id AND recent=1")
     suspend fun resetRecent(id: String)

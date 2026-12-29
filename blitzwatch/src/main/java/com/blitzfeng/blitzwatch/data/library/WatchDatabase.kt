@@ -104,13 +104,14 @@ internal data class WatchedVideo(val localId: String, val videoId: String)
     entities = [
         Library::class, Author::class, Tag::class, Video::class, VideoTag::class, Asset::class,
         WatchedVideo::class, PlaybackPoint::class, QueueRow::class, HistoryEntry::class,
-        Playlist::class, Membership::class, PendingEdit::class, EditArgument::class,
+        Playlist::class, QuickTarget::class, Membership::class, PendingEdit::class, EditArgument::class,
         SyncPosition::class, ConfirmedList::class, ConfirmedItem::class, Submission::class, SyncRecord::class,
         DownloadTask::class, OfflineFile::class, Exclusion::class,
     ],
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
-        AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7)],
-    version = 7, exportSchema = true,
+        AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7),
+        AutoMigration(from = 7, to = 8)],
+    version = 8, exportSchema = true,
 )
 internal abstract class WatchDatabase : RoomDatabase() {
     abstract fun library(): LibraryDao

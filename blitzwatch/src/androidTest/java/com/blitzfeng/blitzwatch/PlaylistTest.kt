@@ -32,6 +32,8 @@ internal class PlaylistTest {
                 assertEquals(before, state())
             }
             page(5, live, snapshot = true)
+            assertNull(local.quickTarget(id))
+            local.rememberTarget(QuickTarget(id, key))
             local.write(local.find(id, key)!!.copy(autoOffline = true, recent = true))
             val edit = live.copy(version = 6, name = "编辑")
             val now = System.currentTimeMillis()
@@ -45,6 +47,7 @@ internal class PlaylistTest {
             reject(6, edit)
             reject(7, edit)
             assertTrue(local.find(id, key)!!.let { it.autoOffline && it.recent })
+            assertEquals("编辑", local.quickTarget(id)!!.name)
             val deleted = edit.copy(version = 7, epoch = 2, deleted = now)
             page(7, deleted)
             assertTrue(local.find(id, key)!!.let { !it.autoOffline && !it.recent })
@@ -52,6 +55,7 @@ internal class PlaylistTest {
             reject(8, deleted.copy(version = 8))
             reject(8, restored.copy(members = emptyList()))
             page(8, restored)
+            assertNull(local.quickTarget(id))
             val repo = PlaylistRepository({ db }, rev, 0) { LibraryState(demo, revision = rev) }
             repo.rename(key, local.find(id, key)!!.revision, "本机修改")
             page(5, live, snapshot = true)
@@ -85,6 +89,7 @@ internal class PlaylistTest {
             assertTrue(runCatching { repo.add(other, 2, all.take(4)) }.isFailure)
             sql.execSQL("DROP TRIGGER fail_op")
             assertEquals(0, repo.members(other, 2).size)
+            assertEquals(list, f.db.playlists().quickTarget(id)!!.playlistId)
             repo.add(other, 2, all.take(3) + all.first())
             assertTrue(runCatching { repo.save(other, 2, emptyList()) }.isFailure)
             val undo = repo.save(other, 3, listOf(all[2], all[0]))!!
@@ -94,6 +99,7 @@ internal class PlaylistTest {
             repo.rename(other, 6, "新名字")
             f.reopen()
             val dao = f.db.playlists()
+            assertEquals(other, dao.quickTarget(id)!!.playlistId)
             val pending = dao.pending(id)
             assertEquals(listOf("create", "create", "order", "order", "append", "edit", "append", "undo", "rename"),
                 pending.map { it.kind })
@@ -119,6 +125,8 @@ internal class PlaylistTest {
             val next = PlaylistRepository({ f.db }, second, 1) { state }
             assertTrue(runCatching { next.rename(other, 7, "不应覆盖") }.isFailure)
             next.create("旅程")
+            assertNull(next.quick("00"))
+            assertEquals(other, dao.quickTarget(id)!!.playlistId)
             assertEquals(1, dao.pending(second.localId).size)
             assertEquals(pending, dao.pending(id))
         }
@@ -163,15 +171,41 @@ internal class PlaylistTest {
         }
     }
 
+    @Test fun quickTargetOnlyFollowsUniqueNewMembership() = runBlocking {
+        LibraryFixture().use { f ->
+            val rev = f.apply(Sample(5)).library.revision
+            val id = rev.localId
+            val repo = PlaylistRepository({ f.db }, rev, 0) { LibraryState(demo, revision = rev) }
+            val a = repo.create("甲", listOf("00"))
+            val b = repo.create("乙", listOf("01"))
+            val c = repo.create("丙")
+            f.db.playlists().markRecent(id, a)
+            repo.add(a, 1, listOf("00"))
+            repo.assign(repo.assignment("02"), setOf(a, c))
+            repo.assign(repo.assignment("03"), setOf(a), create = "丁")
+            repo.assign(repo.assignment("00"), emptySet())
+            f.reopen()
+            val receipt = repo.quick("04")!!
+            assertEquals(b, receipt.list)
+            assertEquals(a, repo.observe().first().single { it.recent }.playlistId)
+            repo.change(receipt, c)
+            assertEquals(setOf(c), repo.assignment("04").relations.keys)
+            assertEquals(c, repo.quick("04")!!.list)
+            repo.assign(repo.assignment("04"), setOf(a, c))
+            assertEquals(a, repo.quick("04")!!.list)
+        }
+    }
+
     @Test fun quickReceiptsRecycleAndLaterRelationships() = runBlocking {
         LibraryFixture().use { f ->
             val rev = f.apply(Sample(5)).library.revision
             val id = rev.localId
             val repo = PlaylistRepository({ f.db }, rev, 0) { LibraryState(demo, revision = rev) }
             val a = repo.create("甲")
-            val b = repo.create("乙", listOf("00"))
-            assertNull(repo.quick("00"))
             f.db.playlists().markRecent(id, a)
+            assertNull(repo.quick("00"))
+            val b = repo.create("乙", listOf("00"))
+            repo.add(a, 1, listOf("04"))
             val added = repo.quick("00")!!
             assertNull(repo.quick("00")!!.operation)
             repo.change(added, b)
@@ -186,6 +220,10 @@ internal class PlaylistTest {
             assertEquals(setOf(a), repo.assignment("02").relations.keys)
             repo.change(third, create = "丙")
             assertFalse(a in repo.assignment("02").relations)
+            assertEquals("丙", repo.quick("02")!!.name)
+            repo.assign(repo.assignment("04"), emptySet())
+            repo.assign(repo.assignment("02"), setOf(a))
+            assertEquals(a, repo.quick("02")!!.list)
             val row = f.db.playlists().find(id, a)!!
             f.db.playlists().write(row.copy(autoOffline = true))
             repo.delete(a, row.revision)
@@ -193,7 +231,7 @@ internal class PlaylistTest {
             f.reopen()
             assertNull(repo.quick("03"))
             val trash = repo.observe().first().single { it.deleted }
-            assertEquals(1, trash.count)
+            assertEquals(2, trash.count)
             assertTrue(runCatching { repo.restore(a, trash.revision, "甲") }.isFailure)
             repo.restore(a, trash.revision, "甲二")
             assertFalse(f.db.playlists().find(id, a)!!.autoOffline)

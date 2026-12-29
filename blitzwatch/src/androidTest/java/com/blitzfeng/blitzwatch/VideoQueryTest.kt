@@ -21,6 +21,7 @@ internal class VideoQueryTest {
 
     @Test fun migratePopulatedV5AndKeepOffline() = migrate(5)
     @Test fun migratePopulatedV6AndKeepAll() = migrate(6)
+    @Test fun migratePopulatedV7WithoutGuessingTarget() = migrate(7)
 
     private fun migrate(version: Int) = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -57,7 +58,7 @@ internal class VideoQueryTest {
                     db.execSQL("INSERT INTO playback_queue_items VALUES('old','recent',0,'001','001')")
                 }
                 if (version >= 4) {
-                    db.execSQL("INSERT INTO playlists VALUES('old','p','列表',1,1,'列表',1,NULL,0,NULL,0,0)")
+                    db.execSQL("INSERT INTO playlists VALUES('old','p','列表',1,1,'列表',1,NULL,0,1,1,0)")
                     db.execSQL("INSERT INTO playlist_items VALUES('old','p','001','op',0)")
                     db.execSQL("INSERT INTO sync_operations VALUES(1,'op','old','p',NULL,'create','列表',1,1)")
                     db.execSQL("INSERT INTO sync_arguments VALUES('op','001','op',0)")
@@ -76,7 +77,8 @@ internal class VideoQueryTest {
                     assertTrue(base.complete)
                     val revision = HomeRevision(demo, "old", 17, "v17", "digest", 1)
                     assertEquals(revision, base.library!!.revision)
-                    assertEquals(7, db.openHelper.readableDatabase.version)
+                    assertEquals(8, db.openHelper.readableDatabase.version)
+                    assertNull(db.playlists().quickTarget("old"))
                     if (version >= 5) {
                         val copy = db.offline().files("old").single()
                         assertEquals("original", copy.token)
@@ -88,6 +90,7 @@ internal class VideoQueryTest {
                         assertTrue(db.offline().tasks("old").isEmpty())
                     }
                     if (version >= 4) {
+                        assertTrue(db.playlists().find("old", "p")!!.recent)
                         assertEquals("001", db.playlists().items("old", "p").single().videoId)
                         assertEquals("op", db.playlists().pending("old").single().operationId)
                         assertEquals("001", db.playlists().arguments("old", "op").single().videoId)

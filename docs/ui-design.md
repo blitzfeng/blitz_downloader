@@ -63,7 +63,7 @@
 
 - 车机二级栏沿用筛选栏的宽度、窄屏覆盖模式、`extraLarge` 圆角和 `outlineVariant` 边框。手机面板与两端管理、改存及新建共用 [WatchSheet](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/QueuePanel.kt)，标题和底部操作固定，中间内容可滚动。
 - [播放列表行](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/PlaylistHome.kt)最小高度 68 dp，选中使用 `secondaryContainer` 与 `large` 圆角。复用队列的 38 × 50 dp 缩略图、缺图占位、`titleMedium` 主标题与 `bodySmall` 辅助文字。排序箭头和勾选是独立触控区，操作至少 48 dp。整表续播与首页续播按来源分区。
-- [快加反馈](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/QuickSave.kt)放在播放器资料上方，左右留 16 dp，最大宽 560 dp，最小高度 56 dp。使用 `surfaceContainerHigh`、`large` 圆角和 `titleSmall`。成功新增后提供 5 秒更改和撤销，换片保持原目标，不新增常驻按钮。删除确认用统一居中弹窗，确认动作使用 `error`。
+- [快加反馈](../blitzwatch/src/main/java/com/blitzfeng/blitzwatch/ui/QuickSave.kt)放在播放器资料上方，左右留 16 dp，最大宽 560 dp，最小高度 56 dp。使用 `surfaceContainerHigh`、`large` 圆角，状态使用 `titleLarge`，操作使用 `titleMedium`，最小触控高度 56 dp。“更改”置左，“撤销”置右，内部宽度低于 400 dp × 字体缩放倍数时文字独占上行。成功新增后提供 5 秒更改和撤销，换片保持原目标，不新增常驻按钮。删除确认用统一居中弹窗，确认动作使用 `error`。
 
 ## 东看看首页筛选
 

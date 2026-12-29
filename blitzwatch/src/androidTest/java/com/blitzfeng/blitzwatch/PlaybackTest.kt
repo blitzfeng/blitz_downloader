@@ -561,7 +561,8 @@ internal class PlaybackTest {
                 val before = runBlocking { lists.assignment("03").relations }
                 assertEquals(setOf(a, b), before.keys)
                 canvas.performTouchInput { doubleClick() }
-                waitFor(hasText("已在「甲表」中"))
+                // 甲表是本次筛选播放来源，最后真正加过视频的是乙表。
+                waitFor(hasText("已在「乙表」中"))
                 assertEquals(before, runBlocking { lists.assignment("03").relations })
                 assertEquals(listOf("03"), ui { round!!.ids })
                 control("返回首页").performClick()
@@ -607,18 +608,49 @@ internal class PlaybackTest {
         assertEquals(listOf("03", "00"), ui { round!!.ids })
     }
 
+    @Test fun p92bQuickFeedbackAcrossWidths() {
+        val lists = p5Render()
+        val name = "沿海公路与周末的晚霞，留给下一段旅程的风景"
+        runBlocking { lists.create(name, listOf("01")) }
+        p5Click("山海来信 · 11")
+        frame("011")
+        for ((w, h) in listOf(360 to 800, 720 to 1100, 320 to 640)) {
+            // 切换尺寸前等待上一轮提示消失，避免窄屏大字提示盖住双击落点。
+            compose.waitUntilDoesNotExist(hasText("已撤销"), 8000)
+            ui { size = DpSize(w.dp, h.dp) }
+            compose.waitForIdle()
+            canvas.performTouchInput { doubleClick(center.copy(y = height * .35f)) }
+            val message = "已加入「$name」 · 待同步"
+            waitFor(hasText(message))
+            val change = compose.onNodeWithText("更改").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val undo = compose.onNodeWithText("撤销").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val status = compose.onNodeWithText(message).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(change.right <= undo.left)
+            if (w >= 600) assertTrue(change.right <= status.left) else assertTrue(status.bottom <= change.top)
+            // 模拟器写入大图耗时可能超过五秒。先捕获画面，操作完再压缩到磁盘。
+            val bitmap = if (InstrumentationRegistry.getArguments().getString("p5Screens") == "true")
+                InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() else null
+            compose.onNodeWithText("撤销").performClick()
+            waitFor(hasText("已撤销"))
+            assertTrue(runBlocking { lists.assignment("011").relations.isEmpty() })
+            if (bitmap != null) File(compose.activity.cacheDir, "p5-$w-quick.png").outputStream().use {
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        }
+    }
+
     @Test fun p5QuickChangeAfterCutAndRecycle() {
         val lists = p5Render()
-        val a = runBlocking { lists.create("周末出发", listOf("01", "02")) }
         val b = runBlocking { lists.create("海边散步", listOf("011")) }
+        val a = runBlocking { lists.create("周末出发", listOf("01", "02")) }
         p5Click("播放列表")
-        p5Click("周末出发")
+        p5Click("海边散步")
         p5Click("播放全部")
-        frame("01")
+        frame("011")
         control("返回首页").performClick()
         waitFor(hasTestTag("resume"))
         p5Click("播放列表")
-        p5Click("海边散步")
+        p5Click("周末出发")
         waitFor(hasText("播放全部"))
         p5Click("全部")
         p5Click("山海来信 · 11")
@@ -666,11 +698,13 @@ internal class PlaybackTest {
         waitFor(hasText("已保存在本机 · 待同步"))
         val extra = runBlocking { lists.observe().first().single { it.name == "另存" }.playlistId }
         assertEquals(setOf(a, b, extra), runBlocking { lists.assignment("011").relations.keys })
+        canvas.performTouchInput { doubleClick() }
+        waitFor(hasText("已在「另存」中"))
         assertSame(queue, ui { round })
         control("返回首页").performClick()
         waitFor(hasTestTag("resume"))
         p5Click("播放列表")
-        p5Click("周末出发")
+        p5Click("另存")
         p5Click("管理")
         p5Click("删除列表")
         p5Click("确认删除")
@@ -682,11 +716,11 @@ internal class PlaybackTest {
         compose.onNodeWithTag("resume").performClick()
         await { frame && playing && turn?.id == saved.videoId && turn!!.pass >= saved.pass }
         canvas.performTouchInput { doubleClick() }
-        waitFor(hasText("暂无最近播放列表，尚未加入"))
+        waitFor(hasText("尚未加入，请选择播放列表"))
         p5Click("更改")
         waitFor(hasText("更改播放列表"))
         p5Click("新建播放列表")
-        p5Name("周末出发")
+        p5Name("另存")
         p5Click("创建并加入")
         waitFor(hasText("已保存在本机 · 待同步"))
         control("返回首页").performClick()
@@ -698,7 +732,7 @@ internal class PlaybackTest {
         p5Name("重拾周末")
         p5Click("确认恢复")
         waitFor(hasText("重拾周末"))
-        assertEquals(a, runBlocking { lists.observe().first().single { it.name == "重拾周末" }.playlistId })
+        assertEquals(extra, runBlocking { lists.observe().first().single { it.name == "重拾周末" }.playlistId })
     }
 
     @Test fun queueDetailsBothLayoutsAndHistoryClearing() {
@@ -1303,7 +1337,7 @@ internal class PlaybackTest {
         filtered(3)
         frame("03")
         canvas.performTouchInput { doubleClick() }
-        waitFor(hasText("暂无最近播放列表，尚未加入"))
+        waitFor(hasText("尚未加入，请选择播放列表"))
         compose.onNodeWithText("加入播放列表").assertDoesNotExist()
         compose.onNodeWithText("撤销").assertDoesNotExist()
         p5Click("更改")

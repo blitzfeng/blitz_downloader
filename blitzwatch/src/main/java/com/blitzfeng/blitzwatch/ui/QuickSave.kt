@@ -8,6 +8,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.blitzfeng.blitzwatch.data.library.*
@@ -51,7 +52,7 @@ internal class QuickSave(val store: PlaylistRepository, val viewing: ViewingStor
         if (!quick) return@run choose(film, single = false)
         val result = store.quick(film.asset.videoId)
         notice = when {
-            result == null -> SaveNotice("暂无最近播放列表，尚未加入", film, canChange = true)
+            result == null -> SaveNotice("尚未加入，请选择播放列表", film, canChange = true)
             result.operation == null -> SaveNotice("已在「${result.name}」中", film, result)
             else -> SaveNotice("已加入「${result.name}」 · 待同步", film, result)
         }
@@ -96,13 +97,32 @@ internal fun QuickFeedback(state: QuickSave, modifier: Modifier) {
     }
     Surface(modifier.padding(horizontal = BlitzSpacing.content).widthIn(max = 560.dp),
         shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Row(Modifier.heightIn(min = 56.dp).padding(horizontal = BlitzSpacing.inline),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(notice.message, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleSmall)
-            if (notice.canChange) {
-                TextButton({ state.act(notice, true) }) { Text("更改") }
-                if (notice.receipt?.operation != null) TextButton({ state.act(notice, false) }) { Text("撤销") }
+        BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = BlitzSpacing.inline)) {
+            @Composable fun message(modifier: Modifier) {
+                Text(notice.message, modifier, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleLarge)
+            }
+            @Composable fun action(change: Boolean) {
+                if (if (change) notice.canChange else notice.receipt?.operation != null) {
+                    TextButton({ state.act(notice, change) }, Modifier.heightIn(min = 56.dp)) {
+                        Text(if (change) "更改" else "撤销", style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
+            if (notice.canChange && maxWidth < 400.dp * LocalDensity.current.fontScale) {
+                Column(Modifier.fillMaxWidth().padding(top = BlitzSpacing.inline)) {
+                    message(Modifier.padding(horizontal = BlitzSpacing.inline))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        action(true)
+                        action(false)
+                    }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    action(true)
+                    message(Modifier.weight(1f).padding(horizontal = BlitzSpacing.inline))
+                    action(false)
+                }
             }
         }
     }
