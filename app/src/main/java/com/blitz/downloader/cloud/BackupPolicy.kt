@@ -1,8 +1,10 @@
 package com.blitz.downloader.cloud
 
 import android.content.Context
+import com.blitz.downloader.BlitzApp
+import kotlinx.coroutines.flow.update
 
-/** 只决定后续快捷备份和自动标签事件的去向，不触碰两个目标的授权、历史及在途任务。 */
+/** 管理页状态和新任务跟随策略，已有授权、历史及在途任务继续归属各自目标。 */
 internal object BackupPolicy {
     private const val PREFERENCES = "cloud_backup_policy"
     private const val KEY = "selectedTarget"
@@ -15,8 +17,10 @@ internal object BackupPolicy {
         resolve(context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getString(KEY, null))
 
     fun select(context: Context, target: BackupTarget) {
+        val previous = selected(context)
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
             .putString(KEY, target.name).apply()
+        if (previous != target) (context.applicationContext as? BlitzApp)?.videoIndex?.revision?.update { it + 1 }
     }
 
     fun allowsTags(selected: BackupTarget, target: BackupTarget, enabled: Boolean, paused: Boolean) =

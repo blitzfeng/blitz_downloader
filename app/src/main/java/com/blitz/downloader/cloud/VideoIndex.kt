@@ -68,18 +68,26 @@ internal fun fileIdentity(file: java.io.File, stableOnly: Boolean = true): Strin
 /** 设备专用的加速信息与释放凭据，不随业务数据库上传或迁往其他设备。 */
 internal data class VideoScan(val target: String, val version: String, val pending: Set<String>)
 
-internal class VideoIndex(private val app: BlitzApp) {
+internal class VideoIndex(
+    private val app: BlitzApp,
+    val backupTarget: BackupTarget,
+    val revision: MutableStateFlow<Long> = MutableStateFlow(0L),
+) {
     val history by lazy { VideoHistory(app,this) }
     private var scanned: VideoScan? = null
-    private val prefs by lazy { app.getSharedPreferences("cloud_queue",0) }
+    private val prefs by lazy { app.getSharedPreferences(backupTarget.queue,0) }
     private val db by lazy {
-        SQLiteDatabase.openOrCreateDatabase(app.noBackupFilesDir.resolve("video-index.db"), null).apply {
+        val file = if (backupTarget == BackupTarget.VPS) "video-index.db" else "home-video-index.db"
+        SQLiteDatabase.openOrCreateDatabase(app.noBackupFilesDir.resolve(file), null).apply {
             execSQL("CREATE TABLE IF NOT EXISTS stamps (slot TEXT PRIMARY KEY, stamp TEXT, size INTEGER, sha TEXT)")
             execSQL("CREATE TABLE IF NOT EXISTS links (work TEXT PRIMARY KEY, value TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS scan (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
         }
     }
-    val revision = MutableStateFlow(0L)
+    fun changed() {
+        history.progress.value = HistoryProgress()
+        revision.update { it + 1 }
+    }
 
     fun digest(slot: String, stamp: String): Digest? =
         db.rawQuery("SELECT size,sha FROM stamps WHERE slot=? AND stamp=?", arrayOf(slot,stamp)).use {
@@ -111,11 +119,16 @@ internal class VideoIndex(private val app: BlitzApp) {
     }
 
     fun place(row: DownloadedVideoEntity): VideoPlace {
-        val link = link(row)
-        if (link?.released == true) return VideoPlace.CLOUD
+        val vps = app.videoIndex.link(row)
+        if (vps?.released == true) return VideoPlace.CLOUD
+        return app.videoIndexFor(BackupPolicy.selected(app)).localPlace(row, vps)
+    }
+
+    private fun localPlace(row: DownloadedVideoEntity, vps: VideoLink?): VideoPlace {
         val target = prefs.getString("destination",null) ?: return VideoPlace.LOCAL
         val head = prefs.getString("head",null) ?: return VideoPlace.LOCAL
-        if (link?.target == target && link.version == head) return VideoPlace.BACKED
+        val current = if (backupTarget == BackupTarget.VPS) vps else link(row)
+        if (current?.target == target && current.version == head) return VideoPlace.BACKED
         val state = scan(target,head)
         return if (state == null || row.videoKey in state.pending) VideoPlace.PENDING else VideoPlace.LOCAL
     }

@@ -51,7 +51,12 @@ class VideoStorageDialog : ComposeDialogFragment() {
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (ids.isEmpty()) {
                 Text("存储位置",style = MaterialTheme.typography.titleLarge)
-                val progress by app.videoIndex.history.progress.collectAsState()
+                val target = BackupPolicy.selected(app)
+                val progress by app.videoIndexFor(target).history.progress.collectAsState()
+                Text("当前备份目标 · ${target.title}",style = MaterialTheme.typography.bodyMedium)
+                if (target == BackupTarget.HOME) {
+                    Text("已备份按家庭 NAS 记录显示。仅云端、释放和回存仍使用 VPS。",style = MaterialTheme.typography.bodySmall)
+                }
                 Column {
                     for (i in -1..VideoPlace.values().lastIndex) {
                         val place = VideoPlace.values().getOrNull(i)
@@ -70,7 +75,7 @@ class VideoStorageDialog : ComposeDialogFragment() {
                 HorizontalDivider()
                 if (progress.running) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (progress.message.isNotEmpty()) Text(progress.message,style = MaterialTheme.typography.bodySmall)
-                TextButton(enabled = !progress.running,onClick = { app.checkVideoHistory(force = true) }) {
+                TextButton(enabled = !progress.running,onClick = { app.checkVideoHistory(force = true, target = target) }) {
                     Text("核对历史备份")
                 }
                 return@Column

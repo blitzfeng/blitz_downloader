@@ -1,6 +1,7 @@
 package com.blitz.downloader.cloud
 
 import android.os.BatteryManager
+import com.blitz.core.nas.NasTransport
 import com.blitz.downloader.BlitzApp
 import com.blitz.downloader.model.RecoveryNames
 import kotlinx.coroutines.CancellationException
@@ -20,7 +21,7 @@ internal class VideoHistory(private val app: BlitzApp, private val index: VideoI
     suspend fun check(force: Boolean = false) {
         if (!checking.tryLock()) return
         try {
-            val store = CloudStore(app)
+            val store = CloudStore(app, index.backupTarget)
             val prefs = store.prefs
             val version = prefs.getString("head",null)
             val target = prefs.getString("destination",null)
@@ -30,29 +31,33 @@ internal class VideoHistory(private val app: BlitzApp, private val index: VideoI
             }
             if (!force && index.scan(target,version)?.pending?.isEmpty() == true) return
             val config = store.config() ?: throw Problem("请先重新连接网盘")
+            val destination = store.target.destination(config.account, config.library)
             val context = currentCoroutineContext()
             fun guard() {
                 context.ensureActive()
-                ensure(config.destination == target && prefs.getString("generation",null) == config.generation &&
+                ensure(destination == target && prefs.getString("generation",null) == config.generation &&
                     prefs.getString("head",null) == version,"备份配置或版本已变化，请重试")
             }
             fun networkGuard() {
                 guard()
-                ensure(!config.wifi || onWifi(app),"请连接 Wi-Fi 后重试")
+                ensure(!config.wifi || (if (store.target == BackupTarget.HOME) NasTransport.get(app).isWifi()
+                    else onWifi(app)),"请连接 Wi-Fi 后重试")
                 ensure(!config.charging || app.getSystemService(BatteryManager::class.java).isCharging,
                     "请连接充电器后重试")
             }
             networkGuard()
             progress.value = HistoryProgress("正在读取备份清单…",true)
-            val publication = Publication(app.cloudClient(config.account,::networkGuard),config.library)
-            val history = publication.history(latestOnly = true)
-            history.writable()
-            val catalog = history.latest?.catalog ?: throw Problem("未找到完整备份，请检查网盘连接")
+            val catalog = store.withDav(config.account, config.wifi, ::networkGuard) { dav ->
+                val history = Publication(dav,config.library).history(latestOnly = true)
+                history.writable()
+                dav.guard()
+                history.latest?.catalog ?: throw Problem("未找到完整备份，请检查网盘连接")
+            }
             ensure(catalog.versionId == version,"网盘版本已变化，请先在备份页核对")
             val videos = catalog.items.filter { it.type == "video" }.associateBy { it.id }
             val rows = app.database.downloadedVideoDao().getAllByMediaType("video")
             val access = app.mediaRecovery.access
-            val scanner = CloudSnapshot(app,target = target,incremental = true)
+            val scanner = CloudSnapshot(app,target = target,incremental = true,backupTarget = store.target)
             val links = mutableListOf<VideoLink>()
             val pending = mutableSetOf<String>()
             for ((i,row) in rows.withIndex()) {
@@ -60,7 +65,7 @@ internal class VideoHistory(private val app: BlitzApp, private val index: VideoI
                 if (i % 10 == 0) progress.value = HistoryProgress("核对本机视频 ${i+1} / ${rows.size}",true)
                 val item = videos[row.videoKey] ?: continue
                 val path = row.videoPath
-                if (!validSource(path) || index.link(row)?.released == true) continue
+                if (!validSource(path) || app.videoIndex.link(row)?.released == true) continue
                 val member = item.members.single()
                 try {
                     if (access.metadata(path).first != member.size) continue

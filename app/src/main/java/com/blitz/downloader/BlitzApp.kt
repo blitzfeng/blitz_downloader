@@ -1,6 +1,13 @@
 package com.blitz.downloader
 
 import android.app.Application
+import com.blitz.core.nas.NasTransport
+import com.blitz.core.nas.NasUse
+import com.blitz.downloader.cloud.Account
+import com.blitz.downloader.cloud.BackupPolicy
+import com.blitz.downloader.cloud.BackupTarget
+import com.blitz.downloader.cloud.VideoIndex
+import com.blitz.downloader.cloud.WebDav
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,10 +21,16 @@ import com.blitz.downloader.data.VideoTagRepository
 import com.blitz.downloader.data.db.AppDatabase
 
 open class BlitzApp : Application() {
-    internal val videoIndex by lazy { com.blitz.downloader.cloud.VideoIndex(this) }
+    // 原有索引保管 VPS 的释放凭据。两套备份各自核对版本，共用管理页刷新信号。
+    internal val videoIndex by lazy { VideoIndex(this, BackupTarget.VPS) }
+    private val homeVideoIndex by lazy { VideoIndex(this, BackupTarget.HOME, videoIndex.revision) }
+    internal fun videoIndexFor(target: BackupTarget) = when (target) {
+        BackupTarget.VPS -> videoIndex
+        BackupTarget.HOME -> homeVideoIndex
+    }
 
-    internal fun checkVideoHistory(force: Boolean = false) {
-        appScope.launch { videoIndex.history.check(force) }
+    internal fun checkVideoHistory(force: Boolean = false, target: BackupTarget = BackupPolicy.selected(this)) {
+        appScope.launch { videoIndexFor(target).history.check(force) }
     }
 
     val cameraVideoOrganizer by lazy { com.blitz.downloader.data.CameraVideoOrganizer(this) }
@@ -57,8 +70,16 @@ open class BlitzApp : Application() {
         AiTagSuggestionRepository(this)
     }
 
-    internal open fun cloudClient(account: com.blitz.downloader.cloud.Account, guard: () -> Unit) =
-        com.blitz.downloader.cloud.WebDav(account,guard = guard)
+    internal open fun cloudClient(account: Account, guard: () -> Unit) = WebDav(account,guard = guard)
+
+    internal open suspend fun <T> withHomeClient(
+        account: Account, wifiOnly: Boolean, guard: () -> Unit, block: suspend (WebDav) -> T
+    ): T = NasTransport.get(this).withLease(account.root(), NasUse.WEBDAV, wifiOnly) { lease ->
+        block(WebDav(account, lease.client.newBuilder(), guard = {
+            guard()
+            lease.guard()
+        }, registerPool = lease::register, home = true))
+    }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cloud by lazy { com.blitz.downloader.cloud.CloudStore(this) }

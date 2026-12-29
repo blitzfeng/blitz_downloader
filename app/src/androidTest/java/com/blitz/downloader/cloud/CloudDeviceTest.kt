@@ -440,7 +440,11 @@ private class MemoryDav : Interceptor {
             "MKCOL" -> status = 201
             "HEAD","GET" -> if (path in data) body = data.getValue(path) else status = 404
             "PROPFIND" -> {
-                val entries = if (r.body!!.contentLength() > 0) inventory(path)
+                val entries = if (path.trimEnd('/') == HomeBackupRoot.FULL_DISK.path.trimEnd('/')) {
+                    """<D:response><D:href>$path</D:href><D:propstat><D:prop>
+                        <D:resourcetype><D:collection/></D:resourcetype></D:prop>
+                        <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>""" + inventory(path.trimEnd('/'))
+                } else if (r.body!!.contentLength() > 0) inventory(path)
                     else data.keys.filter { it.startsWith("$path/") }.joinToString("") { "<D:href>$it</D:href>" }
                 if (changeAfterInventory && path.endsWith("/versions")) {
                     changeAfterInventory = false
@@ -470,8 +474,88 @@ private class MemoryDav : Interceptor {
     }
 }
 
+class HomeVideoHistoryTest {
+    @get:Rule(order = 0) val selection: org.junit.rules.TestRule = BackupSelectionRule(BackupTarget.HOME)
+    @get:Rule(order = 1) val compose = createEmptyComposeRule()
+
+    @Test fun homePublicationAndReadOnlyBackfillRefreshSelectedBadges() = runBlocking<Unit> {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val app = instrument.targetContext.applicationContext as RecoveryValidationApp
+        check(app.packageName.endsWith(".recoveryvalidation"))
+        val permissions = MediaPermissions.requiredPermissions().toMutableList()
+        if (android.os.Build.VERSION.SDK_INT >= 33) permissions.add(android.Manifest.permission.POST_NOTIFICATIONS)
+        permissions.forEach { instrument.uiAutomation.grantRuntimePermission(app.packageName, it) }
+        val store = CloudStore(app, BackupTarget.HOME)
+        val vps = CloudStore(app, BackupTarget.VPS)
+        val previous = vps.prefs.all
+        val remote = MemoryDav()
+        val site = "https://home.example.invalid:5245/"
+        val account = Account(HomeBackupRoot.FULL_DISK.address(site), "fixture", "synthetic")
+        val config = Config(account, "history", Scope(false,false,false), null, false,false,false)
+        val path = "Download/bDouyin/videos/" + id() + ".mp4"
+        val file = app.mediaRecovery.access.local(path)
+        val index = app.videoIndexFor(BackupTarget.HOME)
+        fun awaitBadge(name: String) = compose.waitUntil(12000) {
+            compose.onAllNodesWithContentDescription(name).fetchSemanticsNodes().size == 1
+        }
+        fun awaitBackup() = compose.waitUntil(30000) {
+            check(!store.prefs.getBoolean("paused",false)) { store.prefs.getString("state","").orEmpty() }
+            store.prefs.getLong("done",-1) == store.prefs.getLong("request",0)
+        }
+        try {
+            app.homeFixture = remote
+            store.save(null)
+            app.database.clearAllTables()
+            file.parentFile!!.mkdirs()
+            file.writeText("fixture")
+            val row = DownloadedVideoEntity(awemeId = id(), downloadType = "post",
+                userName = "合成", filePath = path, createdAtMillis = 100L)
+            app.database.downloadedVideoDao().insert(row)
+            ActivityScenario.launch<MainActivity>(MainActivity.intentFor(app, MainActivity.TAB_MANAGE)).use {
+                awaitBadge("仅本地")
+                store.save(config)
+                awaitBackup()
+                awaitBadge("已备份")
+                assertEquals(store.prefs.getString("head",null), checkNotNull(index.link(row)).version)
+                assertNull(app.videoIndex.link(row))
+                BackupPolicy.select(app, BackupTarget.VPS)
+                awaitBadge("仅本地")
+                BackupPolicy.select(app, BackupTarget.HOME)
+                awaitBadge("已备份")
+
+                // 模拟升级前仅保留家庭备份版本、还未在本机建立关联。
+                val uploaded = remote.uploaded
+                remote.mediaRequests.clear()
+                index.commit(VideoScan("","",emptySet()), emptyList())
+                assertEquals(VideoPlace.PENDING, app.videoIndex.place(row))
+                app.checkVideoHistory()
+                compose.waitUntil(15000) { app.videoIndex.place(row) == VideoPlace.BACKED }
+                awaitBadge("已备份")
+                assertEquals(uploaded, remote.uploaded)
+                assertTrue(remote.mediaRequests.isEmpty())
+                index.commit(VideoScan("","",emptySet()), emptyList())
+                assertEquals(QuickBackup.QUEUED, store.backupChanges(site))
+                awaitBackup()
+                assertEquals(VideoPlace.BACKED, app.videoIndex.place(row))
+                assertEquals(uploaded, remote.uploaded)
+                assertEquals("fixture", file.readText())
+                file.writeText("altered")
+                index.history.check(force = true)
+                awaitBadge("仅本地")
+                assertEquals(previous, vps.prefs.all)
+            }
+        } finally {
+            store.save(null)
+            app.homeFixture = null
+            app.database.clearAllTables()
+            file.delete()
+        }
+    }
+}
+
 class CloudHistoryTest {
-    @get:Rule val compose = createEmptyComposeRule()
+    @get:Rule(order = 0) val selection: org.junit.rules.TestRule = BackupSelectionRule()
+    @get:Rule(order = 1) val compose = createEmptyComposeRule()
 
     @Test fun existingCatalogBackfillsOnOpenAndOnlyOnce() = runBlocking<Unit> {
         val instrument = InstrumentationRegistry.getInstrumentation()
@@ -527,6 +611,10 @@ class CloudHistoryTest {
             remote.mediaRequests.clear()
             assertEquals(VideoPlace.PENDING,index.place(original))
             assertEquals(VideoPlace.CLOUD,index.place(released))
+            BackupPolicy.select(app, BackupTarget.HOME)
+            assertEquals(VideoPlace.CLOUD,index.place(released))
+            assertEquals(VideoPlace.LOCAL,index.place(original))
+            BackupPolicy.select(app, BackupTarget.VPS)
             offline.set(true)
             index.history.check()
             assertEquals(VideoPlace.PENDING,index.place(original))

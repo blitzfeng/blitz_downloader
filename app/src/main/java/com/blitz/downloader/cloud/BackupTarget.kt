@@ -1,7 +1,5 @@
 package com.blitz.downloader.cloud
 
-import com.blitz.core.nas.NasTransport
-import com.blitz.core.nas.NasUse
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -61,11 +59,7 @@ internal suspend fun <T> CloudStore.withDav(
     if (target == BackupTarget.VPS) return block(app.cloudClient(account, ::checkActive))
     val root = account.root()
     HomeBackupRoot.check(root.encodedPath)
-    return NasTransport.get(app).withLease(root, NasUse.WEBDAV, wifiOnly) { lease ->
-        val dav = WebDav(account, lease.client.newBuilder(), guard = {
-            checkActive()
-            lease.guard()
-        }, registerPool = lease::register, home = true)
+    return app.withHomeClient(account, wifiOnly, ::checkActive) { dav ->
         // 任务恢复时也要检查账号授权根，防止服务端改为全盘映射。
         dav.checkHomeRoot()
         block(dav)

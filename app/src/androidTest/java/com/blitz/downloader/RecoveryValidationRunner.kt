@@ -21,6 +21,16 @@ class RecoveryValidationRunner : AndroidJUnitRunner() {
 }
 
 class RecoveryValidationApp : BlitzApp() {
+    @Volatile internal var homeFixture: Interceptor? = null
+    internal override suspend fun <T> withHomeClient(
+        account: com.blitz.downloader.cloud.Account, wifiOnly: Boolean, guard: () -> Unit,
+        block: suspend (com.blitz.downloader.cloud.WebDav) -> T
+    ): T {
+        require(account.root().host == "home.example.invalid")
+        val client = OkHttpClient.Builder().addInterceptor(checkNotNull(homeFixture))
+        return block(com.blitz.downloader.cloud.WebDav(account, client, guard = guard, home = true))
+    }
+
     @Volatile internal var cloudFixture: Interceptor? = null
     internal override fun cloudClient(account: com.blitz.downloader.cloud.Account, guard: () -> Unit): com.blitz.downloader.cloud.WebDav {
         require(account.root().host == "example.invalid")

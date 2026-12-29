@@ -138,10 +138,7 @@ internal class CloudStore(val app: BlitzApp, val target: BackupTarget = BackupTa
                 .putBoolean("charging",config.charging).putBoolean("wifi",config.wifi).commit())
             enqueue()
         }
-        if (target == BackupTarget.VPS) {
-            app.videoIndex.history.progress.value = HistoryProgress()
-            app.videoIndex.revision.value++
-        }
+        app.videoIndexFor(target).changed()
     }
 
     fun action() = synchronized(lock) {
@@ -309,10 +306,12 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                         if (request == prefs.getLong("publishing",-1)) {
                             update(completed.putLong("done",request).putBoolean("manual",false)
                                 .putString("state","备份完成" + prefs.getString("skipped","").orEmpty()),true)
-                            if (target == BackupTarget.VPS) app.checkVideoHistory()
+                            app.videoIndexFor(target).changed()
+                            app.checkVideoHistory(target = target)
                             return@withDav Result.success()
                         }
                         update(completed,true)
+                        app.videoIndexFor(target).changed()
                     }
                     ensure(head?.versionId == prefs.getString("head",null),"远端版本已变化，请重新测试并确认接管")
                     var last = 0L
@@ -357,7 +356,7 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                     if (!forceDatabase && incremental && head != null && (prefs.getString("fingerprint",null) == fingerprint ||
                             (sameCatalog && head.scope == config.scope && plan.database == null &&
                                 (tagsOnly || (!config.scope.attachments && plan.gaps.isEmpty()))))) {
-                        if (target == BackupTarget.VPS && !tagsOnly) app.videoIndex.published(destination, checkNotNull(parent), plan)
+                        if (!tagsOnly) app.videoIndexFor(target).published(destination, checkNotNull(parent), plan)
                         val state = if (tagsOnly) "已备份作品的标签没有变化" else "扫描完成，没有新变化$skipped"
                         update(prefs.edit().putLong("done",request).putString("state",state)
                             .putInt("files",0).putInt("count",0).putLong("bytes",0).putLong("total",0),true)
@@ -384,10 +383,9 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                     }
                     dav.guard()
                     val catalog = checkNotNull(pub.committedCatalog)
-                    if (target == BackupTarget.VPS) {
-                        if (tagsOnly) app.videoIndex.advanceTags(destination,requireNotNull(parent).versionId,catalog)
-                        else app.videoIndex.published(destination,catalog,plan)
-                    }
+                    val index = app.videoIndexFor(target)
+                    if (tagsOnly) index.advanceTags(destination,requireNotNull(parent).versionId,catalog)
+                    else index.published(destination,catalog,plan)
                     val completedState = when {
                         !tagsOnly -> "备份完成$skipped"
                         plan.tagBase != null -> "标签增量已同步，沿用完整数据库 #" + plan.tagBase.sequence
@@ -397,10 +395,7 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                     update(journal.clearPrivate().putString("fingerprint",fingerprint).putBoolean("manual",false)
                         .putString("head",result.versionId).putLong("success",result.completedAt)
                         .putLong("done",request).putString("state",completedState),true)
-                    if (target == BackupTarget.VPS) {
-                        app.videoIndex.history.progress.value = HistoryProgress()
-                        app.videoIndex.revision.value++
-                    }
+                    index.changed()
                     Result.success()
                 }
             } catch (_: Waiting) {
