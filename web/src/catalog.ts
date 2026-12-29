@@ -99,11 +99,13 @@ export const catalog = version
       c.items.every((i) => authors.has(i.authorKey) && i.tagKeys.every((k) => tags.has(k)))
     )
   })
-export type Catalog = z.infer<typeof catalog>
-export type Item = z.infer<typeof item>
+export type Catalog = Omit<z.infer<typeof catalog>, 'items'> & { items: Item[] }
+export type Item = z.infer<typeof item> & {
+  home?: { order: number; display: Member | null; duration: number | null }
+}
 export type Member = z.infer<typeof member>
 export type Edition = { data: Catalog; time: number; sequence: number; skipped: number }
-export type Sort = 'downloadedAtMs' | 'publishedAtSec' | 'diggCount'
+export type Sort = 'order' | 'downloadedAtMs' | 'publishedAtSec' | 'diggCount'
 export const defaults = () => ({
   query: '',
   author: '',
@@ -131,7 +133,11 @@ export function select(data: Catalog, filters: ReturnType<typeof defaults>) {
         (!f.tags.length ||
           (f.any ? f.tags.some((t) => i.tagKeys.includes(t)) : f.tags.every((t) => i.tagKeys.includes(t)))),
     )
-    .sort((a, b) => (b[f.sort] ?? -1) - (a[f.sort] ?? -1) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .sort((a, b) =>
+      f.sort === 'order'
+        ? (a.home?.order ?? 0) - (b.home?.order ?? 0)
+        : (b[f.sort] ?? -1) - (a[f.sort] ?? -1) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    )
 }
 export function date(ms: number, time = true) {
   const d = new Date(ms)
@@ -146,7 +152,13 @@ export function date(ms: number, time = true) {
   )
 }
 export const published = (i: Item, time = false) =>
-  i.publishedAtSec ? '发布于 ' + date(i.publishedAtSec * 1000, time) : '发布时间未知'
+  i.home
+    ? i.downloadedAtMs
+      ? '修改于 ' + date(i.downloadedAtMs, time)
+      : '修改时间未知'
+    : i.publishedAtSec
+      ? '发布于 ' + date(i.publishedAtSec * 1000, time)
+      : '发布时间未知'
 export const likes = (i: Item) =>
   i.diggCount === null
     ? '—'

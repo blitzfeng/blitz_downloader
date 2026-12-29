@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, onUnmounted, provide } from 'vue'
 import { Zap, RefreshCw, LogOut, Cloud, FolderOpen } from '@lucide/vue'
-import { OpenList, Failure, type DiskSpace } from './openlist'
+import { homeMode, OpenList, Failure, type DiskSpace } from './openlist'
 import type { Edition } from './catalog'
 import { source } from './media'
 import Library from './Library.vue'
@@ -80,9 +80,10 @@ async function refresh(target = library.value) {
       return
     }
     library.value = target || all[0] || ''
-    void api.storage(library.value).then((result) => {
-      if (client === api && request === storageRequest) space.value = result
-    })
+    if (!homeMode)
+      void api.storage(library.value).then((result) => {
+        if (client === api && request === storageRequest) space.value = result
+      })
     const current = library.value ? await api.load(library.value) : null
     if (client !== api) return
     edition.value = current
@@ -91,7 +92,7 @@ async function refresh(target = library.value) {
     if (client !== api) return
     if (request === storageRequest && !space.value) space.value = null
     message.value =
-      (err instanceof Failure ? err.message : '无法读取备份，请检查网络并重试') +
+      (err instanceof Failure ? err.message : '无法读取索引，请检查网络或目录授权') +
       (edition.value ? '。仍显示上次校验的版本。' : '')
   } finally {
     if (client === api) pending.value = false
@@ -104,8 +105,10 @@ async function refresh(target = library.value) {
       <div class="brand">
         <span><Zap /></span>Blitz
       </div>
-      <h1>登录媒体库</h1>
-      <p>使用网盘普通账号，查看手机已备份的作品。</p>
+      <h1>{{ homeMode ? '登录家庭媒体库' : '登录媒体库' }}</h1>
+      <p>
+        {{ homeMode ? '使用家庭网盘普通账号，浏览视频和照片。' : '使用网盘普通账号，查看手机已备份的作品。' }}
+      </p>
       <label>账号<input v-model="account" autocomplete="username" required :disabled="pending" /></label>
       <label
         >密码<input
@@ -126,11 +129,25 @@ async function refresh(target = library.value) {
         <span><Zap /></span>Blitz
       </div>
       <Cloud :size="38" />
-      <h1>{{ pending ? '正在校验备份…' : message ? '暂时无法打开媒体库' : '还没有完整备份' }}</h1>
+      <h1>
+        {{
+          pending
+            ? '正在校验索引…'
+            : message
+              ? '暂时无法打开媒体库'
+              : homeMode
+                ? '等待媒体发布'
+                : '还没有完整备份'
+        }}
+      </h1>
       <p>
         {{
           message ||
-          (pending ? '正在读取作品索引' : '请在手机设置中打开「网盘备份与恢复」，完成首次备份后刷新。')
+          (pending
+            ? '正在读取作品索引'
+            : homeMode
+              ? '请在扫描器发布后刷新。'
+              : '请在手机设置中打开「网盘备份与恢复」，完成首次备份后刷新。')
         }}
       </p>
       <select
@@ -142,7 +159,7 @@ async function refresh(target = library.value) {
       >
         <option v-for="id in libraries" :key="id">{{ id }}</option>
       </select>
-      <StorageUsage :space="space" />
+      <StorageUsage v-if="!homeMode" :space="space" />
       <button class="primary" @click="refresh()" :disabled="pending"><RefreshCw />刷新</button>
       <a href="/"><FolderOpen /> 文件管理</a>
       <button @click="logout()"><LogOut />退出登录</button>
@@ -160,6 +177,6 @@ async function refresh(target = library.value) {
     @refresh="refresh"
     @logout="logout()"
   >
-    <StorageUsage :space="space" />
+    <StorageUsage v-if="!homeMode" :space="space" />
   </Library>
 </template>

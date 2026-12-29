@@ -30,6 +30,9 @@ import { useDownload } from './media'
 import Thumb from './Thumb.vue'
 import Detail from './Detail.vue'
 
+import { homeMode } from './openlist'
+const sourceTitle = (key: string) => (key === 'Collections' ? '自制合集' : '本地媒体')
+
 const props = defineProps<{
   edition: Edition
   account: string
@@ -39,8 +42,11 @@ const props = defineProps<{
   revision: number
 }>()
 const emit = defineEmits<{ refresh: [library?: string]; logout: [] }>()
+const collections = props.edition.data.libraryId === 'Collections' && homeMode
+const groupName = homeMode ? (collections ? '合集' : '文件夹') : '作者'
 const data = computed(() => props.edition.data)
 const f = reactive(defaults())
+if (collections) f.sort = 'order'
 const results = computed(() => select(data.value, f))
 const sections = [
   { label: '我的收藏', flag: 'collected', icon: Bookmark },
@@ -50,7 +56,7 @@ const sections = [
 const types = [
   ['', '全部'],
   ['video', '视频'],
-  ['image', '图集'],
+  ['image', homeMode ? '图片' : '图集'],
 ]
 const list = ref(false)
 const accountOpen = ref(false)
@@ -102,6 +108,7 @@ function toggleTag(k: string) {
 }
 function reset(all = false) {
   Object.assign(f, defaults(), all ? {} : { type: f.type, sort: f.sort })
+  if (all && collections) f.sort = 'order'
   authorText.value = ''
   tagText.value = ''
   expanded.value = filtering.value = menu.value = false
@@ -204,8 +211,19 @@ function expandTags() {
         >
           <CirclePlay />全部作品<small>{{ data.items.length.toLocaleString() }}</small>
         </button>
+        <template v-if="homeMode">
+          <button
+            v-for="id in libraries"
+            :key="id"
+            :class="{ selected: id === data.libraryId }"
+            :disabled="pending"
+            @click="emit('refresh', id)"
+          >
+            <component :is="id === 'Collections' ? Play : FolderOpen" />{{ sourceTitle(id) }}
+          </button>
+        </template>
         <button
-          v-for="s in sections"
+          v-for="s in homeMode ? [] : sections"
           :key="s.flag"
           :aria-pressed="f[s.flag]"
           @click="toggleSection(s.flag)"
@@ -214,14 +232,15 @@ function expandTags() {
         </button>
       </nav>
       <div class="author-heading">
-        作者<button title="搜索作者" @click="allAuthors = !allAuthors"><Search /></button>
+        {{ groupName
+        }}<button :title="'搜索' + groupName" @click="allAuthors = !allAuthors"><Search /></button>
       </div>
       <input
         v-if="allAuthors"
         class="author-search"
         v-model="authorText"
-        placeholder="搜索作者"
-        aria-label="搜索作者"
+        :placeholder="'搜索' + groupName"
+        :aria-label="'搜索' + groupName"
       />
       <div class="authors">
         <button
@@ -235,7 +254,7 @@ function expandTags() {
           ><small>{{ a.count }}</small>
         </button>
         <button class="accent" v-if="authors.length > 5" @click="allAuthors = !allAuthors">
-          {{ allAuthors ? '收起' : '查看全部作者 ›' }}
+          {{ allAuthors ? '收起' : '查看全部' + groupName + ' ›' }}
         </button>
       </div>
       <slot />
@@ -247,7 +266,7 @@ function expandTags() {
         </button>
         <div v-if="accountOpen" class="account-menu">
           <select
-            v-if="libraries.length > 1"
+            v-if="!homeMode && libraries.length > 1"
             :value="data.libraryId"
             :disabled="pending"
             aria-label="备份库"
@@ -263,17 +282,24 @@ function expandTags() {
     <main class="browse">
       <header class="top">
         <button class="mobile" aria-label="打开侧栏" @click="menu = true"><Menu /></button>
-        <h1>媒体库</h1>
+        <h1>{{ homeMode ? '家庭媒体库' : '媒体库' }}</h1>
         <label class="search"
           ><Search /><input
             type="search"
             v-model="f.query"
-            placeholder="搜索作品、作者"
-            aria-label="搜索作品、作者"
+            :placeholder="'搜索作品、' + groupName"
+            :aria-label="'搜索作品、' + groupName"
         /></label>
-        <button class="sync" title="刷新备份" :disabled="pending" @click="emit('refresh')">
+        <button
+          class="sync"
+          :title="homeMode ? '刷新索引' : '刷新备份'"
+          :disabled="pending"
+          @click="emit('refresh')"
+        >
           <RefreshCw :class="{ spin: pending }" /><span
-            >备份于 {{ date(edition.time) }}<br />第 {{ edition.sequence }} 版 ·
+            >{{ homeMode ? '更新于' : '备份于' }} {{ date(edition.time) }}<br /><template v-if="!homeMode"
+              >第 {{ edition.sequence }} 版 ·</template
+            >
             {{ data.items.length }} 部作品</span
           >
         </button>
@@ -293,9 +319,10 @@ function expandTags() {
         </button>
         <label class="sort"
           ><ArrowDownWideNarrow /><select aria-label="排序" v-model="f.sort">
-            <option value="downloadedAtMs">下载时间 ↓</option>
-            <option value="publishedAtSec">发布时间 ↓</option>
-            <option value="diggCount">点赞数 ↓</option>
+            <option v-if="homeMode" value="order">{{ collections ? '合集顺序' : '目录顺序' }}</option>
+            <option value="downloadedAtMs">{{ homeMode ? '修改时间 ↓' : '下载时间 ↓' }}</option>
+            <option v-if="!homeMode" value="publishedAtSec">发布时间 ↓</option>
+            <option v-if="!homeMode" value="diggCount">点赞数 ↓</option>
           </select></label
         >
         <button title="网格视图" class="view" :aria-pressed="!list" @click="list = false">
@@ -303,7 +330,7 @@ function expandTags() {
         </button>
         <button title="列表视图" class="view" :aria-pressed="list" @click="list = true"><List /></button>
       </div>
-      <div class="chips">
+      <div v-if="!homeMode" class="chips">
         <Tags /><button class="chip" :aria-pressed="!f.tags.length" @click="f.tags = []">全部标签</button>
         <button
           class="chip"
@@ -314,11 +341,7 @@ function expandTags() {
         >
           {{ t.name }}
         </button>
-        <button
-          v-if="tags.length > 6"
-          class="chip"
-          @click="expandTags"
-        >
+        <button v-if="tags.length > 6" class="chip" @click="expandTags">
           {{ expanded ? '收起' : '更多' }}<ChevronDown />
         </button>
         <input v-if="expanded" placeholder="搜索标签" v-model="tagText" />
@@ -329,7 +352,7 @@ function expandTags() {
       <div v-if="filtering" class="filters">
         <b>多标签</b><button class="chip" :aria-pressed="!f.any" @click="f.any = false">同时满足</button>
         <button class="chip" :aria-pressed="f.any" @click="f.any = true">满足任一</button>
-        <label v-for="s in sections" :key="s.flag"
+        <label v-for="s in homeMode ? [] : sections" :key="s.flag"
           ><input type="checkbox" v-model="f[s.flag]" />{{ s.label }}</label
         >
         <button class="accent" @click="reset()">清空筛选</button>
@@ -341,7 +364,7 @@ function expandTags() {
         <button v-if="f.author" class="chip" @click="f.author = ''">
           {{ authorMap.get(f.author) }}<X />
         </button>
-        <template v-for="s in sections" :key="s.flag"
+        <template v-for="s in homeMode ? [] : sections" :key="s.flag"
           ><button v-if="f[s.flag]" class="chip" @click="f[s.flag] = false">{{ s.label }}<X /></button
         ></template>
         <button v-if="f.tags.length > 1" @click="f.any = !f.any">
@@ -371,9 +394,10 @@ function expandTags() {
               <b class="ellipsis">{{ title(item) }}</b>
               <span class="byline"
                 ><span class="avatar">{{ initial(author(item)) }}</span
-                ><span class="ellipsis">{{ author(item) }}</span> <Heart :class="{ liked: item.liked }" />{{
-                  likes(item)
-                }}</span
+                ><span class="ellipsis">{{ author(item) }}</span>
+                <template v-if="!homeMode"
+                  ><Heart :class="{ liked: item.liked }" />{{ likes(item) }}</template
+                ></span
               >
               <small>{{ published(item) }}</small>
             </span>

@@ -1,6 +1,6 @@
 # 私人网盘换机交接
 
-家庭存储试验见[家庭媒体库与东看看直连验证](home-media-storage.md)。先用独立测试目录验证路由器插件，现有云端部署保持不变。
+家庭 NAS 的[目录规划、四类媒体来源和部署记录](home-media-storage.md)单独维护。家庭站点计划复用云端的 [Library 源码](project-layout.md)，备份目标和数据独立。
 
 **2026-12-18 交接状态**　OpenList 和 HTTPS 已部署。Android 已接入「设置 → 网盘备份与恢复」，默认关闭。[操作、数据范围和隔离验收](cloud-backup.md)。未在正式网盘执行备份。[只读媒体库](../web/README.md) 已上线，使用网盘普通账号登录同源的 `/library/`。网页不使用数据库恢复密钥。[联调和回退记录](web-media-library.md)。
 
