@@ -30,7 +30,9 @@ enum class NasError(val hint: String) {
     TUNNEL("组网失败，请检查组网配置后重试"),
 }
 
-class NasFailure(val reason: NasError) : IOException(reason.hint)
+class NasFailure(val reason: NasError) : IOException(reason.hint) {
+    internal var joinDiagnostics: JoinDiagnostics? = null
+}
 
 internal class NasSockets(private val destination: InetSocketAddress) : SocketFactory() {
     override fun createSocket(): Socket = object : Socket(Proxy.NO_PROXY) {

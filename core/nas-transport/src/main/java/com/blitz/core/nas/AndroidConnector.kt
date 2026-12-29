@@ -137,9 +137,12 @@ internal class AndroidConnector(private val node: NasNode) : Connector {
         val profile = requireNotNull(config.profile)
         val port = nativeCall { ServerSocket(0, 1, LOOPBACK).use { it.localPort } }
         val target = InetSocketAddress(LOOPBACK, port)
-        fun direct() = nativeCall {
+        val diagnostics = JoinDiagnostics(network, handle != 0L)
+        fun direct(diagnose: Boolean = false) = nativeCall {
             val json = Native.collectNetworkInfos(4) ?: "{}"
-            homeConnections(json, profile.target) to hasPeer(json)
+            val joined = hasPeer(json)
+            if (diagnose) diagnostics.observe(json, joined)
+            homeConnections(json, profile.target) to joined
         }
         fun policy() = nativeCall {
             if (handle == 0L) true else {
@@ -167,9 +170,12 @@ internal class AndroidConnector(private val node: NasNode) : Connector {
             }
             while (true) {
                 currentCoroutineContext().ensureActive()
-                val (connections, joined) = direct()
+                val (connections, joined) = direct(diagnose = true)
                 val elapsed = SystemClock.elapsedRealtime() - begin
-                if (elapsed >= 210_000) throw NasFailure(if (joined) NasError.DIRECT else NasError.JOIN)
+                if (elapsed >= 210_000) {
+                    if (joined) throw NasFailure(NasError.DIRECT)
+                    throw NasFailure(NasError.JOIN).also { it.joinDiagnostics = diagnostics }
+                }
                 if (policy() && connections.isNotEmpty()) {
                     val family = connections.mapNotNull(::connectionFamily).distinct().joinToString("+")
                     val label = listOf("家庭 P2P 直连", family).filter(String::isNotEmpty).joinToString(" ")
@@ -188,7 +194,8 @@ internal class AndroidConnector(private val node: NasNode) : Connector {
                     return path
                 }
                 val stage = if (joined) "已连接组网节点，等待家庭 P2P" else "等待协调节点"
-                report("$stage · ${elapsed / 1000} / 210 秒 · $vpn")
+                val detail = if (joined) "" else "\n${diagnostics.summary()}"
+                report("$stage · ${elapsed / 1000} / 210 秒 · $vpn$detail")
                 delay(minOf(1000L, 210_000 - elapsed))
             }
         } finally {
