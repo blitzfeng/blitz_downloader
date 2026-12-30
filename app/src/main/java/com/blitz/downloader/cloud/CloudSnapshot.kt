@@ -104,7 +104,7 @@ internal fun verifyDiagnosticStamp(target: BackupTarget, before: String, after: 
 // 只把能够确定的单部作品缺件交给用户确认。授权、网络和目录扫描错误仍中止整批。
 private class IncompleteMedia(val detail: String, val path: String) : Exception()
 internal data class MediaGap(val work: String, val type: String, val reason: String, val keepPrevious: Boolean,
-    val signature: String) {
+    val signature: String, @Transient val displayName: String = "") {
     val description get() = (if (type == "image") "图集 " else "视频 ") + work + " · " + reason +
         if (keepPrevious) "（保留云端旧版）" else ""
 }
@@ -117,11 +117,13 @@ internal data class Plan(val catalog: Catalog, val sources: Map<String,List<Sour
     val diagnostics: List<Diagnostic>, val review: List<String>, val gaps: List<MediaGap>,
     val cloudPaths: Map<String,List<String>> = emptyMap(), val tagsOnly: Boolean = false,
     val tagBase: TagBase? = null) {
+    val hasBackupContent get() = sources.isNotEmpty() || cloudPaths.isNotEmpty() || database != null
+
     fun requireApproved(approved: Set<String>) {
         gaps.firstOrNull { it.signature !in approved }?.let {
             throw Problem(it.description + "，请重新预览并确认范围")
         }
-        ensure(gaps.isEmpty() || sources.isNotEmpty() || cloudPaths.isNotEmpty() || database != null, "没有可备份的本机作品，请先补齐原件")
+        ensure(gaps.isEmpty() || hasBackupContent, "没有可备份的本机作品，请先补齐原件")
     }
 
     val texts = diagnostics.withIndex().filter { it.value.image == null }
@@ -326,11 +328,18 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
                 authors[a] = Label(a,clean(author))
                 val rel = str("userRelation").split('|')
                 val label = checkedWorkId(work,restored,num("id"),::clean)
+                fun recordGap(gap: MediaGap) {
+                    // 标题仅供本机清单展示，不参与断点指纹，也不写进远端索引。
+                    val name = if (backupTarget == BackupTarget.HOME)
+                        listOf(clean(author).take(60),clean(str("desc")).take(120)).map { it.trim() }
+                            .filter { it.isNotBlank() }.joinToString(" · ") else ""
+                    gaps += gap.copy(displayName = name)
+                }
                 val selected = mutableListOf<Source>()
                 val released = if (type == "video") app.videoIndex.get(work)?.takeIf { it.released && it.path == main } else null
                 if (released != null) {
                     if (backupTarget == BackupTarget.HOME) {
-                        gaps += released.homeGap(label, old != null)
+                        recordGap(released.homeGap(label, old != null))
                         return@rows
                     }
                     ensure(access.releasedVideoMissing(main), "仅云端视频原路径被占用或无法核对，请检查目录或回存")
@@ -368,7 +377,7 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
                     if (old == null || !validSource(main) || !access.canUseFile() || !access.definitelyMissing(main)) {
                         // 不选取半套图集。已存在的作品仍指向上次完整版本，未发布过的只留在数据库。
                         val signature = hash(json.toJson(listOf(work,type,main,e.path,e.detail)))
-                        gaps += MediaGap(label,type,e.detail,old != null,signature)
+                        recordGap(MediaGap(label,type,e.detail,old != null,signature))
                         return@rows
                     }
                 } catch (e: Exception) {

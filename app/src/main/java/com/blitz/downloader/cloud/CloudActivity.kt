@@ -487,7 +487,7 @@ private fun CloudPanel(app: BlitzApp, target: BackupTarget, selected: Boolean, s
                 Choice("跳过缺件作品", !busy, skipMissing) { skipMissing = it }
             }
         }
-        if (skipMissing) Hint("只跳过已确认的缺件，保留旧版。新增缺件需重新预览。")
+        if (skipMissing) Hint("自动跳过新增缺件，保留旧版。备份后可查看清单。")
         backupScope()
         if (usingActive && config.library == library && config.scope == Scope(database,attachments,summary)
             && (wifi != config.wifi || charging != config.charging ||
@@ -645,7 +645,7 @@ private fun CloudPanel(app: BlitzApp, target: BackupTarget, selected: Boolean, s
                                 append("新增或变化 ${media.added} 个（${size(media.addedBytes)}）。索引和加密内容另计。")
                             } else "预计新增 ${size(delta)}，另计索引和加密开销。"
                             Preview(total + (if (home) "\n" else "") + detail,delta,latest?.commit?.versionId,
-                                plan.review, plan.gaps, plan.gaps.isEmpty() || plan.sources.isNotEmpty() || plan.cloudPaths.isNotEmpty() || database)
+                                plan.review, plan.gaps, plan.gaps.isEmpty() || plan.hasBackupContent)
                         } finally { dir.deleteRecursively() }
                     }
                     storageRefresh++
@@ -683,12 +683,12 @@ private fun CloudPanel(app: BlitzApp, target: BackupTarget, selected: Boolean, s
                     else -> "确认账号根映射到 /BlitzDownloader，已核对范围和图集，其他发布设备已停止"
                 }
                 val warning = if (home && p.head == null) "确认首次备份到此库，" else ""
-                val skipped = if (home && skipMissing && p.gaps.isNotEmpty()) "确认跳过上述 ${p.gaps.size} 部缺件作品，" else ""
-                Choice(skipped + warning + consent,!busy && !needsKey,accepted) { accepted = it }
+                Choice(warning + consent,!busy && !needsKey,accepted) { accepted = it }
                 Button(enabled = selected && !busy && !needsKey && accepted && p.canPublish && (p.gaps.isEmpty() || if (home) skipMissing else allowGaps),onClick = {
                     runJob {
                         val next = Config(account,library,selection,secret?.export(),!home && tagBackup,wifi,charging,
-                            approvedGaps = p.gaps.map { it.signature }.toSet(), skipMissing = skipMissing.takeIf { home })
+                            approvedGaps = if (home) emptySet() else p.gaps.map { it.signature }.toSet(),
+                            skipMissing = skipMissing.takeIf { home })
                         withContext(Dispatchers.IO) { store.save(next, p.head, reuseHomeMedia) }
                         requestNotifications()
                         saved = true

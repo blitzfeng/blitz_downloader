@@ -26,6 +26,7 @@ internal fun BackupOverview(app: BlitzApp, target: BackupTarget, selected: Boole
     var detail by remember { mutableStateOf("") }
     var progress by remember { mutableStateOf<Float?>(null) }
     var lastSuccess by remember { mutableLongStateOf(0L) }
+    var completed by remember { mutableLongStateOf(0L) }
     fun size(n: Long) = Formatter.formatFileSize(app,n)
     fun runAction(block: suspend () -> Unit) {
         busy = true
@@ -88,6 +89,7 @@ internal fun BackupOverview(app: BlitzApp, target: BackupTarget, selected: Boole
                 else -> ""
             }
             lastSuccess = prefs.getLong("success", 0)
+            completed = prefs.getLong("done",0)
             val count = prefs.getInt("count",0)
             val files = prefs.getInt("files",0)
             title = state
@@ -136,6 +138,7 @@ internal fun BackupOverview(app: BlitzApp, target: BackupTarget, selected: Boole
         }
     }
     if (current == null) return
+    if (home) key(completed) { SkippedWorks(store,current) }
     val range = buildList {
         add("媒体和封面")
         if (current.scope.database) add("加密数据库")
@@ -145,7 +148,8 @@ internal fun BackupOverview(app: BlitzApp, target: BackupTarget, selected: Boole
     val limits = buildList {
         add(if (current.wifi) "仅 Wi-Fi" else "允许移动网络")
         if (current.charging) add("仅充电")
-        if (current.approvedGaps.orEmpty().isNotEmpty()) add("跳过已确认缺件")
+        if (home && current.prefersSkipping) add("自动跳过缺件")
+        else if (current.approvedGaps.orEmpty().isNotEmpty()) add("跳过已确认缺件")
     }
     Text(range.joinToString("、"), style = MaterialTheme.typography.bodyMedium)
     Text(limits.joinToString(" · "), style = MaterialTheme.typography.bodyMedium,
@@ -167,6 +171,48 @@ internal fun BackupOverview(app: BlitzApp, target: BackupTarget, selected: Boole
             }) { Text("备份完整数据库") }
         }
         RetentionPanel(store, !busy && action != BackupAction.PAUSE && prefs.contains("head"), lastSuccess) { busy = it }
+    }
+}
+
+@Composable
+private fun SkippedWorks(store: CloudStore, config: Config) {
+    var report by remember { mutableStateOf<GapReport?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
+    var page by remember { mutableIntStateOf(0) }
+    LaunchedEffect(store,config) {
+        try {
+            report = withContext(Dispatchers.IO) { store.lastReport(config) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) { failed = true }
+    }
+    if (failed) Hint("无法读取本机跳过清单")
+    val last = report ?: return
+    val count = last.works.size
+    val pageSize = 10
+    TextButton(onClick = { expanded = !expanded; page = 0 }) {
+        Text(if (expanded) "收起跳过清单" else "查看跳过的作品（$count）")
+    }
+    if (!expanded) return
+    Text("最近一次扫描 · " + date(last.scannedAt), style = MaterialTheme.typography.titleMedium)
+    val start = page * pageSize
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.padding(BlitzSpacing.content),verticalArrangement = Arrangement.spacedBy(BlitzSpacing.inline)) {
+            last.works.subList(start,minOf(start + pageSize,count)).forEachIndexed { index, work ->
+                if (index > 0) HorizontalDivider()
+                if (work.name.isNotBlank()) Text(work.name, style = MaterialTheme.typography.titleSmall)
+                Text(work.description, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+    if (count > pageSize) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            TextButton(enabled = page > 0, onClick = { page-- }) { Text("上一页") }
+            Text("${page + 1} / ${(count + pageSize - 1) / pageSize}")
+            TextButton(enabled = start + pageSize < count, onClick = { page++ }) { Text("下一页") }
+        }
     }
 }
 

@@ -33,9 +33,14 @@ internal class Config(val account: Account, val library: String, val scope: Scop
     val wifi: Boolean, val charging: Boolean, val generation: String = id(),
     // 旧版加密配置未包含此字段，按未授权跳过处理。
     val approvedGaps: Set<String>? = null,
-    // 仅记住家庭预览的开关状态。发布仍逐项校对已确认的缺件签名。
+    // 只有家庭用户明确开启开关后才自动跳过新缺件。旧版逐项许可保持原范围。
     val skipMissing: Boolean? = null) {
-    val prefersSkipping get() = skipMissing ?: approvedGaps.orEmpty().isNotEmpty()
+    val prefersSkipping get() = skipMissing == true
+    fun allowedGaps(target: BackupTarget, gaps: List<MediaGap>): Set<String> = when {
+        target != BackupTarget.HOME || skipMissing == null -> approvedGaps.orEmpty()
+        skipMissing -> gaps.mapTo(hashSetOf()) { it.signature }
+        else -> emptySet()
+    }
     val destination get() = BackupTarget.VPS.destination(account, library)
 }
 
@@ -58,12 +63,22 @@ internal enum class QuickBackup { SETUP, REFRESH, AUTHORIZE, PREPARE, QUEUED, RE
 
 internal data class LibrarySelection(val libraries: List<String>, val selected: String, val previous: Commit?)
 
+internal data class SkippedWork(val name: String, val description: String)
+internal data class GapReport(val destination: String, val scannedAt: Long, val works: List<SkippedWork>)
+
 internal class CloudStore(val app: BlitzApp, val target: BackupTarget = BackupTarget.VPS) {
     val prefs = app.getSharedPreferences(target.queue,0)
     val root = File(app.noBackupFilesDir.canonicalFile,target.directory).apply { mkdirs() }
     private val file = AtomicFile(File(root,"account"))
     // 仅用于回填表单。后台任务只读取用户确认过的完整配置。
     private val connection = AtomicFile(File(root,"tested-account"))
+    private val reports = List(2) { AtomicFile(File(root,"skipped-$it")) }
+
+    private fun bind(cipher: Cipher, target: AtomicFile) {
+        if (target === connection) cipher.updateAAD("blitz.tested-account.v1".toByteArray())
+        if (target in reports) cipher.updateAAD("blitz.home-skipped.v1.${target.baseFile.name}".toByteArray())
+    }
+
     private fun key(): SecretKey {
         val alias = target.alias
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -79,19 +94,39 @@ internal class CloudStore(val app: BlitzApp, val target: BackupTarget = BackupTa
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,bytes.copyOf(12)))
         // 保持既有备份配置的密文格式，单独绑定新文件的用途。
-        if (target === connection) cipher.updateAAD("blitz.tested-account.v1".toByteArray())
+        bind(cipher,target)
         return json.fromJson(cipher.doFinal(bytes,12,bytes.size-12).decodeToString(),type)
     }
 
     private fun writeSecret(target: AtomicFile, value: Any) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE,key())
-        if (target === connection) cipher.updateAAD("blitz.tested-account.v1".toByteArray())
+        bind(cipher,target)
         val bytes = cipher.iv + cipher.doFinal(json.toJson(value).toByteArray())
         val out = target.startWrite()
         try { out.write(bytes); target.finishWrite(out) }
         catch (e: Exception) { target.failWrite(out); throw e }
         check(target.readFully().contentEquals(bytes))
+    }
+
+    // 双槽轮换。先写本轮清单，只有任务完成时才随 done 一起切换可见槽位。
+    fun stageReport(config: Config, gaps: List<MediaGap>): Int = synchronized(lock) {
+        check(target == BackupTarget.HOME)
+        if (prefs.getString("generation",null) != config.generation) throw CancellationException()
+        if (gaps.isEmpty()) return@synchronized -1
+        val slot = if (prefs.getInt("gapSlot",-1) == 0) 1 else 0
+        val report = GapReport(target.destination(config.account,config.library), System.currentTimeMillis(),
+            gaps.map { SkippedWork(it.displayName,it.description) })
+        writeSecret(reports[slot], report)
+        slot
+    }
+
+    fun lastReport(config: Config): GapReport? = synchronized(lock) {
+        if (target != BackupTarget.HOME || config.generation != prefs.getString("generation",null)) return@synchronized null
+        val file = reports.getOrNull(prefs.getInt("gapSlot",-1)) ?: return@synchronized null
+        val destination = target.destination(config.account,config.library)
+        if (prefs.getString("destination",null) != destination) return@synchronized null
+        readSecret(file,GapReport::class.java)?.takeIf { it.destination == destination }
     }
 
     fun config(): Config? = synchronized(lock) { readSecret(file,Config::class.java) }
@@ -141,6 +176,7 @@ internal class CloudStore(val app: BlitzApp, val target: BackupTarget = BackupTa
         pause()
         if (config == null) {
             file.delete()
+            reports.forEach { it.delete() }
             connection.delete()
             prefs.edit().clear().commit()
         } else {
@@ -148,7 +184,10 @@ internal class CloudStore(val app: BlitzApp, val target: BackupTarget = BackupTa
             connection.delete()
             val edit = prefs.edit()
             val destination = target.destination(config.account, config.library)
-            if (prefs.getString("destination",null) != destination) edit.clear()
+            if (prefs.getString("destination",null) != destination) {
+                edit.clear()
+                reports.forEach { it.delete() }
+            }
             check(edit.putString("destination",destination).putString("generation",config.generation)
                 .putString("head",head).putBoolean("tagBackup",config.tagBackup).putBoolean("paused",false)
                 .putBoolean("charging",config.charging).putBoolean("wifi",config.wifi).commit())
@@ -166,9 +205,9 @@ internal class CloudStore(val app: BlitzApp, val target: BackupTarget = BackupTa
         ensure(current.generation == generation && generation == prefs.getString("generation",null) &&
             target.destination(current.account,current.library) == prefs.getString("destination",null),
             "备份配置已变化，请重新进入设置")
-        ensure(action() == BackupAction.START, "请在当前备份完成后修改条件")
+        ensure(action() != BackupAction.PAUSE, "请先暂停当前备份再修改条件")
         val next = Config(current.account,current.library,current.scope,current.recovery,current.tagBackup,
-            wifi,charging,generation,if (skipMissing) current.approvedGaps else emptySet(),skipMissing)
+            wifi,charging,generation,emptySet(),skipMissing)
         writeSecret(file,next)
         check(prefs.edit().putBoolean("wifi",wifi).putBoolean("charging",charging).commit())
     }
@@ -335,6 +374,9 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                         // 完成标记已上传但进程在保存成功时间前中断。
                         if (target == BackupTarget.HOME) pub.verifyInterruptedCommit(head.versionId)
                         val completed = journal.clearPrivate().putString("head",head.versionId).putLong("success",head.completedAt)
+                        if (target == BackupTarget.HOME && prefs.contains("pendingGapSlot")) {
+                            completed.putInt("gapSlot",prefs.getInt("pendingGapSlot",-1)).remove("pendingGapSlot")
+                        }
                         prefs.getString("pending",null)?.let { completed.putString("fingerprint",it) }
                         if (request == prefs.getLong("publishing",-1)) {
                             update(completed.putLong("done",request).putBoolean("manual",false)
@@ -371,9 +413,27 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                                 last = now
                             }
                         },guard = dav.guard)
-                    val approved = config.approvedGaps.orEmpty()
-                    plan.requireApproved(approved)
-                    val skipped = if (plan.gaps.isEmpty()) "" else "，跳过 ${plan.gaps.size} 部缺件作品，可补齐后重试"
+                    val approved = config.allowedGaps(target,plan.gaps)
+                    val homeScan = target == BackupTarget.HOME && !tagsOnly
+                    if (homeScan && !config.prefersSkipping && plan.gaps.any { it.signature !in approved }) {
+                        throw Problem("有 ${plan.gaps.size} 部作品缺件，请补齐或在备份设置中开启「跳过缺件作品」")
+                    }
+                    val allSkipped = homeScan && config.prefersSkipping && plan.gaps.isNotEmpty() && !plan.hasBackupContent
+                    if (!allSkipped) plan.requireApproved(approved)
+                    val slot = if (homeScan) store.stageReport(config,plan.gaps) else null
+                    fun finishScan(edit: android.content.SharedPreferences.Editor) = edit.apply {
+                        if (slot != null) putInt("gapSlot",slot).remove("pendingGapSlot")
+                    }
+                    if (allSkipped) {
+                        // 不创建空版本，不改变上次成功时间或已备份标记。
+                        update(finishScan(prefs.edit()).putLong("done",request).putBoolean("manual",false)
+                            .putString("state","全部 ${plan.gaps.size} 部作品缺件，本次未发布")
+                            .putInt("files",0).putInt("count",0).putLong("bytes",0).putLong("total",0)
+                            .putInt("uploaded",0).putLong("sent",0),true)
+                        return@withDav Result.success()
+                    }
+                    val skipped = if (plan.gaps.isEmpty()) "" else if (homeScan) "，跳过 ${plan.gaps.size} 部"
+                        else "，跳过 ${plan.gaps.size} 部缺件作品，可补齐后重试"
                     val mode = when {
                         plan.tagBase != null -> "delta:" + json.toJson(plan.tagBase)
                         tagsOnly && plan.database != null -> "database:" + head?.versionId
@@ -395,12 +455,14 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                         if (target == BackupTarget.HOME) {
                             edit.putLong("success",head.completedAt).putLong("sent",0).putInt("uploaded",0)
                         }
-                        update(edit.putLong("done",request).putString("state",state)
+                        update(finishScan(edit).putLong("done",request).putString("state",state)
                             .putInt("files",0).putInt("count",0).putLong("bytes",0).putLong("total",0),true)
                         return@withDav Result.success()
                     }
                     val version = journal.begin(fingerprint,plan,head?.versionId)
-                    update(prefs.edit().putLong("publishing",request).putString("skipped",skipped),true)
+                    val pending = prefs.edit().putLong("publishing",request).putString("skipped",skipped)
+                    if (slot != null) pending.putInt("pendingGapSlot",slot)
+                    update(pending,true)
                     var phase = ""
                     val result = pub.publish(plan,config.scope,key,history,dir,
                         approvedGaps = approved,journal = journal,version = version,incremental = incremental) { snapshot ->
@@ -429,7 +491,7 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                         plan.database != null -> "已备份完整数据库和标签，新文件请手动备份"
                         else -> "标签已更新，新文件请手动备份"
                     }
-                    update(journal.clearPrivate().putString("fingerprint",fingerprint).putBoolean("manual",false)
+                    update(finishScan(journal.clearPrivate()).putString("fingerprint",fingerprint).putBoolean("manual",false)
                         .putString("head",result.versionId).putLong("success",result.completedAt)
                         .putLong("done",request).putString("state",completedState),true)
                     index.changed()

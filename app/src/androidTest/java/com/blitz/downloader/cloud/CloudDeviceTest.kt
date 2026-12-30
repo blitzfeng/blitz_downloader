@@ -162,7 +162,7 @@ class BackupPolicyDeviceTest {
         val app = compose.activity.application as RecoveryValidationApp
         val store = CloudStore(app, BackupTarget.HOME)
         val config = Config(Account.personal("https://home.example.invalid:5246/", "a".repeat(64)),
-            "demo",Scope(false,false,false),null,false,true,false,approvedGaps = setOf("known"))
+            "demo",Scope(false,false,false),null,false,true,false,approvedGaps = setOf("known"),skipMissing = true)
         CloudStore.transfer.lock()
         try {
             store.save(config,"previous")
@@ -276,7 +276,7 @@ class CloudPanelTest {
         CloudStore.transfer.lock()
         try {
             store.save(Config(Account(site + "dav/","fixture","synthetic"),"demo",Scope(false,false,true),
-                null,false,true,false,approvedGaps = setOf("known")),"previous")
+                null,false,true,false,approvedGaps = setOf("known"),skipMissing = true),"previous")
             val request = store.prefs.getLong("request",0)
             store.prefs.edit().putLong("done",request).putString("state","备份完成").commit()
             compose.onNodeWithText("备份设置").performClick()
@@ -621,6 +621,108 @@ private class MemoryDav : Interceptor {
                 if (status == 200) header("ETag",(if (strongTags) "" else "W/") + "\"" + body.contentHashCode() + "\"")
             }
             .header("Content-Length",body.size.toString()).body(body.toResponseBody()).build()
+    }
+}
+
+class HomeSkipTest {
+    @get:Rule(order = 0) val selection: org.junit.rules.TestRule = BackupSelectionRule(BackupTarget.HOME)
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<CloudActivity>()
+
+    @Test fun newGapsAreReportedAndRepairedWithoutPreview() = runBlocking<Unit> {
+        val app = compose.activity.application as RecoveryValidationApp
+        check(app.packageName.endsWith(".recoveryvalidation"))
+        val store = CloudStore(app,BackupTarget.HOME)
+        val remote = MemoryDav()
+        val site = "https://home.example.invalid:5245/"
+        val account = Account(HomeBackupRoot.FULL_DISK.address(site),"fixture","synthetic")
+        val config = Config(account,"skip",Scope(false,false,false),null,false,false,false,skipMissing=true)
+        val dao = app.database.downloadedVideoDao()
+        val access = app.mediaRecovery.access
+        val files = mutableListOf<File>()
+        suspend fun insert(work: String): File {
+            val path = "Download/bDouyin/videos/${id()}.mp4"
+            val file = access.local(path)
+            files += file
+            file.parentFile!!.mkdirs()
+            dao.insert(DownloadedVideoEntity(awemeId=work,userName="测试作者",desc="测试作品$work",
+                downloadType="post",filePath=path))
+            return file
+        }
+        fun awaitBackup() = compose.waitUntil(30000) {
+            check(!store.prefs.getBoolean("paused",false)) { store.prefs.getString("state","").orEmpty() }
+            store.prefs.getLong("done",-1) == store.prefs.getLong("request",0)
+        }
+        fun awaitText(text: String) = compose.waitUntil(10000) {
+            compose.onAllNodesWithText(text,substring=true).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun queue() {
+            assertEquals(QuickBackup.QUEUED,store.backupChanges(site))
+            awaitBackup()
+        }
+        try {
+            store.save(null)
+            app.database.clearAllTables()
+            app.homeFixture = remote
+            compose.onNodeWithText("备份设置").performClick()
+            awaitText("保存连接")
+            compose.onNode(hasSetTextAction() and hasText("HTTPS 站点根地址")).performScrollTo().performTextReplacement(site)
+            compose.onNodeWithText("保存连接").performScrollTo().performClick()
+            awaitText("只读测试家庭账号")
+            val first = insert("first")
+            store.save(config)
+            awaitBackup()
+            assertNull(store.prefs.getString("head",null))
+            assertFalse(store.prefs.contains("success"))
+            assertTrue(remote.data.isEmpty())
+            assertEquals(1,store.lastReport(config)!!.works.size)
+            insert("good").writeText("complete")
+            val second = insert("second")
+            queue()
+            val head = store.prefs.getString("head",null)
+            assertNotNull(head)
+            val report = CloudStore(app,BackupTarget.HOME).lastReport(config)!!
+            assertEquals(2,report.works.size)
+            assertTrue(report.works.all { "原视频不存在" in it.description })
+            assertTrue(report.works.any { "测试作品second" in it.name })
+            assertFalse(store.prefs.all.toString().contains("测试作品"))
+            assertTrue(store.root.listFiles()!!.filter { it.name.startsWith("skipped-") }
+                .all { !it.readBytes().decodeToString().contains("测试作品") })
+            compose.onNodeWithText("返回").performClick()
+            awaitText("查看跳过的作品（2）")
+            compose.onNodeWithText("查看跳过的作品（2）").performClick()
+            awaitText("测试作品second")
+            awaitText("视频 first · 原视频不存在")
+            queue()
+            assertEquals(head,store.prefs.getString("head",null))
+            assertEquals(2,store.lastReport(config)!!.works.size)
+            store.updateHomeConditions(config.generation,false,false,false)
+            assertEquals(QuickBackup.QUEUED,store.backupChanges(site))
+            compose.waitUntil(30000) { store.prefs.getBoolean("paused",false) }
+            assertEquals(head,store.prefs.getString("head",null))
+            assertEquals(2,store.lastReport(config)!!.works.size)
+            store.updateHomeConditions(config.generation,false,false,true)
+            first.writeText("first repaired")
+            assertEquals(QuickBackup.RESUMED,store.backupChanges(site))
+            awaitBackup()
+            assertTrue(store.lastReport(config)!!.works.single().name.contains("second"))
+            second.writeText("second repaired")
+            queue()
+            assertNull(store.lastReport(config))
+            compose.waitUntil(5000) { compose.onAllNodesWithText("跳过的作品",substring=true).fetchSemanticsNodes().isEmpty() }
+            val latest = Publication(WebDav(account,OkHttpClient.Builder().addInterceptor(remote),home=true),"skip")
+                .history(latestOnly=true).latest!!
+            assertEquals(setOf("good","first","second"),latest.catalog.items.map { it.id }.toSet())
+            compose.onNodeWithText("备份设置").performClick()
+            awaitText("清除连接配置")
+            compose.onNodeWithText("清除连接配置").performScrollTo().performClick()
+            compose.onNodeWithText("确认清除").performScrollTo().performClick()
+            awaitText("家庭连接已清除")
+        } finally {
+            store.save(null)
+            app.homeFixture = null
+            files.forEach { it.delete() }
+            app.database.clearAllTables()
+        }
     }
 }
 

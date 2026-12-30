@@ -10,6 +10,19 @@ class HomeBackupTest {
     private val vps = BackupTarget.VPS
     private val account = Account("https://home.invalid:5245/dav/", "fixture", "synthetic")
 
+    @Test fun onlyExplicitHomeSwitchCoversNewGaps() {
+        fun config(skip: Boolean?) = Config(account,"demo",Scope(false,false,false),null,false,true,false,
+            approvedGaps = setOf("known"),skipMissing = skip)
+        val gaps = listOf("known","new").map { MediaGap("work","video","缺少封面",true,it) }
+        assertEquals(setOf("known","new"),config(true).allowedGaps(home,gaps))
+        assertTrue(config(false).allowedGaps(home,gaps).isEmpty())
+        assertEquals(setOf("known"),config(null).allowedGaps(home,gaps))
+        assertFalse(config(null).prefersSkipping)
+        assertEquals(setOf("known"),config(true).allowedGaps(vps,gaps))
+        assertTrue(config(true).allowedGaps(home,emptyList()).isEmpty())
+        assertFalse(json.toJson(gaps.first().copy(displayName="本机标题")).contains("本机标题"))
+    }
+
     @Test fun homeSelectionNeverChoosesArbitraryLibrary() {
         assertTrue(safeId.matches(requireNotNull(homeLibrary(emptyList(), null))))
         assertEquals("only", homeLibrary(listOf("only"), null))
