@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.blitzfeng.blitzwatch.R
 import com.blitzfeng.blitzwatch.data.PlayCount
 import com.blitzfeng.blitzwatch.data.connection.homeSource
+import com.blitzfeng.blitzwatch.data.connection.shortLibraryId
 import com.blitzfeng.blitzwatch.data.library.*
 import com.blitzfeng.blitzwatch.playback.PlaybackError
 import com.blitzfeng.blitzwatch.playback.PlaybackSession
@@ -188,7 +189,7 @@ internal fun PlaybackScreen(
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    if (preview == null) Feedback(session, state.playbackError, revision?.scope?.homeSource != null, login)
+                    if (preview == null) Feedback(session, state.playbackError, revision?.scope?.let { it.homeSource != null || it.shortLibraryId != null } == true, login)
                     if (adding != null) QuickFeedback(adding, Modifier.align(Alignment.BottomCenter))
                 }
                 Column(Modifier.fillMaxWidth().background(bottomShade).padding(BlitzSpacing.content)

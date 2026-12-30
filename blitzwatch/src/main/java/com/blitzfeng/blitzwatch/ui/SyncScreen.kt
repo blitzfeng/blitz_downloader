@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.blitzfeng.blitzwatch.data.connection.SyncIssue
+import com.blitzfeng.blitzwatch.data.connection.personalShorts
 import com.blitzfeng.blitzwatch.data.library.*
 import com.blitzfeng.core.designsystem.BlitzSpacing
 import com.blitzfeng.core.designsystem.SettingsRow
@@ -60,6 +61,7 @@ internal fun SyncLifecycle(coordinator: SyncCoordinator) {
 @Composable
 internal fun SyncScreen(car: Boolean, media: MediaLibraryRepository, local: LibraryState, covers: CoverLoader,
     configure: () -> Unit, close: () -> Unit) {
+    val homeSync = local.scope?.personalShorts == true
     val sync = media.sync
     val summary = rememberSettingsSync(media, local)
     val rev = local.revision?.takeIf { summary.totals != null }
@@ -103,7 +105,7 @@ internal fun SyncScreen(car: Boolean, media: MediaLibraryRepository, local: Libr
             IconButton(close, Modifier.size(BlitzSpacing.touchTarget)) {
                 Icon(painterResource(R.drawable.ic_back), "返回设置")
             }
-            Text("数据同步", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            Text(if (homeSync) "家庭 NAS 数据同步" else "数据同步", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         }
         val rows = home?.rows.orEmpty()
 
@@ -138,7 +140,8 @@ internal fun SyncScreen(car: Boolean, media: MediaLibraryRepository, local: Libr
                 TextButton(configure, Modifier.heightIn(min = BlitzSpacing.touchTarget)) { Text(if (isolated) "核对网盘配置" else "重新登录") }
             }
             item {
-                Text("启动检查只更新视频资料（作品、作者和标签）。列表名称、成员顺序与回收站在启动、回到前台、联网或编辑后自动同步。立即同步会检查两路。自动离线偏好仅保存在本机。",
+                Text(if (homeSync) "列表名称、成员顺序与回收站在启动、回到前台、联网或编辑后自动同步到家庭 NAS。立即同步也会检查视频资料。"
+                    else "启动检查只更新视频资料（作品、作者和标签）。列表名称、成员顺序与回收站在启动、回到前台、联网或编辑后自动同步。立即同步会检查两路。自动离线偏好仅保存在本机。",
                     style = MaterialTheme.typography.bodySmall)
             }
             if (!isolated && home != null) {

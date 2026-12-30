@@ -111,6 +111,7 @@ class GatewayTest(base.ControlTest):
         self.native=FakeNetwork()
         self.agent=Agent(cfg,self.http,self.native)
         self.addCleanup(self.agent.db.close)
+        self.configure_home(cfg)
         self.gateway=Gateway(self.agent)
         cert,key = self.root/"cert",self.root/"key"
         subprocess.run(["openssl","req","-x509","-newkey","ec","-pkeyopt","ec_paramgen_curve:P-256",
@@ -124,6 +125,9 @@ class GatewayTest(base.ControlTest):
         self.addAsyncCleanup(self.home.close)
         self.client=ClientSession(connector=TCPConnector(ssl=ssl.create_default_context(cafile=str(cert))))
         self.addAsyncCleanup(self.client.close)
+
+    def configure_home(self, cfg):
+        pass
 
     async def setup_device(self,app="watch"):
         self.c.info["app"]=app
@@ -148,7 +152,8 @@ class GatewayTest(base.ControlTest):
     async def go(self,method,path,body=None,expect=200,c=None,**headers):
         raw = json.dumps(body).encode() if isinstance(body,dict) else body
         auth = "" if path=="/session" else self.session
-        h=(c or self.c).headers(method,HOME+path,auth,(raw or b"") if not auth or path=="/logout" else b"")
+        signed = not auth or path == "/logout" or path.startswith("/watch-api/")
+        h=(c or self.c).headers(method,HOME+path,auth,(raw or b"") if signed else b"")
         h.update(headers)
         async with self.client.request(method,self.home.make_url(HOME+path),data=raw,headers=h) as r:
             self.assertEqual(r.status,expect,path.split("?")[0])

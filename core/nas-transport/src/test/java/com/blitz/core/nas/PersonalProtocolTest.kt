@@ -1,5 +1,9 @@
 package com.blitz.core.nas
 
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody
+import okio.BufferedSink
+import okio.ByteString.Companion.toByteString
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.*
@@ -55,6 +59,44 @@ class PersonalProtocolTest {
         assertThrows(NasFailure::class.java) {
             gatewayRequest(original.newBuilder().url(root.resolve("/api/auth/login")!!).post("".toRequestBody()).build())
         }
+    }
+
+    @Test fun playlistLeaseAndProofAreRestrictedToKnownRoutesAndBoundedEdits() {
+        val site = siteAddress("https://home.test:5246/", personal = true)
+        val root = "/watch-api/v1/libraries/home-1/"
+        fun req(path: String, body: RequestBody? = null) = Request.Builder().url(site.resolve(root + path)!!)
+            .apply { if (body != null) post(body) }.build()
+        fun personal(r: Request) = allowed(site, NasUse.OPENLIST, r, personalWatch = true)
+        val json = "application/json".toMediaType()
+        val bytes = """{"name":"家庭 列表"}""".toByteArray()
+        val edit = req("operations", bytes.toRequestBody(json))
+        for (r in listOf(req("access"), req("snapshot"), req("changes?generation=g&after=0&limit=4"), edit)) {
+            assertTrue(personal(r))
+            assertFalse(allowed(site, NasUse.OPENLIST, r))
+            assertFalse(allowed(site, NasUse.WEBDAV, r, personalWatch = true))
+        }
+        val body = requireNotNull(playlistProofBody(edit))
+        assertArrayEquals(bytes, body)
+        val proof = proofBytes(gatewayRequest(edit), "123", "nonce", "auth", body).decodeToString().lines()
+        assertEquals("/nas-access/v1" + root + "operations", proof[1])
+        assertEquals(bytes.toByteString().sha256().hex(), proof[5])
+        assertNull(playlistProofBody(req("snapshot")))
+        assertNull(playlistProofBody(edit.newBuilder().url(site.resolve("/api/fs/list")!!).build()))
+        for (r in listOf(req("operations"), req("operations?x=1", edit.body), req("snapshot", edit.body),
+            req("access?x=1"), req("changes"), req("changes?generation=g&after=1&limit=4&other=yes"),
+            req("../short:home-1/access"), req("operations", bytes.toRequestBody()),
+            req("operations", ByteArray(MAX_PLAYLIST_BYTES.toInt() + 1).toRequestBody(json)))) {
+            assertFalse(personal(r))
+        }
+        fun wrongBody(once: Boolean) = req("operations", object : RequestBody() {
+            override fun contentType() = json
+            override fun contentLength() = 2L
+            override fun isOneShot() = once
+            override fun writeTo(sink: BufferedSink) { check(!once); sink.write(bytes) }
+        })
+        assertFalse(personal(wrongBody(true)))
+        assertThrows(NasFailure::class.java) { playlistProofBody(wrongBody(true)) }
+        assertThrows(NasFailure::class.java) { playlistProofBody(wrongBody(false)) }
     }
 
     @Test fun credentialNeverEnablesManualExportOrAnotherRoute() {

@@ -69,7 +69,7 @@ internal class LibraryScreenTest {
                 LibraryRequest(demo, Sample(28, 2, cover = false).decode(), { error("无外部连接") }) { it() }
             }) { false }
             if (withSync) {
-                repository.sync = SyncCoordinator(owner, { fixture.db }, repository.state) {
+                repository.sync = SyncCoordinator(owner, { fixture.db }, repository.state) { _, _ ->
                     if (requests.incrementAndGet() == 2) gate.await()
                     throw SyncFailure(SyncIssue.MISSING)
                 }

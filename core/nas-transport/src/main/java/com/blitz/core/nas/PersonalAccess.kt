@@ -3,6 +3,9 @@ package com.blitz.core.nas
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.Buffer
+import okio.ForwardingSink
+import okio.buffer
 import okio.ByteString.Companion.encodeUtf8
 import org.json.JSONObject
 import java.io.IOException
@@ -122,6 +125,23 @@ internal fun gatewayRequest(req: Request): Request {
         .url(req.url.newBuilder().encodedPath(GATEWAY + path).build()).build()
 }
 
+// 仅列表编辑需对正文签名。冻结一次后发送同一份内容，不读取媒体流、WebDAV 上传或其他接口的请求体。
+internal fun playlistProofBody(req: Request): ByteArray? {
+    if (req.method != "POST" || !req.url.encodedPath.startsWith("/watch-api/")) return null
+    if (!playlistRequest(req)) throw NasFailure(NasError.TARGET)
+    val body = requireNotNull(req.body)
+    val bytes = Buffer()
+    val sink = object : ForwardingSink(bytes) {
+        override fun write(source: Buffer, byteCount: Long) {
+            if (byteCount > MAX_PLAYLIST_BYTES - bytes.size) throw NasFailure(NasError.TARGET)
+            super.write(source, byteCount)
+        }
+    }
+    sink.buffer().use { body.writeTo(it) }
+    if (bytes.size != body.contentLength()) throw NasFailure(NasError.TARGET)
+    return bytes.readByteArray()
+}
+
 // 每次只把家庭短会话附在已通过 NasLease 目标、方法及路径检查的请求上。
 internal class PersonalAccess(
     val identity: PersonalIdentity, private val vps: OkHttpClient, private val valid: () -> Boolean,
@@ -169,9 +189,12 @@ internal class PersonalAccess(
     }
 
     fun interceptor(base: OkHttpClient) = Interceptor { chain ->
-        val req = gatewayRequest(chain.request())
+        val original = chain.request()
+        val bytes = playlistProofBody(original)
+        val req = gatewayRequest(if (bytes == null) original else
+            original.newBuilder().post(bytes.toRequestBody(original.body?.contentType())).build())
         val auth = authorize(base)
-        val signed = accountRequest { identity.keys.signed(req, auth) }
+        val signed = accountRequest { identity.keys.signed(req, auth, bytes ?: byteArrayOf()) }
         checkActive()
         if (chain.call().isCanceled()) throw IOException("家庭访问已取消")
         val result = chain.proceed(signed)

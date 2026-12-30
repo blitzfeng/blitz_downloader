@@ -2,7 +2,11 @@
 
 2026-12-30 · [项目进度](../../progress.md) · [构建与原生库来源](../../../../tools/nas-probe/README.md#东看看车机兼容版) · [家庭账号接入](../../../../server/nas-access/compatibility.md)
 
-## 当前通用版 1.0.1
+## 通用版 1.0.2 真机验收
+
+2026-12-31 用户确认通用版自动兼容、手机与车机个人账号登录、家庭播放及[家庭列表同步](../../nas-migration.md)通过。本轮按使用反馈记录，未采集车机内核检测值、实际地址族或代理出口。
+
+## 通用版 1.0.1 的验证记录
 
 手机和车机均覆盖安装 `BlitzWatch-1.0.1-Universal-ffb1132a-arm64.apk`，保留本机账号、手动配置和待同步列表。包名沿用 `com.blitzfeng.blitzwatch`，版本号从 1 升至 2。SHA-256 为 `ffb1132a1683ca94726136a867e6ec49bdf773788ecb35a98f0e70c1c62a6780`。组网需要 ARM64。打包见[通用构建说明](../../../../tools/nas-probe/README.md#东看看通用版)。
 

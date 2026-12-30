@@ -15,6 +15,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.blitzfeng.blitzwatch.data.connection.localPlaylists
+import com.blitzfeng.blitzwatch.data.connection.shortLibraryId
 import com.blitzfeng.blitzwatch.data.library.*
 import com.blitzfeng.core.designsystem.BlitzSpacing
 
@@ -54,7 +56,8 @@ internal fun PlaylistEditor(home: PlaylistHome, query: VideoQuery) {
             AlertDialog(onDismissRequest = close, title = { Text("删除「${row.name}」？") },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
-                        Text("删除将同步到其他设备，服务器确认后可在 30 天内恢复。待同步期间不计时，网盘原件和本机文件保留。")
+                        Text(if (home.revision.scope.localPlaylists) "列表将移入本机回收站，网盘原件保留。"
+                            else "删除将同步到其他设备，服务器确认后可在 30 天内恢复。待同步期间不计时，网盘原件和本机文件保留。")
                         home.failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     }
                 },
@@ -125,8 +128,8 @@ private fun ColumnScope.NameEditor(home: PlaylistHome, page: ListPage, row: Play
     }
     Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState())) {
         ListName(name) { name = it }
-        if (page == ListPage.CREATE) AutoOffline(auto) { auto = it }
-        if (page == ListPage.RESTORE) Text("恢复后本机自动离线保持关闭")
+        if (page == ListPage.CREATE && home.revision.scope.shortLibraryId == null) AutoOffline(auto) { auto = it }
+        if (page == ListPage.RESTORE && home.revision.scope.shortLibraryId == null) Text("恢复后本机自动离线保持关闭")
         result?.let { ids ->
             Row(Modifier.fillMaxWidth().heightIn(min = BlitzSpacing.touchTarget).clickable { include = !include },
                 verticalAlignment = Alignment.CenterVertically) {
@@ -134,7 +137,7 @@ private fun ColumnScope.NameEditor(home: PlaylistHome, page: ListPage, row: Play
                 Text("加入全部筛选结果（${ids.size} 条）")
             }
         }
-        Text("仅保存在本机 · 待同步", style = MaterialTheme.typography.bodyMedium)
+        Text(if (home.revision.scope.localPlaylists) "仅保存在本机" else "仅保存在本机 · 待同步", style = MaterialTheme.typography.bodyMedium)
     }
     ListButtons(close, when (page) {
         ListPage.RESTORE -> "确认恢复"
@@ -230,10 +233,10 @@ private fun ColumnScope.ManageMembers(home: PlaylistHome, page: ListPage, row: P
                 managing -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Thumbnail(row.cover, home.revision, home.covers)
-                        ItemLabel(row.name, "${members.size} 条 · ${current.syncLabel}", Modifier.weight(1f).padding(start = BlitzSpacing.inline))
+                        ItemLabel(row.name, "${members.size} 条 · ${if (home.revision.scope.localPlaylists) "仅本机" else current.syncLabel}", Modifier.weight(1f).padding(start = BlitzSpacing.inline))
                         TextButton({ home.open(ListPage.RENAME, current) }) { Text("重命名") }
                     }
-                    AutoOffline(auto) { auto = it }
+                    if (home.revision.scope.shortLibraryId == null) AutoOffline(auto) { auto = it }
                     if (auto != current.autoOffline) {
                         Button({ home.submit { home.store.automatic(list, version, auto) } }, enabled = !home.busy) {
                             Text("保存自动离线设置")
@@ -242,7 +245,7 @@ private fun ColumnScope.ManageMembers(home: PlaylistHome, page: ListPage, row: P
                     TextButton({ home.open(ListPage.EDIT, current) }) { Text("排序 / 移除") }
                 }
                 editing -> Text("箭头调整顺序，勾选要从列表移除的视频。")
-                else -> Text("将同步移除「${row.name}」中仍失效的引用，其他列表、网盘原件和本机文件保留。")
+                else -> Text("将移除「${row.name}」中仍失效的引用，其他列表、网盘原件和本机文件保留。")
             }
         }
         itemsIndexed(members, key = { _, video -> video.videoId }) { i, video ->

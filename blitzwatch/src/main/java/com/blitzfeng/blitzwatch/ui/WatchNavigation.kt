@@ -243,7 +243,7 @@ internal fun WatchNavigation(
                 }
                 androidx.activity.compose.BackHandler(onBack = exit)
                 PlaybackScreen(session, display.car, state, onCount, exit, media.viewing, art, local.revision,
-                    onShuffle, onLoop, if (home || local.loginRequired) null else local.revision?.let {
+                    onShuffle, onLoop, if (local.loginRequired) null else local.revision?.let {
                         remember(media, it, local.session) { media.playlists(it, local.session) }
                     }) {
                     exit()
@@ -267,7 +267,7 @@ internal fun WatchNavigation(
             }
             composable("sync") {
                 key(local.session, local.revision, local.loginRequired) {
-                    SyncScreen(display.car, media, local, art, configure) { controller.popBackStack() }
+                    SyncScreen(display.car, media, local, art, if (home) configurePersonal else configure) { controller.popBackStack() }
                 }
             }
             composable("history") {

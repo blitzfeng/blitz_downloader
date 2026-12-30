@@ -17,6 +17,11 @@ class Android(test_gateway.GatewayTest):
     test_limited_network = test_wss_capability = None
     test_lease_expiry = test_sources = test_rollback = test_grants = test_other_installation = test_play = test_webdav = None
 
+    def configure_home(self, cfg):
+        from test_playlists import prepare
+        cfg["site"] = "https://nas.example.org:5246/"
+        prepare(cfg, self.root)
+
     async def test_android(self):
         # 使用独立网关端口，验证实际路由器部署模式的逻辑 origin 和签名。
         self.cfg["site"] = self.agent.cfg["site"] = "https://nas.example.org:5246/"

@@ -86,7 +86,10 @@ private fun error(status: Int, code: String) = when (status to code) {
     else -> SyncIssue.RESPONSE
 }
 
-internal class PlaylistApi(client: OkHttpClient, private val session: Session, private val library: String) {
+internal class PlaylistApi(
+    client: OkHttpClient, private val session: Session, private val library: String,
+    private val requiredSpace: String? = null,
+) {
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).build()
     private val root = session.site.newBuilder().addPathSegments("watch-api/v1/libraries")
@@ -161,7 +164,9 @@ internal class PlaylistApi(client: OkHttpClient, private val session: Session, p
                 else -> "已备份"
             }
         }
-        PlaylistAccess(key("spaceId"), key("generation"), number("head"), flag("canEdit"), status)
+        val space = key("spaceId")
+        if (requiredSpace != null && space != requiredSpace) throw SyncFailure(SyncIssue.SPACE)
+        PlaylistAccess(space, key("generation"), number("head"), flag("canEdit"), status)
     }
 
     suspend fun snapshot(a: PlaylistAccess) = request("snapshot") {

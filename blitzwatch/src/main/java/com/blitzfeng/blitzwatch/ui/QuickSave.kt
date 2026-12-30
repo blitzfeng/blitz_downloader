@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.blitzfeng.blitzwatch.data.connection.localPlaylists
+import com.blitzfeng.blitzwatch.data.connection.shortLibraryId
 import com.blitzfeng.blitzwatch.data.library.*
 import com.blitzfeng.core.designsystem.BlitzSpacing
 import kotlinx.coroutines.*
@@ -54,7 +56,7 @@ internal class QuickSave(val store: PlaylistRepository, val viewing: ViewingStor
         notice = when {
             result == null -> SaveNotice("尚未加入，请选择播放列表", film, canChange = true)
             result.operation == null -> SaveNotice("已在「${result.name}」中", film, result)
-            else -> SaveNotice("已加入「${result.name}」 · 待同步", film, result)
+            else -> SaveNotice("已加入「${result.name}」" + if (store.revision.scope.localPlaylists) "" else " · 待同步", film, result)
         }
     }
 
@@ -81,7 +83,7 @@ internal class QuickSave(val store: PlaylistRepository, val viewing: ViewingStor
             store.assign(value.before, targets, create, auto)
         }
         choice = null
-        notice = SaveNotice("已保存在本机 · 待同步", value.film)
+        notice = SaveNotice(if (store.revision.scope.localPlaylists) "已保存在本机" else "已保存在本机 · 待同步", value.film)
     }
 }
 
@@ -158,7 +160,7 @@ internal fun QuickChoice(state: QuickSave, covers: CoverLoader) {
             }
             if (name != null) item {
                 ListName(name.orEmpty()) { name = it }
-                AutoOffline(auto) { auto = it }
+                if (state.store.revision.scope.shortLibraryId == null) AutoOffline(auto) { auto = it }
             }
             else {
                 if (value.rows.isEmpty()) item { Text("还没有播放列表") }

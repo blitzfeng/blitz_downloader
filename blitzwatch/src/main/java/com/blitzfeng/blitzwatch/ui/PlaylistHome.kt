@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.blitzfeng.blitzwatch.R
+import com.blitzfeng.blitzwatch.data.connection.localPlaylists
 import com.blitzfeng.blitzwatch.data.library.*
 import com.blitzfeng.blitzwatch.playback.Selection
 import com.blitzfeng.core.designsystem.BlitzSpacing
@@ -130,6 +131,7 @@ internal fun PlaylistRow(
             horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.inline)) {
             Thumbnail(row.cover, revision, covers)
             val suffix = when {
+                revision.scope.localPlaylists -> " · 仅本机"
                 row.deleted || row.pending > 0 || row.conflictOf != null -> " · ${row.syncLabel}"
                 row.recent -> " · 最近播放"
                 else -> ""
@@ -180,7 +182,11 @@ internal fun PlaylistPanel(home: PlaylistHome, car: Boolean, query: VideoQuery) 
                 }
                 if (home.sort == 2 && rows.size > 1) TextButton({ home.open(ListPage.ORDER) }) { Text("调整列表顺序") }
                 if (car) TextButton({ home.select(null, true) }) { Text("全部视频") }
-                Text(if (rows.isEmpty()) "还没有播放列表" else "我的列表 · ${rows.size} 张 · ${home.rows.sumOf { it.pending }} 项待同步",
+                Text(when {
+                    home.revision.scope.localPlaylists -> "本机列表 · ${rows.size} 张 · 登录个人账号可使用家庭同步列表"
+                    rows.isEmpty() -> "还没有播放列表"
+                    else -> "我的列表 · ${rows.size} 张 · ${home.rows.sumOf { it.pending }} 项待同步"
+                },
                     Modifier.padding(BlitzSpacing.inline), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 home.failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }

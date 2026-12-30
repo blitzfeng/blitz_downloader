@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.blitzfeng.blitzwatch.data.connection.SyncIssue
+import com.blitzfeng.blitzwatch.data.connection.localPlaylists
 import com.blitzfeng.blitzwatch.data.library.*
 import com.blitzfeng.core.designsystem.BlitzSpacing
 import kotlinx.coroutines.flow.catch
@@ -98,6 +99,7 @@ internal fun SyncButton(car: Boolean, media: MediaLibraryRepository, sync: Setti
         Text(when {
             sync.busy -> "同步中…"
             sync.local.loginRequired -> "请先重新登录"
+            sync.local.scope.localPlaylists -> "刷新视频资料"
             sync.local.problem != null || sync.status?.issue != null -> "重试 · 立即同步"
             else -> "立即同步"
         })

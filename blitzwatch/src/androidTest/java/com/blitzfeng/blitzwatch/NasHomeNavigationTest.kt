@@ -147,6 +147,7 @@ class NasHomeNavigationTest {
         choose("家庭 NAS")
         compose.waitUntilExactlyOneExists(hasText("配置家庭 NAS"), 5000)
         compose.onNodeWithText("已离线").assertDoesNotExist()
+        compose.onNodeWithText("播放列表").assertIsDisplayed().assertIsNotEnabled()
         compose.onNodeWithText("配置家庭 NAS").performScrollTo().performClick()
         compose.onNodeWithText("只读账号").performScrollTo().assertIsDisplayed()
         back()
@@ -159,6 +160,37 @@ class NasHomeNavigationTest {
         compose.waitUntilExactlyOneExists(hasText("已离线"), 5000)
         compose.onNodeWithText("播放列表").assertIsDisplayed()
         compose.onNodeWithText("配置家庭 NAS").assertDoesNotExist()
+    }
+
+    @StartWithNas
+    @Test fun phoneHomePlaylistWithoutOffline() = homePlaylist(LayoutMode.PHONE, DpSize(360.dp, 800.dp))
+
+    @StartWithNas
+    @Test fun carHomePlaylistWithoutOffline() = homePlaylist(LayoutMode.CAR, DpSize(960.dp, 540.dp))
+
+    private fun homePlaylist(layout: LayoutMode, size: DpSize) {
+        val car = layout == LayoutMode.CAR
+        show(layout, size, dark = car)
+        compose.waitUntilExactlyOneExists(hasText("配置家庭 NAS"), 10000)
+        compose.runOnIdle {
+            val repo = ViewModelProvider(compose.activity)[WatchViewModel::class.java].nas.shorts.library
+            repo.loadShort = { _, _ -> Sample(3, cover = false).decode() }
+            repo.activate(demo.copy(site = "https://${java.util.UUID.randomUUID()}.invalid/", libraryId = "short:demo"), true)
+        }
+        compose.waitUntilExactlyOneExists(hasText("播放列表") and isEnabled(), 10000)
+        compose.onNodeWithText("已离线").assertDoesNotExist()
+        compose.onNodeWithText("播放列表").assertIsDisplayed().performClick()
+        val create = if (car) "新建列表" else "新建播放列表"
+        compose.waitUntilExactlyOneExists(hasText(create), 5000)
+        compose.onNodeWithText(create).performClick()
+        compose.waitUntilExactlyOneExists(hasText("列表名称"), 5000)
+        compose.onNodeWithText("本机自动离线").assertDoesNotExist()
+        compose.onNodeWithText("列表名称").performTextReplacement("家庭有序列表")
+        compose.onNodeWithText("创建").performClick()
+        compose.waitUntilExactlyOneExists(hasText("播放全部"), 10000)
+        compose.onNodeWithText("管理").performClick()
+        compose.waitUntilExactlyOneExists(hasText("管理播放列表"), 5000)
+        compose.onNodeWithText("本机自动离线").assertDoesNotExist()
     }
 
     @Test fun personalLoginDraftDoesNotSurviveRecreationOrBack() {

@@ -47,6 +47,23 @@ internal class PlaylistApiTest : LocalSite() {
         }
     }
 
+    @Test fun personalPlaylistRequiresOriginalLibraryAndDedicatedSpace() = runBlocking {
+        val account = HomeAccount.personal(session, "https://coordinator.test/", "home")
+        val scope = account.scope("short:demo")
+        assertTrue(scope.personalShorts)
+        assertFalse(scope.localPlaylists)
+        assertTrue(HomeAccount(session).scope("short:demo").localPlaylists)
+        assertFalse(account.scope("demo").personalShorts)
+        assertFalse(account.scope(HomeSource.Collections.libraryId).personalShorts)
+        val service = PlaylistApi(client, session, requireNotNull(scope.shortLibraryId), requiredSpace = "personal")
+        fun access(space: String) = sample(0).deepCopy().apply { addProperty("spaceId", space) }
+        server.enqueue(reply(access("personal").toString()))
+        assertEquals("personal", service.access().space)
+        assertEquals("/mount/path/watch-api/v1/libraries/demo/access", server.takeRequest().path)
+        server.enqueue(reply(access("other").toString()))
+        assertEquals(SyncIssue.SPACE, (runCatching { service.access() }.exceptionOrNull() as SyncFailure).issue)
+    }
+
     @Test fun probeOnlyAndErrorsDoNotLeak() = runBlocking {
         for (write in listOf(true, false)) {
             server.enqueue(reply(sample(0).apply { addProperty("canEdit", write) }.toString()))

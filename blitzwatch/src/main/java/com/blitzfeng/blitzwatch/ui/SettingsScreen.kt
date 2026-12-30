@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import com.blitzfeng.blitzwatch.R
 import com.blitzfeng.blitzwatch.data.Appearance
 import com.blitzfeng.blitzwatch.data.LayoutMode
+import com.blitzfeng.blitzwatch.data.connection.personalShorts
 import com.blitzfeng.blitzwatch.data.library.LibraryState
 import com.blitzfeng.blitzwatch.data.library.MediaLibraryRepository
 import com.blitzfeng.core.designsystem.BlitzSpacing
@@ -72,6 +73,7 @@ internal fun SettingsScreen(
 ) {
     val settings = state.settings ?: return
     val summary = rememberSettingsSync(media, library)
+    val showSync = if (settings.homeShorts) library.scope?.personalShorts == true else cloud.saved != null
     val scroll = rememberScrollState()
     LaunchedEffect(state.readFailed) { if (state.readFailed) scroll.scrollTo(0) }
     val gap = BlitzSpacing.content
@@ -106,14 +108,14 @@ internal fun SettingsScreen(
                 SettingsRow("个人账号", cloud.personalSummary, enabled = cloud.step != Step.RESTORE, onClick = personal)
                 SettingsRow("网盘配置", if (settings.homeShorts) "VPS · ${cloud.summary}" else cloud.savedSummary(library),
                     enabled = cloud.step != Step.RESTORE, onClick = onConfigure)
-                SettingsRow("家庭 NAS", if (cloud.personalSite != null) "个人账号 · 家庭只读访问"
-                    else if (settings.homeShorts) "当前短视频来源 · 只读账号与家庭组网"
+                SettingsRow("家庭 NAS", if (cloud.personalSite != null) "个人账号 · 媒体只读，列表按授权同步"
+                    else if (settings.homeShorts) "当前短视频来源 · 手动配置的列表仅保存在本机"
                     else "网盘配置 · 只读账号与家庭组网", onClick = nas)
-                if (!settings.homeShorts && cloud.saved != null) {
+                if (showSync) {
                     SettingsRow("数据同步", summary.summary, onClick = sync)
                     if (summary.needsLogin || summary.isolated) {
                         SettingsRow(if (summary.isolated) "核对网盘配置" else "重新登录",
-                            "核对当前账号与视频库", onClick = onConfigure)
+                            "核对当前账号与视频库", onClick = if (settings.homeShorts) personal else onConfigure)
                     }
                 }
                 SettingsSwitchRow("启动时检查视频库", "仅控制资料更新，关闭后仍可手动同步。列表自动同步不受影响。",

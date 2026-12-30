@@ -29,6 +29,9 @@ internal class NasShorts(
     val library = MediaLibraryRepository(owner, { WatchDatabase.get(app) }, { fail(Problem.UNLOCK) }) {
         preferences().checkOnStart
     }.apply {
+        sync = SyncCoordinator(owner, { WatchDatabase.get(app) }, state) { scope, run ->
+            connection().withPlaylistSession(scope, run)
+        }
         loadShort = { scope, needs -> connection().shortCatalog(scope, needs) }
     }
     val covers = CoverLoader(owner, { CoverStorage.get(app) }) { scope, cover -> connection().shortCover(scope, cover) }

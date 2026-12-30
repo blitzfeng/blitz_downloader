@@ -12,7 +12,7 @@ internal data class SyncStatus(val id: String = "", val stage: String = "", val 
 // 每次切换独占一个消费协程，短时间内的触发只保留一次补跑。
 internal class SyncCoordinator(
     owner: CoroutineScope, private val database: () -> WatchDatabase, private val media: StateFlow<LibraryState>,
-    private val connect: suspend (LibraryScope) -> PlaylistSession,
+    private val withSession: suspend (LibraryScope, suspend (PlaylistSession) -> String) -> String,
 ) {
     private val status = MutableStateFlow(SyncStatus())
     val state = status.asStateFlow()
@@ -26,14 +26,18 @@ internal class SyncCoordinator(
 
     init {
         owner.launch {
-            media.map { state -> state.revision?.localId?.takeUnless { state.loginRequired } to state.session }
+            media.map { state ->
+                state.revision?.takeIf { it.scope == state.scope && !state.loginRequired &&
+                    !it.scope.localPlaylists && !(it.scope.personalShorts && state.problem == Problem.DENIED) }
+                    ?.localId to state.session
+            }
                 .distinctUntilChanged().collectLatest { (id, ticket) ->
                     signals = null
                     status.value = SyncStatus()
                     if (id == null) return@collectLatest
                     val channel = Channel<String>(Channel.CONFLATED)
                     signals = channel
-                    val scope = requireNotNull(media.value.scope)
+                    val scope = media.value.scope ?: return@collectLatest
                     fun valid() = media.value.let {
                         it.session == ticket && it.revision?.localId == id && it.scope == scope && !it.loginRequired
                     }
@@ -61,17 +65,22 @@ internal class SyncCoordinator(
                             var issue: SyncIssue? = null
                             val summary = try {
                                 withContext(Dispatchers.IO) {
-                                    PlaylistSync(db, id, connect(scope), ::valid) {
-                                        status.value = SyncStatus(id, it, session = ticket)
-                                    }.run()
+                                    withSession(scope) { session ->
+                                        PlaylistSync(db, id, session, ::valid) {
+                                            status.value = SyncStatus(id, it, session = ticket)
+                                        }.run()
+                                    }
                                 }
                             } catch (cancel: CancellationException) {
                                 throw cancel
                             } catch (e: Exception) {
                                 issue = when (e) {
                                     is SyncFailure -> e.issue
-                                    is ConnectionFailure -> if (e.problem in listOf(Problem.EXPIRED, Problem.UNLOCK,
-                                        Problem.ACCOUNT, Problem.LOGIN)) SyncIssue.LOGIN else SyncIssue.NETWORK
+                                    is ConnectionFailure -> when (e.problem) {
+                                        Problem.EXPIRED, Problem.UNLOCK, Problem.ACCOUNT, Problem.LOGIN -> SyncIssue.LOGIN
+                                        Problem.DENIED -> SyncIssue.DENIED
+                                        else -> SyncIssue.NETWORK
+                                    }
                                     else -> SyncIssue.STORAGE
                                 }
                                 issue.hint

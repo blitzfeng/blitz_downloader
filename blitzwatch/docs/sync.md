@@ -2,7 +2,14 @@
 
 [模块概览](../README.md) · [产品需求](requirements.md) · [双端设计稿](ui.md) · [待讨论与验收](decisions.md)
 
-本文记录已选方案。按[总体架构](architecture.md)，[P7.1 列表服务](../../server/blitzwatch-server/README.md)独立运行，使用专用 SQLite。见[HTTP v1 契约](api-contract.md)、[合成请求与响应](../../server/blitzwatch-server/http-v1.json)和[隔离验收](verification/p7.1/README.md)。[P9.2a 已只读上线](verification/p9.2a/README.md)，P9.2b 先核对车机列表再开放编辑。Android 已完成[回环联调](verification/p7.2/README.md)与[扫码配置回环验收](verification/p8.1/README.md)，网页编辑另排。
+本文记录已选方案。按[总体架构](architecture.md)，[P7.1 列表服务](../../server/blitzwatch-server/README.md)独立运行，使用专用 SQLite。见[HTTP v1 契约](api-contract.md)、[合成请求与响应](../../server/blitzwatch-server/http-v1.json)和[隔离验收](verification/p7.1/README.md)。[P9.2a 已只读上线](verification/p9.2a/README.md)，[P9.2b](verification/p9.2b/README.md) 已开放原网盘列表编辑。Android 已完成[回环联调](verification/p7.2/README.md)与[扫码配置回环验收](verification/p8.1/README.md)，网页编辑另排。
+
+## 家庭 NAS 短视频
+
+1. 手机或车机打开「设置 → 个人账号」，登录已获家庭列表授权的账号。在「短视频」页点来源下拉菜单，选「家庭 NAS」。等家庭短视频库加载完成后，从手机底栏或车机侧栏点「播放列表」。播放时可双击画面快捷加入。
+2. 在「设置 → 数据同步」查看家庭列表状态。授权失败或断网时保留已排队的编辑，重试仍发回原家庭库。媒体账号保持只读。列表编辑权限不会赋予视频上传、删除权限。
+3. 仅手动配置 OpenList 和 EasyTier 的家庭账号支持本机列表，无法同步至其他设备。手动与个人账号各自保存数据，切换前先核对账号。家庭列表当前不提供自动离线，合集和家庭视频维持原入口。
+4. 原 VPS 与家庭列表按来源隔离，只有[一次性迁移](nas-migration.md)同步原有成员。观看点、历史及待办留在原设备。若家庭网关尚未启用列表服务，个人账号无法拉取迁移结果，保留旧安装和原网盘数据。
 
 ## 1. 车机首次连接
 

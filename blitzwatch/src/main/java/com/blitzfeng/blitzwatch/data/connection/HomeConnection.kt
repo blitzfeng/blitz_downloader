@@ -51,6 +51,12 @@ internal suspend fun OpenListApi.downloadHome(session: Session, path: String, li
 internal val LibraryScope.shortLibraryId: String?
     get() = libraryId.takeIf { it.startsWith("short:") }?.removePrefix("short:")?.takeIf(safeId::matches)
 
+internal val LibraryScope.personalShorts: Boolean
+    get() = shortLibraryId != null && site.startsWith("personal:")
+
+internal val LibraryScope.localPlaylists: Boolean
+    get() = shortLibraryId != null && !personalShorts
+
 internal suspend fun OpenListApi.shortLibraryIds(session: Session): List<String> = try {
     CloudMediaResolver(this, session, homeShort = true).discover().map { it.marker.libraryId }
 } catch (e: ConnectionFailure) {
@@ -175,6 +181,34 @@ internal class HomeConnection(
                 }
             } else {
                 connect(account.session.site.toString(), ::checked)
+            }
+        } catch (e: PersonalFailure) {
+            fail(if (e.retryable) Problem.NETWORK else Problem.DENIED)
+        } catch (e: NasFailure) {
+            fail(if (e.reason == NasError.STORAGE) Problem.UNLOCK else Problem.NETWORK)
+        }
+    }
+
+    // 整轮同步共用同一份个人租约，提交前校验账号、库及连接是否仍有效。
+    suspend fun withPlaylistSession(scope: LibraryScope, run: suspend (PlaylistSession) -> String): String {
+        if (!scope.personalShorts) fail(Problem.DENIED)
+        val ticket = synchronized(store) { generation }
+        return try {
+            personal.withHome { identity, lease ->
+                val account = identity.homeAccount()
+                account.requireScope(scope)
+                fun guard() {
+                    if (ticket != synchronized(store) { generation }) fail(Problem.UNLOCK)
+                    lease.guard()
+                }
+                guard()
+                val client = lease.client.newBuilder().callTimeout(45, TimeUnit.SECONDS).build()
+                val session = OpenListApi(client).recheck(account.session)
+                val api = PlaylistApi(client, session, requireNotNull(scope.shortLibraryId), requiredSpace = "personal")
+                run(PlaylistSession(api) { commit ->
+                    guard()
+                    commit()
+                }).also { guard() }
             }
         } catch (e: PersonalFailure) {
             fail(if (e.retryable) Problem.NETWORK else Problem.DENIED)

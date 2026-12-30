@@ -192,7 +192,7 @@ private fun ShortVideos(
         if (car && filters.draft != filters.applied) filters.apply(filters.applied, close = false)
     }
     val query = if (filters.applied.playlist == null) filters.applied.copy(order = order) else filters.applied
-    val lists = if (shorts == null && repository != null && covers != null && library.revision != null && !library.loginRequired)
+    val lists = if (repository != null && covers != null && library.revision != null && !library.loginRequired)
         rememberPlaylistHome(repository, library.revision, library.session, covers, filters, onPlay) else null
     val selected = lists?.active?.find { it.playlistId == query.playlist }
     val showLists = lists != null && filters.lists
@@ -278,8 +278,8 @@ private fun ShortVideos(
             panelContent()
             resumeBar()
             Row(Modifier.fillMaxWidth().padding(vertical = BlitzSpacing.inline)) {
-                val destinations = listOf(Destination.All, Destination.Authors, Destination.Tags) +
-                    if (shorts == null) listOf(Destination.Playlists, Destination.Offline) else emptyList()
+                val destinations = listOf(Destination.All, Destination.Authors, Destination.Tags, Destination.Playlists) +
+                    if (shorts == null) listOf(Destination.Offline) else emptyList()
                 destinations.forEach { item ->
                     val weight = if (LocalDensity.current.fontScale > 1.25f && item == Destination.Playlists) 1.4f else 1f
                     NavigationItem(item, false, 64.dp, filters, enabled, Modifier.weight(weight))
@@ -303,8 +303,8 @@ private fun CarRail(filters: HomeFilters, enabled: Boolean, onSettings: () -> Un
                 ) {
                     Column {
                         NavigationItem(Destination.All, true, height, filters, enabled)
+                        NavigationItem(Destination.Playlists, true, height, filters, enabled)
                         if (vps) {
-                            NavigationItem(Destination.Playlists, true, height, filters, enabled)
                             NavigationItem(Destination.Offline, true, height, filters, enabled)
                         }
                     }

@@ -1,6 +1,8 @@
 package com.blitzfeng.blitzwatch.data.library
 
 import androidx.room.withTransaction
+import com.blitzfeng.blitzwatch.data.connection.localPlaylists
+import com.blitzfeng.blitzwatch.data.connection.shortLibraryId
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -68,6 +70,7 @@ internal class PlaylistRepository(
     ) {
         write(row.copy(revision = row.revision + 1))
         writeItems(changes)
+        if (revision.scope.localPlaylists) return
         enqueue(PendingEdit(operationId = operation, localId = id, playlistId = row.playlistId,
             baseVersion = row.serverVersion, kind = kind, name = name, manual = manual))
         arguments(changes.map { EditArgument(operation, it.videoId, it.relation, it.ordinal) })
@@ -80,7 +83,7 @@ internal class PlaylistRepository(
         val list = uuid()
         val op = uuid()
         val created = nextCreation(id)
-        val row = Playlist(id, list, name, created, created, autoOffline = auto)
+        val row = Playlist(id, list, name, created, created, autoOffline = auto && revision.scope.shortLibraryId == null)
         commit(row, "create", op, videos.distinct().mapIndexed { i, v -> Membership(id, list, v, op, i) },
             name, created)
         if (remember && videos.isNotEmpty()) rememberTarget(QuickTarget(id, list))
@@ -127,6 +130,7 @@ internal class PlaylistRepository(
     }
 
     suspend fun automatic(list: String, version: Long, enabled: Boolean) = transaction {
+        if (enabled && revision.scope.shortLibraryId != null) throw PlaylistConflict()
         val row = current(list, version)
         write(row.copy(autoOffline = enabled, revision = row.revision + 1))
     }

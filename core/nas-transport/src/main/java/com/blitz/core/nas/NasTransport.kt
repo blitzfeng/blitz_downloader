@@ -188,7 +188,8 @@ class NasTransport internal constructor(
                             gen.idle?.cancel()
                             NasLease(path.route, root, use, checkNotNull(gen.base),
                                 { gen.invalid?.let { throw NasFailure(it) }; personal?.checkActive() },
-                                { release(gen, it) }, personal?.interceptor(checkNotNull(gen.base))).also {
+                                { release(gen, it) }, personal?.interceptor(checkNotNull(gen.base)),
+                                watch = node == NasNode.WATCH).also {
                                 gen.leases += it
                                 borrowed = it
                             }

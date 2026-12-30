@@ -54,7 +54,24 @@ internal val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0
 internal const val PUBLIC_PATH = "/api/public/settings"
 internal const val FULL_DISK_BACKUP = "/dav/BlitzDownloader/"
 
-internal fun allowed(site: HttpUrl, use: NasUse?, req: Request): Boolean {
+internal const val MAX_PLAYLIST_BYTES = 4L shl 20
+private val playlistPath = Regex("/watch-api/v1/libraries/[A-Za-z0-9_-]{1,80}/(access|snapshot|changes|operations)")
+private val playlistCursor = Regex("generation=[A-Za-z0-9_-]{1,80}&after=[0-9]{1,19}&limit=[1-9][0-9]{0,2}")
+
+internal fun playlistRequest(req: Request): Boolean {
+    val query = req.url.encodedQuery
+    return when (playlistPath.matchEntire(req.url.encodedPath)?.groupValues?.get(1)) {
+        "access", "snapshot" -> req.method == "GET" && query == null
+        "changes" -> req.method == "GET" && query != null && playlistCursor.matches(query)
+        "operations" -> req.method == "POST" && query == null && req.body?.let {
+            !it.isOneShot() && !it.isDuplex() && it.contentLength() in 1..MAX_PLAYLIST_BYTES &&
+                it.contentType()?.let { type -> type.type == "application" && type.subtype == "json" } == true
+        } == true
+        else -> false
+    }
+}
+
+internal fun allowed(site: HttpUrl, use: NasUse?, req: Request, personalWatch: Boolean = false): Boolean {
     val url = req.url
     val path = url.encodedPath
     if (!url.isHttps || url.host != site.host || url.port != site.port || url.username.isNotEmpty() ||
@@ -86,7 +103,7 @@ internal fun allowed(site: HttpUrl, use: NasUse?, req: Request): Boolean {
         NasUse.OPENLIST -> when (path) {
             "/api/me" -> req.method == "GET" && url.query == null
             "/api/auth/login", "/api/fs/list", "/api/fs/get" -> req.method == "POST" && url.query == null
-            else -> req.method == "GET" && (path.startsWith("/p/") || path.startsWith("/d/")) &&
+            else -> (personalWatch && playlistRequest(req)) || req.method == "GET" && (path.startsWith("/p/") || path.startsWith("/d/")) &&
                 req.header("Authorization") == null && !url.queryParameterValues("sign").singleOrNull().isNullOrBlank()
         }
     }
@@ -114,10 +131,10 @@ internal fun OkHttpClient.Builder.forHome(
 ) = mappedTo(site, target).restrict(site, use, guard)
 
 private fun OkHttpClient.Builder.restrict(
-    site: HttpUrl, use: NasUse?, guard: () -> Unit,
+    site: HttpUrl, use: NasUse?, guard: () -> Unit, personalWatch: Boolean = false,
 ): OkHttpClient.Builder {
     val checkRequest = Interceptor { chain ->
-        if (!allowed(site, use, chain.request())) throw NasFailure(NasError.TARGET)
+        if (!allowed(site, use, chain.request(), personalWatch)) throw NasFailure(NasError.TARGET)
         guard()
         if (chain.connection() == null) {
             chain.proceed(chain.request().newBuilder().tag(Transmission::class.java, Transmission()).build())
@@ -136,13 +153,13 @@ class NasLease internal constructor(
     val route: NasRoute,
     site: HttpUrl, use: NasUse, base: OkHttpClient,
     private val check: () -> Unit, private val onClose: (NasLease) -> Unit,
-    auth: Interceptor? = null,
+    auth: Interceptor? = null, watch: Boolean = false,
 ) : Closeable {
     @Volatile private var stopped: NasError? = null
     private val pools = mutableSetOf<ConnectionPool>()
     private val calls = mutableSetOf<Call>()
 
-    val client: OkHttpClient = base.newBuilder().restrict(site, use, ::guard)
+    val client: OkHttpClient = base.newBuilder().restrict(site, use, ::guard, personalWatch = watch && auth != null)
         .apply { if (auth != null) addNetworkInterceptor(auth) }
         .dispatcher(Dispatcher())
         .eventListener(object : EventListener() {

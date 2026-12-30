@@ -48,9 +48,15 @@ class Gateway:
         self.sessions = {}
         self.links = {}
         self.reader = None
+        self.playlists = None
+        if "playlists" in self.cfg:
+            from playlists import Playlists
+            self.playlists = Playlists(self.cfg)
 
     def app(self):
         a = web.Application(middlewares=[errors],client_max_size=65536)
+        if self.playlists:
+            a.cleanup_ctx.append(self.playlists.lifetime)
         a.router.add_post(HOME+"/session",self.exchange)
         a.router.add_route("*", HOME+"/{path:.*}",self.handle)
         return a
@@ -86,11 +92,14 @@ class Gateway:
             proof(self.agent.db,req,g.row["pub"],auth,await req.read())
             self.sessions.pop(digest(auth.encode()),None)
             return reply(closed=True)
-        proof(self.agent.db,req,g.row["pub"],auth)
         check(req.raw_path.startswith(HOME+"/") and not re.search(r"(?i)%2f|%5c",req.raw_path))
         task = asyncio.current_task()
         g.calls.add(task)
         try:
+            if path.startswith("/watch-api/"):
+                check(self.playlists is not None)
+                return await self.playlists.handle(self, entry, req, auth)
+            proof(self.agent.db,req,g.row["pub"],auth)
             if path.startswith("/dav/"):
                 return await self.dav(req,path,g)
             check(g.row["app"] == "watch")

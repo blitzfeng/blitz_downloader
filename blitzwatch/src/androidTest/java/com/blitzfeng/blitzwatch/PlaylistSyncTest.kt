@@ -453,9 +453,9 @@ internal class PlaylistSyncTest {
         val owner = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val state = MutableStateFlow(LibraryState(a.rev.scope, revision = a.rev, session = 1))
         val sessions = java.util.concurrent.atomic.AtomicInteger()
-        val coordinator = SyncCoordinator(owner, { a.db }, state) {
+        val coordinator = SyncCoordinator(owner, { a.db }, state) { _, run ->
             sessions.incrementAndGet()
-            PlaylistSession(PlaylistApi(a.http, Session(site, 10, "phone"), "demo")) { it() }
+            run(PlaylistSession(PlaylistApi(a.http, Session(site, 10, "phone"), "demo")) { it() })
         }
         val history = a.db.sync().history(a.id)
         suspend fun waitFor(reason: String) = withTimeout(30000) { history.first { it.firstOrNull()?.reason == reason } }

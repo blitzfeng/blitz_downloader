@@ -6,6 +6,9 @@ import com.blitz.core.cloud.Member
 import com.blitzfeng.blitzwatch.data.VideoCandidate
 import com.blitzfeng.blitzwatch.data.connection.*
 import com.blitzfeng.blitzwatch.data.library.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -33,6 +36,58 @@ internal class NasDatabaseTest {
             assertNull(fixture.db.viewing().point(vps.localId))
             assertNotNull(fixture.db.viewing().point(home.localId))
             repo.activate(null, false)
+        }
+    }
+
+    @Test fun homePlaylistsSeparateManualEditsAndRetainPersonalQueueAfterDenial() = runBlocking {
+        LibraryFixture().use { fixture ->
+            val owner = CoroutineScope(coroutineContext + SupervisorJob())
+            try {
+                val repo = MediaLibraryRepository(owner, { fixture.db }, { error("不应访问 VPS") }) { false }
+                repo.loadShort = { _, _ -> Sample(3, cover = false).decode() }
+                val manual = demo.copy(libraryId = "short:demo")
+                val personal = HomeAccount.personal(Session(parseSite(demo.site), manual.accountId, "personal"),
+                    "https://coordinator.invalid/", "home").scope(manual.libraryId)
+                val sessions = java.util.concurrent.CopyOnWriteArrayList<LibraryScope>()
+                val sync = SyncCoordinator(owner, { fixture.db }, repo.state) { scope, _ ->
+                    sessions.add(scope)
+                    throw SyncFailure(SyncIssue.DENIED)
+                }
+                repo.sync = sync
+                suspend fun open(scope: LibraryScope): PlaylistRepository {
+                    repo.activate(scope, true)
+                    val state = withTimeout(5000) { repo.state.first { !it.busy } }
+                    return repo.playlists(requireNotNull(state.revision), state.session)
+                }
+                val local = open(manual)
+                val list = local.create("本机", listOf("02", "00"), auto = true)
+                val receipt = requireNotNull(local.quick("01"))
+                val query = VideoQuery(playlist = list)
+                assertEquals(listOf("02", "00", "01"), local.start(query)?.ids)
+                local.change(receipt)
+                assertEquals(listOf("02", "00"), local.start(query)?.ids)
+                assertFalse(local.observe().first().single().autoOffline)
+                assertTrue(fixture.db.playlists().pending(local.revision.localId).isEmpty())
+                val home = open(personal)
+                assertTrue(home.observe().first().isEmpty())
+                val history = fixture.db.sync().history(home.revision.localId)
+                suspend fun waitFor(reason: String) = withTimeout(5000) {
+                    history.first { records -> records.any { it.reason == reason && it.summary == SyncIssue.DENIED.hint } }
+                }
+                waitFor("保存配置")
+                home.create("家庭", listOf("00"))
+                waitFor("编辑")
+                sync.trigger("立即同步")
+                waitFor("立即同步")
+                assertTrue(sessions.all { it == personal && it.shortLibraryId == "demo" })
+                assertEquals("本机", open(manual).observe().first().single().name)
+                assertEquals(1, fixture.db.playlists().pending(home.revision.localId).size)
+                val vps = fixture.apply(Sample(3, cover = false)).library
+                assertTrue(fixture.db.playlists().active(vps.localId).isEmpty())
+                assertTrue(fixture.db.playlists().pending(vps.localId).isEmpty())
+            } finally {
+                owner.cancel()
+            }
         }
     }
 

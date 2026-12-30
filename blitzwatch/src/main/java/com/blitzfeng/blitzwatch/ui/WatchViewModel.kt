@@ -51,7 +51,7 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
     }
     init {
         library.sync = com.blitzfeng.blitzwatch.data.library.SyncCoordinator(viewModelScope,
-            { WatchDatabase.get(application) }, library.state, cloud::playlistSession)
+            { WatchDatabase.get(application) }, library.state) { scope, run -> run(cloud.playlistSession(scope)) }
     }
     val connection = ConnectionEditor(viewModelScope, cloud) { scope, saved ->
         if (state.value.settings?.homeShorts == false && !state.value.temporary) library.activate(scope, saved)

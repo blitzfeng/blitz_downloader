@@ -13,6 +13,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 import java.net.InetSocketAddress
+import java.util.UUID
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
 import javax.net.ssl.*
@@ -72,6 +73,34 @@ class PersonalAccessTest {
                 fun api(path: String) = Request.Builder().url(id.site.resolve(path)!!)
                 val me = call(api("/api/me").header("Authorization","personal").build())
                 assertEquals(id.accountId, JSONObject(me.decodeToString()).getJSONObject("data").getLong("id"))
+                val root = "/watch-api/v1/libraries/nas/"
+                fun read(path: String) = JSONObject(call(api(root + path).header("Authorization", "personal").build()).decodeToString())
+                val access = read("access")
+                assertEquals("personal", access.getString("spaceId"))
+                assertEquals("nas", access.getString("libraryId"))
+                assertTrue(access.getBoolean("canEdit"))
+                val list = UUID.randomUUID().toString()
+                val operation = UUID.randomUUID().toString()
+                val generation = access.getString("generation")
+                val payload = """{"generation":"$generation","format":1,"operationId":"$operation",
+                    "playlistId":"$list","baseVersion":null,"kind":"create","name":"家庭测试$list","manual":1,
+                    "arguments":[{"videoId":"02","relation":"$operation","ordinal":0},
+                                 {"videoId":"01","relation":"$operation","ordinal":1}]}"""
+                val post = api(root + "operations").header("Authorization", "personal")
+                    .post(payload.toRequestBody("application/json".toMediaType())).build()
+                repeat(2) {
+                    val receipt = JSONObject(call(post).decodeToString())
+                    assertEquals(operation, receipt.getString("operationId"))
+                    assertEquals(1L, receipt.getLong("version"))
+                }
+                val snapshot = read("snapshot").getJSONArray("playlists")
+                val row = (0 until snapshot.length()).map { snapshot.getJSONObject(it) }
+                    .single { it.getString("playlistId") == list }
+                assertEquals("家庭测试$list", row.getString("name"))
+                val members = row.getJSONArray("members")
+                assertEquals(listOf("02", "01"), (0 until members.length()).map { members.getJSONObject(it).getString("videoId") })
+                val changes = read("changes?generation=$generation&after=${access.getLong("head")}&limit=4")
+                assertEquals(1, changes.getJSONArray("changes").length())
                 val lookup = api("/api/fs/get").post("""{"path":"/Media/demo.mp4"}""".toRequestBody(
                     "application/json".toMediaType())).build()
                 val link = JSONObject(call(lookup).decodeToString()).getJSONObject("data").getString("raw_url")
