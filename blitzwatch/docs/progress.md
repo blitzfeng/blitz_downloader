@@ -4,7 +4,7 @@
 
 ## 当前交接点
 
-- **P9.2b 进行中**　基线 `ff649d5`，独立实施会话 `/root/p92b` 与主会话共享工作树。主会话负责入口候选、审查、隔离验证与真实验收。见[提案](../../openspec/changes/blitzwatch-playlist-first-sync/proposal.md)、[任务](../../openspec/changes/blitzwatch-playlist-first-sync/tasks.md)与[报告](verification/p9.2b/README.md)。用户已确认手机无待办并强制停止，当前无法核对车机。保持只读，禁止将模拟结果记为实车结果。
+- **P9.2b 进行中**　基线 `ff649d5`，独立实施会话 `/root/p92b` 与主会话共享工作树。主会话负责入口候选、审查、隔离验证与真实验收。见[提案](../../openspec/changes/blitzwatch-playlist-first-sync/proposal.md)、[任务](../../openspec/changes/blitzwatch-playlist-first-sync/tasks.md)与[报告](verification/p9.2b/README.md)。2026-12-30 已按用户授权开放列表编辑。车机已先升级，仍有 1 张列表、49 项待办。手机保持停止，等车机首传与备份核验。
 - **P9.2a 已归档**　基于 `197021f`，独立实施会话 `/root/p92a` 在共享工作树交付服务配置和隔离验证，主会话审查并部署只读入口，集成 `14ea54a`。见[提案](../../openspec/changes/archive/2026-12-29-blitzwatch-playlist-deployment/proposal.md)、[设计](../../openspec/changes/archive/2026-12-29-blitzwatch-playlist-deployment/design.md)、[任务](../../openspec/changes/archive/2026-12-29-blitzwatch-playlist-deployment/tasks.md)及[站点验收](verification/p9.2a/README.md)。归档时正式空间为空。手机与车机共用只读账号，需先保留车机待办并核对，再安排首传。
 - **P9.1 已归档**　基于 `5fe150e`，独立实施会话 `/root/p9_1` 在 `master` 工作树完成 Windows 离线单测兼容与需求复核。主会话审查并集成 `7e06544`。见[提案](../../openspec/changes/archive/2026-12-28-blitzwatch-windows-offline-tests/proposal.md)、[设计](../../openspec/changes/archive/2026-12-28-blitzwatch-windows-offline-tests/design.md)、[任务](../../openspec/changes/archive/2026-12-28-blitzwatch-windows-offline-tests/tasks.md)与[复测报告](verification/p9.1/README.md)。
 - **阶段**　P0.1 至 P8.3 全部 19 个工作包已完成本机 Debug 工程验收并归档。见[项目汇总和 20 项实测清单](project-status.md)及[最终报告](verification/p8.3/README.md)。实车与手机已有部分反馈，Release 尚未验证。
@@ -76,7 +76,7 @@
 | P8.3 | 综合验收 | 已归档 | `blitzwatch-integration-acceptance` | `01a2b353` / `bw/p8-3-integration-acceptance` | `5a2d36c` · [工程验收](verification/p8.3/README.md) |
 | P9.1 | Windows 离线单测兼容与需求复核 | 已归档 | `blitzwatch-windows-offline-tests` | `/root/p9_1` / `master` | `7e06544` · [工程验收](verification/p9.1/README.md) |
 | P9.2a | 独立列表服务只读部署与基础联调 | 已归档 | `blitzwatch-playlist-deployment` | `/root/p92a` / `master` | `14ea54a` · [站点验收](verification/p9.2a/README.md) |
-| P9.2b | 真实数据首次同步与双端验证 | 隔离验收，待实车 | `blitzwatch-playlist-first-sync` | `/root/p92b` / `master` | [验收记录](verification/p9.2b/README.md) |
+| P9.2b | 真实数据首次同步与双端验证 | 已开放列表写入，待首传核验 | `blitzwatch-playlist-first-sync` | `/root/p92b` / `master` | [验收记录](verification/p9.2b/README.md) |
 
 ## 专项验证
 

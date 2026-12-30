@@ -1,6 +1,6 @@
 # P9.2a 播放列表服务只读上线
 
-P9.2b 的 [写路由](watch-api-write.nginx)仅供隔离验证，不在首次安装流程中。正式首传时按[检查清单](../../../openspec/changes/blitzwatch-playlist-first-sync/first-sync.md)单独切换，当前继续使用只读入口。
+P9.2b 的 [写路由](watch-api-write.nginx)不在首次安装流程中。2026-12-30 按[检查清单](../../../openspec/changes/blitzwatch-playlist-first-sync/first-sync.md)单独切换了正式入口，保留原只读配置用于回退。下文描述 P9.2a 首次安装基线。
 
 适用于网盘部署在站点根路径、OpenList 和 Nginx 位于同一主机的环境。完整契约、备份和恢复要求见[服务运行手册](../README.md)。本阶段正式空间只读。两台设备共用同一账号，开放该账号的编辑权将同时影响两端。
 

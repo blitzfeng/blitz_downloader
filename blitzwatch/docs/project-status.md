@@ -2,9 +2,9 @@
 
 [使用说明](../README.md) · [工作包和提交](progress.md) · [综合 Debug 报告](verification/p8.3/README.md) · [43 项验收矩阵](../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/acceptance.md) · [20 项实测步骤](../../openspec/changes/archive/2026-12-27-blitzwatch-integration-acceptance/field-checks.md)
 
-## P9.2b 开发与隔离验证
+## P9.2b 正式列表写入已开放
 
-[变更任务](../../openspec/changes/blitzwatch-playlist-first-sync/tasks.md) · [操作顺序与验收证据](verification/p9.2b/README.md)。正式服务保持只读，手机已由用户强制停止。车机首传、非空快照和真实双向同步待办。
+[变更任务](../../openspec/changes/blitzwatch-playlist-first-sync/tasks.md) · [操作顺序与验收证据](verification/p9.2b/README.md)。2026-12-30 已开放原账号的列表编辑，网盘文件仍只读。手机已由用户强制停止。车机首传、非空快照和真实双向同步待办。
 
 ## P9.2a 只读上线
 
