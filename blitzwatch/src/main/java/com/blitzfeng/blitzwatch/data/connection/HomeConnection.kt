@@ -8,6 +8,7 @@ import com.blitzfeng.blitzwatch.data.library.*
 import com.google.gson.JsonObject
 import kotlinx.coroutines.*
 import okhttp3.Request
+import okio.ByteString.Companion.encodeUtf8
 import java.util.concurrent.TimeUnit
 
 internal suspend fun OpenListApi.homeSources(session: Session): Set<HomeSource> {
@@ -67,9 +68,46 @@ internal suspend fun OpenListApi.checkHomeAccess(session: Session) {
     }
 }
 
-internal class HomeConnection(private val store: KeystoreConnectionStore, private val transport: NasTransport) {
+// 同一家庭站点可能有手动账号，且数字 ID 恰好与 VPS 相同。仅对本机作用域区分身份来源，
+// 请求仍使用真实的 HTTPS 站点。授权轮换后，同一家庭和账号可继续使用原来的进度。
+internal class HomeAccount(val session: Session, private val personalKey: String? = null) {
+    val automatic get() = personalKey != null
+
+    fun scope(id: String) = LibraryScope(personalKey ?: session.site.toString(), session.accountId, id)
+
+    fun requireIdentity(other: HomeAccount) {
+        if (personalKey != other.personalKey || session.site != other.session.site ||
+            session.accountId != other.session.accountId) fail(Problem.UNLOCK)
+    }
+
+    fun requireScope(expected: LibraryScope) {
+        if (scope(expected.libraryId) != expected) fail(Problem.UNLOCK)
+    }
+
+    companion object {
+        fun personal(session: Session, vps: String, homeId: String): HomeAccount {
+            val key = listOf(session.site.toString(), vps, homeId).joinToString("\u0000").encodeUtf8().sha256().hex()
+            return HomeAccount(session, "personal:$key")
+        }
+    }
+}
+
+private fun PersonalIdentity.homeAccount(): HomeAccount {
+    if (!ready) fail(Problem.DENIED)
+    return HomeAccount.personal(Session(site, accountId, "personal"), vps.toString(), homeId)
+}
+
+internal class HomeConnection(
+    private val store: KeystoreConnectionStore,
+    private val transport: NasTransport,
+    private val personal: PersonalNas,
+) {
     val status get() = transport.status
     private var generation = 0L
+
+    fun invalidate() {
+        synchronized(store) { generation++ }
+    }
 
     suspend fun clearLogin() = withContext(Dispatchers.IO) {
         synchronized(store) {
@@ -79,6 +117,7 @@ internal class HomeConnection(private val store: KeystoreConnectionStore, privat
     }
 
     private suspend fun <T> connect(site: String, block: suspend (OpenListApi) -> T): T {
+        if (personal.current() != null) fail(Problem.UNLOCK)
         val root = parseSite(site)
         if (root.encodedPath != "/" || root.toString() != transport.savedSite()) fail(Problem.UNLOCK)
         return transport.withLease(root, NasUse.OPENLIST) { lease ->
@@ -93,6 +132,7 @@ internal class HomeConnection(private val store: KeystoreConnectionStore, privat
             api.login(parseSite(site), username, password).also { api.checkHomeAccess(it) }
         }
         ensureActive()
+        if (personal.current() != null) fail(Problem.UNLOCK)
         synchronized(store) {
             if (generation != started) fail(Problem.UNLOCK)
             try {
@@ -104,32 +144,42 @@ internal class HomeConnection(private val store: KeystoreConnectionStore, privat
         }
     }
 
-    private suspend fun saved() = withContext(Dispatchers.IO) {
+    private suspend fun saved(): HomeAccount? = withContext(Dispatchers.IO) {
+        personal.current()?.let { return@withContext it.homeAccount() }
         val session = try { synchronized(store) { store.read()?.session } } catch (_: Exception) { fail(Problem.UNLOCK) }
-        session?.takeIf { it.site.toString() == transport.savedSite() }
+        session?.takeIf { it.site.toString() == transport.savedSite() }?.let { HomeAccount(it) }
     }
 
-    suspend fun scope(source: HomeSource): LibraryScope? = saved()?.let {
-        LibraryScope(it.site.toString(), it.accountId, source.libraryId)
-    }
+    suspend fun scope(source: HomeSource): LibraryScope? = saved()?.scope(source.libraryId)
 
     private suspend fun <T> authorized(
         scope: LibraryScope?, read: suspend (OpenListApi, Session) -> T,
     ): T {
         val ticket = synchronized(store) { generation }
         return try {
-            val session = saved() ?: fail(Problem.UNLOCK)
-            if (scope != null && (session.site.toString() != scope.site || session.accountId != scope.accountId))
-                fail(Problem.UNLOCK)
-            connect(session.site.toString()) { api ->
+            val account = saved() ?: fail(Problem.UNLOCK)
+            if (scope != null) account.requireScope(scope)
+            suspend fun checked(api: OpenListApi): T {
                 if (ticket != synchronized(store) { generation }) fail(Problem.UNLOCK)
-                val result = read(api, session)
+                val result = read(api, account.session)
                 currentCoroutineContext().ensureActive()
                 if (ticket != synchronized(store) { generation }) fail(Problem.UNLOCK)
-                result
+                return result
             }
-        } catch (_: NasFailure) {
-            fail(Problem.NETWORK)
+            if (account.automatic) {
+                personal.withHome { identity, lease ->
+                    // 获得租约前可能切换了账号，发现短视频库时也要校验。
+                    account.requireIdentity(identity.homeAccount())
+                    val api = OpenListApi(lease.client.newBuilder().callTimeout(45, TimeUnit.SECONDS).build())
+                    checked(api).also { lease.guard() }
+                }
+            } else {
+                connect(account.session.site.toString(), ::checked)
+            }
+        } catch (e: PersonalFailure) {
+            fail(if (e.retryable) Problem.NETWORK else Problem.DENIED)
+        } catch (e: NasFailure) {
+            fail(if (e.reason == NasError.STORAGE) Problem.UNLOCK else Problem.NETWORK)
         }
     }
 
@@ -139,7 +189,7 @@ internal class HomeConnection(private val store: KeystoreConnectionStore, privat
 
     suspend fun shortScope(id: String): LibraryScope? {
         if (!safeId.matches(id)) return null
-        return saved()?.let { LibraryScope(it.site.toString(), it.accountId, "short:$id") }
+        return saved()?.scope("short:$id")
     }
 
     suspend fun shortCatalog(scope: LibraryScope, needs: (PublicCommit) -> Boolean): VideoCatalog? {

@@ -62,7 +62,7 @@ class NasTransport internal constructor(
         }
     }
 
-    private class Generation(val network: NetworkState, val site: HttpUrl) {
+    private class Generation(val network: NetworkState, val site: HttpUrl, val binding: String?) {
         val pool = ConnectionPool()
         val leases = mutableSetOf<NasLease>()
         var path: HomePath? = null
@@ -121,7 +121,7 @@ class NasTransport internal constructor(
     private fun load(): HomeConfig? = try {
         vault.load().also {
             if (it == null) synchronized(lock) {
-                current?.let { gen -> invalidate(gen, NasError.UNCONFIGURED) }
+                current?.takeIf { it.binding == null }?.let { gen -> invalidate(gen, NasError.UNCONFIGURED) }
             }
         }
     } catch (_: Exception) {
@@ -150,14 +150,19 @@ class NasTransport internal constructor(
         }
     }
 
-    suspend fun acquire(root: HttpUrl, use: NasUse, wifiOnly: Boolean = false): NasLease {
+    suspend fun acquire(root: HttpUrl, use: NasUse, wifiOnly: Boolean = false): NasLease =
+        acquireInternal(root, use, wifiOnly, null)
+
+    private suspend fun acquireInternal(
+        root: HttpUrl, use: NasUse, wifiOnly: Boolean, personal: PersonalAccess?,
+    ): NasLease {
         // 用户主动断开时，已排队的请求同样失效，避免前一个刚停止、后一个又启动。
         val version = synchronized(lock) { disconnectVersion }
         var borrowed: NasLease? = null
         try {
             return withContext(io) {
                 gate.withLock {
-                    val config = configGate.withLock { load() } ?: throw NasFailure(NasError.UNCONFIGURED)
+                    val config = personal?.config ?: configGate.withLock { load() } ?: throw NasFailure(NasError.UNCONFIGURED)
                     val matches = when (use) {
                         NasUse.WEBDAV -> root == config.site.resolve("/dav/") ||
                             root == config.site.resolve(FULL_DISK_BACKUP)
@@ -168,10 +173,11 @@ class NasTransport internal constructor(
                     if (wifiOnly && !network.wifi) throw NasFailure(NasError.WIFI_REQUIRED)
                     if (network.id == 0L) throw NasFailure(NasError.OFFLINE)
                     val gen = synchronized(lock) {
+                        personal?.checkActive()
                         if (version != disconnectVersion) throw NasFailure(NasError.CLOSED)
                         current?.takeIf { it.network != network }?.let { invalidate(it, NasError.NETWORK_CHANGED) }
-                        current?.takeIf { it.site != config.site }?.let { invalidate(it, NasError.CLOSED) }
-                        current ?: Generation(network, config.site).also { current = it }
+                        current?.takeIf { it.site != config.site || it.binding != personal?.binding }?.let { invalidate(it, NasError.CLOSED) }
+                        current ?: Generation(network, config.site, personal?.binding).also { current = it }
                     }
                     try {
                         if (gen.path == null) start(gen, config, wifiOnly)
@@ -181,8 +187,8 @@ class NasTransport internal constructor(
                             val path = checkNotNull(gen.path)
                             gen.idle?.cancel()
                             NasLease(path.route, root, use, checkNotNull(gen.base),
-                                { gen.invalid?.let { throw NasFailure(it) } },
-                                { release(gen, it) }).also {
+                                { gen.invalid?.let { throw NasFailure(it) }; personal?.checkActive() },
+                                { release(gen, it) }, personal?.interceptor(checkNotNull(gen.base))).also {
                                 gen.leases += it
                                 borrowed = it
                             }
@@ -266,8 +272,12 @@ class NasTransport internal constructor(
 
     suspend fun <T> withLease(
         root: HttpUrl, use: NasUse, wifiOnly: Boolean = false, block: suspend (NasLease) -> T,
+    ): T = borrow(root, use, wifiOnly, null, block)
+
+    internal suspend fun <T> borrow(
+        root: HttpUrl, use: NasUse, wifiOnly: Boolean, access: PersonalAccess?, block: suspend (NasLease) -> T,
     ): T = coroutineScope {
-        acquire(root, use, wifiOnly).use { lease ->
+        acquireInternal(root, use, wifiOnly, access).use { lease ->
             // 普通 Job.invokeOnCompletion 会等阻塞的 execute() 返回，需在父协程取消时立即关掉调用。
             val cancellation = launch(io, start = CoroutineStart.UNDISPATCHED) {
                 try { awaitCancellation() } finally { lease.close() }

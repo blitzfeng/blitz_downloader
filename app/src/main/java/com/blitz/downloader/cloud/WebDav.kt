@@ -14,15 +14,22 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.xml.parsers.SAXParserFactory
 
-internal class Account(val address: String, val user: String, val password: String) {
+internal class Account(val address: String, val user: String, val password: String, val personalId: String? = null) {
+    companion object {
+        fun personal(site: String, scope: String) =
+            Account(HomeBackupRoot.DEDICATED.address(site), "personal", "", scope)
+    }
+
     fun root(): HttpUrl {
-        require(user.isNotBlank() && ':' !in user && password.isNotEmpty())
+        if (personalId == null) require(user.isNotBlank() && ':' !in user && password.isNotEmpty())
+        else require(personalId.matches(Regex("[0-9a-f]{64}")) && user == "personal" && password.isEmpty())
         require(!Regex("""(?i)(%2e|%2f|%5c|\\|/\.\.?(/|$))""").containsMatchIn(address))
         val url = address.toHttpUrl()
         require(url.isHttps && url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null)
         return if (url.encodedPath.endsWith("/")) url else url.newBuilder().addPathSegment("").build()
     }
-    fun destination() = hash(root().toString() + "\n" + user)
+    fun destination() = if (personalId == null) hash(root().toString() + "\n" + user)
+        else hash("personal\n$personalId\n" + root())
 }
 
 internal data class RemoteInfo(val size: Long, val strongTag: String?)
@@ -38,7 +45,9 @@ internal class WebDav(account: Account, builder: OkHttpClient.Builder = OkHttpCl
                       val guard: () -> Unit = {}, private val clock: () -> Long = System::nanoTime,
                       registerPool: (ConnectionPool) -> ConnectionPool = { it }, private val home: Boolean = false) {
     private val root = account.root()
-    private val auth = Credentials.basic(account.user, account.password, Charsets.UTF_8)
+    private val personal = account.personalId != null
+    init { require(!personal || home) }
+    private val auth = if (personal) "personal" else Credentials.basic(account.user, account.password, Charsets.UTF_8)
     private val http = builder.followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).readTimeout(90, TimeUnit.SECONDS).writeTimeout(90, TimeUnit.SECONDS).build()
     // 三个上传协程分用三个池，元数据和校验复用主池。只在首次使用时创建额外客户端。
@@ -162,8 +171,8 @@ internal class WebDav(account: Account, builder: OkHttpClient.Builder = OkHttpCl
         client.newCall(b.method(method, body).build()).execute().use { response ->
             if (!response.isSuccessful && response.code !in allow) {
                 throw when (response.code) {
-                    401 -> Problem("账号或密码错误，请重新测试")
-                    403 -> Problem("目录无权限，请检查普通账号授权")
+                    401 -> Problem(if (personal) "家庭会话失效，请刷新授权后重试" else "账号或密码错误，请重新测试")
+                    403 -> Problem(if (personal) "家庭备份权限已变化，请核对设备授权" else "目录无权限，请检查普通账号授权")
                     413 -> Problem("文件超过服务器限制")
                     507 -> Problem("网盘空间不足，请先扩容")
                     408, 429, 500, 502, 503, 504 -> IOException("稍后重试")

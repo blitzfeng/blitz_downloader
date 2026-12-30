@@ -38,6 +38,10 @@ internal class PairingScreenTest {
             }
         }
         fun click(label: String) = compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("个人账号").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("设备配对二维码").assertDoesNotExist()
+        compose.runOnIdle { Assert.assertEquals(0, starts) }
+        click("手机扫码配置")
         compose.onNodeWithText(LAN_ERROR).assertExists()
         click("刷新二维码")
         click("手动配置")
@@ -96,6 +100,8 @@ internal class PairingScreenTest {
                 }
             }
         }
+        compose.runOnIdle { Assert.assertTrue(sessions.isEmpty()) }
+        compose.onNodeWithText("手机扫码配置").performScrollTo().performClick()
         compose.waitUntilExactlyOneExists(hasContentDescription("设备配对二维码"), 8000)
         compose.onNodeWithText("刷新二维码").performScrollTo().performClick()
         compose.waitUntil(8000) { sessions.size == 2 && sessions.last().state.value is PairState.Display }

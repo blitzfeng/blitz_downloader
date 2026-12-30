@@ -20,6 +20,8 @@ internal class ConnectionEditorTest {
     private inner class Fake : Connections, ConnectionCheck {
         var saved: LibraryScope? = original
         var choices = listOf(a, b)
+        var personalSite: String? = null
+        var personalChecks = 0
         var pause: CompletableDeferred<Unit>? = null
         var probe: suspend () -> String? = { null }
         var failWrite = false
@@ -27,6 +29,11 @@ internal class ConnectionEditorTest {
         val reads = mutableListOf<String>()
         override val accountId = 1L
         override suspend fun restore() = saved
+        override suspend fun resume() = RestoredConnection(saved, personalSite)
+        override suspend fun personal(): ConnectionCheck {
+            personalChecks++
+            return this
+        }
         override suspend fun login(site: String, username: String, password: String) = this
         override suspend fun recheck(saved: LibraryScope) = this
         override suspend fun discover() = choices
@@ -41,6 +48,40 @@ internal class ConnectionEditorTest {
                 saved = next
             }
         }
+    }
+
+    @Test fun personalReloadDropsManualDraftAndIgnoresLateVpsLibraryCheck() = runTest {
+        val repo = Fake().apply { choices = listOf(a) }
+        val active = mutableListOf<LibraryScope?>()
+        val editor = ConnectionEditor(this, repo) { scope, _ -> active += scope }
+        runCurrent()
+        editor.edit(username = "manual")
+        editor.edit(password = "temporary")
+        repo.saved = null
+        repo.personalSite = original.site
+        editor.reload()
+        assertNull(active.last())
+        runCurrent()
+        assertTrue(editor.state.value.canTest)
+        assertTrue(editor.state.value.password.isEmpty())
+        assertTrue(editor.state.value.username.isEmpty())
+        assertNull(editor.state.value.saved)
+        val gate = CompletableDeferred<Unit>()
+        repo.pause = gate
+        editor.test()
+        runCurrent()
+        assertEquals(1, repo.personalChecks)
+        assertEquals(Step.VERIFY, editor.state.value.step)
+        repo.personalSite = null
+        repo.saved = original
+        editor.reload()
+        gate.complete(Unit)
+        runCurrent()
+        editor.save()
+        assertEquals(0, repo.saves)
+        assertFalse(editor.state.value.canSave)
+        assertNull(editor.state.value.personalSite)
+        assertEquals(original, active.last())
     }
 
     @Test fun singleAutomaticAndEditsCancelEligibility() = runTest {

@@ -1,10 +1,10 @@
 # Blitz 组网验证包
 
-仅用于手动验收 [Android 家庭 NAS 通道](../../openspec/changes/archive/2026-12-29-add-easytier-android-transport/proposal.md)。独立包名 `com.blitz.downloader.nasprobe`，不注册系统 VPN。下载器和东看看共用原生库，均不打入验证界面。调试验证包复用下载器的请求实现，独立清单只启动验证页。1.4 支持本机加密记忆，不导入主包账号和数据库。
+仅用于手动验收 [Android 家庭 NAS 通道](../../openspec/changes/archive/2026-12-29-add-easytier-android-transport/proposal.md)。独立包名 `com.blitz.downloader.nasprobe`，不注册系统 VPN。下载器与验证包沿用标准原生库。东看看使用带回环检测的原生库，两款日常应用都不打入验证界面。调试验证包复用下载器的请求实现，独立清单只启动验证页。1.4 支持本机加密记忆，不导入主包账号和数据库。
 
 ## 日常构建
 
-下载器和东看看默认从仓库根目录的 `.nas-native/` 加载 EasyTier 2.7.2。Windows 和 macOS 都能直接通过 Android Studio 或 Gradle 构建 Debug 与 Release。打包机无需安装 Rust 或重新编译 JNI。组网功能需要 Android 设备支持 `arm64-v8a`，账号和组网配置仍由用户在应用内提供。
+下载器默认从仓库根目录的 `.nas-native/` 加载 EasyTier 2.7.2，东看看从 `.nas-watch-native/` 加载同版本自适应库。两者共用 `.nas-native/assets/` 的许可文本。Windows 和 macOS 都能直接通过 Android Studio 或 Gradle 构建 Debug 与 Release。打包机无需安装 Rust 或重新编译 JNI。组网功能需要 Android 设备支持 `arm64-v8a`，账号和组网配置仍由用户在应用内提供。
 
 在 Windows PowerShell 中执行
 
@@ -20,7 +20,16 @@ python tools/nas-probe/check-apks.py --app app/build/outputs/apk/debug/app-debug
 python3 tools/nas-probe/check-apks.py --app app/build/outputs/apk/debug/app-debug.apk --watch blitzwatch/build/outputs/apk/debug/blitzwatch-debug.apk
 ```
 
-`-PnasNative=true` 与默认构建一致。仅局域网版本需显式指定 `-PnasNative=false`，检查时加 `--lan-only`。若曾在用户级 `gradle.properties` 配置 `nasNative=false`，移除该项后再同步 Gradle。组网构建会检查文件清单和 SHA-256，文件缺失或校验失败时请核对当前提交的 `.nas-native/`。如有本地改动，先备份再恢复。检出时由 `.gitattributes` 固定许可文件的 LF 换行并保留二进制原始字节。
+`-PnasNative=true` 与默认构建一致。仅局域网版本需显式指定 `-PnasNative=false`，检查时加 `--lan-only`。若曾在用户级 `gradle.properties` 配置 `nasNative=false`，移除该项后再同步 Gradle。组网构建会检查文件清单和 SHA-256，文件缺失或校验失败时请核对当前提交的 `.nas-native/` 和 `.nas-watch-native/`。如有本地改动，先备份再恢复。检出时由 `.gitattributes` 固定许可文件的 LF 换行并保留二进制原始字节。
+
+## 东看看通用版
+
+从 1.0.1 开始，手机和车机安装同一个东看看 APK。在仓库根目录执行 `./gradlew :blitzwatch:assembleDebug`，产物为 `blitzwatch/build/outputs/apk/debug/blitzwatch-debug.apk`。正式交付使用 `:blitzwatch:assembleRelease`。不再分别选择车机变体或设置车机调试参数。两种构建都用上面的 `--watch` 检查。
+
+- [原生能力检测](watch_loopback.rs)在首次查询或首次回环转发时，以临时 TCP 套接字绑定本机回环地址并尝试绑定 lo。套接字不监听、不发包，结果在当前进程共用。[JNI 查询](watch_jni.rs)只读。选择手机、车机布局或切换 Wi-Fi 都不会改变结果。
+- 只有绑定 lo 返回 EPERM（1）或 EACCES（13）时，[自动适配补丁](watch-loopback.patch)才会对 Android 上未显式指定接口的 TCP 回环端口转发省去自动绑定网卡。仍绑定回环 IP，保留固定目标、VPN 选网策略、仅 P2P、QUIC 和 HTTPS 校验。其他结果保留标准路径。
+- Gradle 仅在东看看依赖中选择共享模块的 `watch` 变体，APK 内仅一份 EasyTier JNI。下载器与验证包保留原标准库。东看看 JNI 的 SHA-256 为 `7554cf71ce5fc3c0f35fee603bd880f7bd5e9c049977ade279c0ce3b739ba895`。
+- 使用下节环境执行 `tools/nas-probe/native.sh watch` 可在 `build/et-check/watch/` 独立重建并校验通用库。用 `./gradlew -PnasWatchTest=true :core:nas-transport:assembleWatchAndroidTest` 生成通用库测试 APK，默认 Debug 设备测试仍覆盖标准库。见[整合与验证记录](../../blitzwatch/docs/verification/car-nas/README.md)。
 
 ## 原生库来源与重新编译
 

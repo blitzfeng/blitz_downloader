@@ -24,6 +24,7 @@ enum class NasError(val hint: String) {
     NATIVE("此安装包或设备不支持 EasyTier，请使用 ARM64 组网版本或连接家庭 Wi-Fi"),
     POLICY("系统拒绝移动网络选网，请检查 VPN 策略或关闭指定移动网络"),
     MOBILE("未找到可用的移动网络，请检查当前网络"),
+    STARTUP("EasyTier 在本机启动失败"),
     JOIN("协调节点未连通，请核对组网配置和 UDP 分流后重试"),
     DIRECT("家庭 P2P 未建立或已断开，请检查家庭节点和网络后重试"),
     QUIC("未确认家庭 QUIC 代理，请检查家庭节点后重试"),
@@ -34,10 +35,11 @@ class NasFailure(val reason: NasError) : IOException(reason.hint) {
     internal var joinDiagnostics: JoinDiagnostics? = null
 }
 
-internal class NasSockets(private val destination: InetSocketAddress) : SocketFactory() {
+internal class NasSockets(private val destination: InetSocketAddress, private val expectedPort: Int) : SocketFactory() {
+    init { require(expectedPort == 5245 || expectedPort == 5246) }
     override fun createSocket(): Socket = object : Socket(Proxy.NO_PROXY) {
         override fun connect(endpoint: SocketAddress, timeout: Int) {
-            if (endpoint !is InetSocketAddress || endpoint.address != LOOPBACK || endpoint.port != 5245)
+            if (endpoint !is InetSocketAddress || endpoint.address != LOOPBACK || endpoint.port != expectedPort)
                 throw NasFailure(NasError.TARGET)
             super.connect(destination, timeout)
         }
@@ -96,7 +98,7 @@ private class Transmission {
 
 // 同一代复用同一 DNS、SocketFactory 和 TLS 上下文，避免只共享池却不能复用实际连接。
 internal fun OkHttpClient.Builder.mappedTo(site: HttpUrl, target: InetSocketAddress): OkHttpClient.Builder {
-    return proxy(Proxy.NO_PROXY).socketFactory(NasSockets(target))
+    return proxy(Proxy.NO_PROXY).socketFactory(NasSockets(target, site.port))
         .dns(object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
                 if (hostname != site.host) throw UnknownHostException()
@@ -134,12 +136,14 @@ class NasLease internal constructor(
     val route: NasRoute,
     site: HttpUrl, use: NasUse, base: OkHttpClient,
     private val check: () -> Unit, private val onClose: (NasLease) -> Unit,
+    auth: Interceptor? = null,
 ) : Closeable {
     @Volatile private var stopped: NasError? = null
     private val pools = mutableSetOf<ConnectionPool>()
     private val calls = mutableSetOf<Call>()
 
     val client: OkHttpClient = base.newBuilder().restrict(site, use, ::guard)
+        .apply { if (auth != null) addNetworkInterceptor(auth) }
         .dispatcher(Dispatcher())
         .eventListener(object : EventListener() {
             override fun callStart(call: Call) = synchronized(calls) {

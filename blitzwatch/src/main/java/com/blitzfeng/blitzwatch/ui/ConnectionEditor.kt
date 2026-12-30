@@ -31,9 +31,11 @@ internal data class ConnectionState(
     val problem: Problem? = null,
     val permission: String? = null,
     val locked: Boolean = false,
+    val personalSite: String? = null,
 ) {
     val editable get() = step !in setOf(Step.RESTORE, Step.CONFIRM, Step.SAVING)
-    val canTest get() = editable && address.isNotBlank() && username.isNotBlank() && password.isNotEmpty()
+    val canTest get() = editable && (personalSite != null ||
+        address.isNotBlank() && username.isNotBlank() && password.isNotEmpty())
     val canSave get() = step == Step.READY && verified != null && selected == verified.libraryId
     val checking get() = step == Step.LOGIN || step == Step.DISCOVER || step == Step.VERIFY
     override fun toString() = "ConnectionState($step, $problem)"
@@ -53,13 +55,24 @@ internal class ConnectionEditor(
     private var result: VerifiedConnection? = null
 
     init {
-        scope.launch {
-            current.value = try {
-                ConnectionState(Step.IDLE, repository.restore())
+        reload()
+    }
+
+    fun reload() {
+        invalidate()
+        val request = generation
+        if (current.value.saved != null) activate(null, false)
+        current.value = ConnectionState()
+        pending = scope.launch {
+            val restored = try {
+                val source = repository.resume()
+                ConnectionState(Step.IDLE, source.saved, locked = source.locked, personalSite = source.personalSite)
             } catch (_: ConnectionFailure) {
                 ConnectionState(Step.IDLE, locked = true)
             }
-            activate(current.value.saved, false)
+            if (request != generation) return@launch
+            current.value = restored
+            activate(restored.saved, false)
         }
     }
 
@@ -74,7 +87,7 @@ internal class ConnectionEditor(
         val state = current.value
         if (!state.editable) return
         invalidate()
-        current.value = ConnectionState(Step.IDLE, state.saved, locked = state.locked)
+        current.value = ConnectionState(Step.IDLE, state.saved, locked = state.locked, personalSite = state.personalSite)
     }
 
     fun edit(
@@ -85,6 +98,10 @@ internal class ConnectionEditor(
         val before = current.value
         if (!before.editable) return
         invalidate()
+        if (before.personalSite != null) {
+            current.value = ConnectionState(Step.IDLE, before.saved, personalSite = before.personalSite)
+            return
+        }
         val sameIdentity = address == before.address && username == before.username
         current.value = ConnectionState(
             Step.IDLE, before.saved, address, username,
@@ -96,14 +113,21 @@ internal class ConnectionEditor(
         val before = current.value
         if (!before.editable || (if (recheck) before.saved == null else !before.canTest)) return
         invalidate()
-        val draft = if (recheck) ConnectionState(Step.LOGIN, before.saved)
-            else ConnectionState(Step.LOGIN, before.saved, before.address, before.username, before.password, locked = before.locked)
+        val draft = when {
+            before.personalSite != null -> ConnectionState(Step.LOGIN, before.saved, before.personalSite,
+                personalSite = before.personalSite)
+            recheck -> ConnectionState(Step.LOGIN, before.saved)
+            else -> ConnectionState(Step.LOGIN, before.saved, before.address, before.username, before.password, locked = before.locked)
+        }
         current.value = draft
         val request = generation
         pending = scope.launch {
             try {
-                val active = if (recheck) repository.recheck(requireNotNull(before.saved))
-                    else repository.login(draft.address, draft.username, draft.password)
+                val active = when {
+                    recheck -> repository.recheck(requireNotNull(before.saved))
+                    before.personalSite != null -> repository.personal()
+                    else -> repository.login(draft.address, draft.username, draft.password)
+                }
                 if (request != generation) return@launch
                 current.value = draft.copy(step = Step.DISCOVER, accountId = active.accountId)
                 val choices = active.discover()
@@ -151,7 +175,7 @@ internal class ConnectionEditor(
         if (problem == Problem.EXPIRED || problem == Problem.UNLOCK) {
             check = null
             current.value = ConnectionState(Step.IDLE, before.saved, before.address, before.username,
-                problem = problem, locked = before.locked || problem == Problem.UNLOCK)
+                problem = problem, locked = before.locked || problem == Problem.UNLOCK, personalSite = before.personalSite)
         } else {
             current.value = before.copy(step = if (check == null) Step.IDLE else Step.CHOOSE, problem = problem)
         }
@@ -162,11 +186,15 @@ internal class ConnectionEditor(
 
     fun savePair(link: PairingCoordinator, verified: VerifiedConnection, permission: String?, before: ConnectionState) {
         if (current.value !== before || !before.editable) return
+        if (before.personalSite != null) return
         current.value = before.copy(step = Step.SAVING)
+        val request = generation
         scope.launch {
             try {
                 verified.save()
+                if (request != generation) return@launch
             } catch (e: ConnectionFailure) {
+                if (request != generation) return@launch
                 current.value = before
                 link.finish(Outcome.STORAGE, e.problem.hint)
                 return@launch
@@ -194,14 +222,17 @@ internal class ConnectionEditor(
             return
         }
         current.value = before.copy(step = Step.SAVING, problem = null)
+        val request = generation
         scope.launch {
             try {
                 connection.save()
+                if (request != generation) return@launch
                 invalidate()
-                current.value = ConnectionState(Step.SAVED, connection.scope, permission = before.permission)
+                current.value = ConnectionState(Step.SAVED, connection.scope, permission = before.permission,
+                    personalSite = before.personalSite)
                 activate(connection.scope, true)
-            } catch (_: ConnectionFailure) {
-                current.value = before.copy(step = Step.READY, problem = Problem.STORAGE)
+            } catch (e: ConnectionFailure) {
+                if (request == generation) current.value = before.copy(step = Step.READY, problem = e.problem)
             }
         }
     }

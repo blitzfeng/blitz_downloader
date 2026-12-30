@@ -42,8 +42,9 @@ internal fun BackupShortcut() {
     val requestNotifications = rememberBackupNotificationRequest()
     var submitting by remember { mutableStateOf(false) }
     fun message(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
-    fun openBackup(target: BackupTarget) = context.startActivity(
+    fun openBackup(target: BackupTarget, prepare: Boolean = false) = context.startActivity(
         Intent(context, CloudActivity::class.java).putExtra(BackupTarget.EXTRA, target.name)
+            .putExtra(CloudActivity.PREPARE_HOME, prepare)
     )
 
     IconButton(enabled = !submitting, onClick = {
@@ -67,7 +68,19 @@ internal fun BackupShortcut() {
             when (result) {
                 QuickBackup.SETUP -> {
                     message("请先设置 ${target.title} 连接并确认备份范围")
-                    openBackup(target)
+                    openBackup(target, prepare = true)
+                }
+                QuickBackup.REFRESH -> {
+                    message("家庭授权尚未就绪，请刷新家庭授权")
+                    openBackup(target, prepare = true)
+                }
+                QuickBackup.AUTHORIZE -> {
+                    message("请核对本机备份权限并刷新家庭授权")
+                    openBackup(target, prepare = true)
+                }
+                QuickBackup.PREPARE -> {
+                    message("已获备份授权，请确认备份库和范围")
+                    openBackup(target, prepare = true)
                 }
                 QuickBackup.BUSY -> openBackup(target)
                 QuickBackup.QUEUED, QuickBackup.RESUMED -> {

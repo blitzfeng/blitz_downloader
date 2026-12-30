@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>家庭设备授权</title>
+<style>
+body{max-width:44rem;margin:3rem auto;padding:0 1rem;font:1rem/1.6 system-ui;color:#18213c;background:#f7f8ff}
+input,button{font:inherit;padding:.65rem;border-radius:1rem;border:1px solid #858aa0}
+label{display:grid;gap:.25rem;margin:.8rem 0}
+button{background:#3c4aa5;color:white;border:none;margin:.4rem .6rem .4rem 0;padding:.6rem 1.3rem;cursor:pointer}
+article{background:white;padding:1rem;border-radius:1.5rem;margin-top:1rem;overflow-wrap:anywhere}
+button:last-child:not(#list){background:#9c342e}
+</style>
+<h1>家庭设备授权</h1>
+<p>请核对应用上的设备标识。每次操作前重新填写密码及独立管理密钥。撤销仅影响本服务签发的家庭访问权。</p>
+<label>个人账号<input id="user" autocomplete="off"></label>
+<label>密码<input id="pass" type="password" autocomplete="off"></label>
+<label>动态验证码（如已启用）<input id="otp" autocomplete="off"></label>
+<label>独立管理密钥<input id="factor" type="password" autocomplete="off"></label>
+<button id="list">核验并刷新</button>
+<p role="status" id="status"></p><main></main>
+<script>
+const el=id=>document.getElementById(id)
+const states={pending:"等待家庭端确认",active:"已生效",revoking:"撤销中",revoked:"已撤销"}
+async function submit(action,device){
+ const body={action,operation:crypto.randomUUID(),username:el("user").value,password:el("pass").value,
+  device:device?.id,revision:device?.revision}
+ if(el("otp").value) body.otp_code=el("otp").value
+ const key=el("factor").value
+ for(const id of ["pass","otp","factor"]) el(id).value=""
+ const main=document.querySelector("main")
+ try{
+  el("status").textContent="正在核验…"
+  const res=await fetch("owner",{method:"POST",redirect:"error",credentials:"omit",
+   headers:{"Content-Type":"application/json",Authorization:key},body:JSON.stringify(body)})
+  if(!res.ok) throw Error()
+  const {devices}=await res.json()
+  main.replaceChildren()
+  for(const d of devices){
+   const a=document.createElement("article")
+   a.textContent=[d.name,d.app==="watch"?"东看看":"下载器",d.fingerprint,
+    new Date(d.created*1000).toLocaleString(),states[d.state],d.backup?"备份目录 "+d.root:"无备份授权"].join(" · ")
+   a.append(document.createElement("br"))
+   function button(label,op){
+    const b=document.createElement("button")
+    b.textContent=label
+    b.onclick=()=>{if(confirm(label+" · "+d.fingerprint+"？"))submit(op,d)}
+    a.append(b)
+   }
+   if(!d.state.startsWith("revok")){
+    if(d.app==="downloader") d.backup?button("收回备份权限","withdraw"):button("允许备份至 "+d.root,"grant")
+    button("撤销设备","revoke")
+   }
+   main.append(a)
+  }
+  el("status").textContent="已核验，共 "+devices.length+" 条登记"
+ }catch{el("status").textContent="未能确认当前状态，请检查身份并重新刷新。"}
+}
+el("list").onclick=()=>submit("list")
+</script></html>

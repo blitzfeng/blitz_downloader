@@ -3,6 +3,7 @@ package com.blitzfeng.blitzwatch.ui
 import android.app.Application
 import androidx.compose.runtime.*
 import com.blitz.core.nas.NasTransport
+import com.blitz.core.nas.PersonalNas
 import com.blitzfeng.blitzwatch.data.PlayCount
 import com.blitzfeng.blitzwatch.data.WatchSettings
 import com.blitzfeng.blitzwatch.data.connection.*
@@ -13,7 +14,7 @@ import kotlinx.coroutines.*
 /** 与原网盘共享数据库和缓存配额，不共享连接、同步任务、正在播放的队列或账号。 */
 internal class NasWatch(app: Application, owner: CoroutineScope, private val preferences: () -> WatchSettings) {
     private val transport by lazy { NasTransport.get(app) }
-    private val home = lazy { HomeConnection(KeystoreConnectionStore(app, "watch-home"), transport) }
+    private val home = lazy { HomeConnection(KeystoreConnectionStore(app, "watch-home"), transport, PersonalNas.get(app)) }
     val connection by home
     val shorts = NasShorts(app, owner, { connection }, preferences)
     val connectionInitialized get() = home.isInitialized()
@@ -28,6 +29,16 @@ internal class NasWatch(app: Application, owner: CoroutineScope, private val pre
     val settings get() = preferences().copy(playCount = count, shuffle = shuffle, loop = loop)
     val playback = PlaybackSession(app, owner, library, { revision, asset -> connection.video(revision, asset) },
         { app.route() != Route.NONE }, { settings }, route = app::route)
+
+    fun identityChanged() {
+        if (connectionInitialized) connection.invalidate()
+        for (session in listOf(playback, shorts.playback)) {
+            session.cancelStartup()
+            if (session.active) session.close()
+        }
+        library.activate(null, saved = false)
+        shorts.reset()
+    }
 
     suspend fun enter(source: HomeSource) {
         val saved = connection.scope(source)

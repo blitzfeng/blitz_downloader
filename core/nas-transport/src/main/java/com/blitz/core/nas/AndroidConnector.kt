@@ -8,6 +8,9 @@ import android.net.NetworkCapabilities.*
 import android.net.NetworkRequest
 import android.net.LinkProperties
 import android.os.SystemClock
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import com.easytier.jni.EasyTierJNI as Native
 import com.google.gson.JsonParser
 import kotlinx.coroutines.*
@@ -112,6 +115,32 @@ private inline fun <T> nativeCall(action: () -> T): T = try {
     throw NasFailure(NasError.TUNNEL)
 }
 
+// 仅在启动失败后测试本机临时端口。无需 DNS、远端地址或组网凭据，不发送数据包。
+internal fun localBindReport(): String {
+    fun check(type: Int, address: InetAddress): String {
+        var step = "创建"
+        return try {
+            val fd = Os.socket(OsConstants.AF_INET, type, 0)
+            try {
+                step = "绑定"
+                Os.bind(fd, address, 0)
+                if (type == OsConstants.SOCK_STREAM) {
+                    step = "监听"
+                    Os.listen(fd, 1)
+                }
+                "正常"
+            } finally { Os.close(fd) }
+        } catch (e: ErrnoException) {
+            "$step 失败(${e.errno})"
+        } catch (_: Exception) {
+            "$step 失败"
+        }
+    }
+    val udp = check(OsConstants.SOCK_DGRAM, InetAddress.getByAddress(ByteArray(4)))
+    val tcp = check(OsConstants.SOCK_STREAM, LOOPBACK)
+    return "本机自检 · UDP $udp · 回环 TCP $tcp"
+}
+
 internal class AndroidConnector(private val node: NasNode) : Connector {
     override suspend fun connect(
         config: HomeConfig, network: NetworkState, wifiOnly: Boolean, report: (String) -> Unit,
@@ -119,7 +148,7 @@ internal class AndroidConnector(private val node: NasNode) : Connector {
         val vpn = if (network.vpn) "系统 VPN 在线" else "默认网络无 VPN"
         if (network.wifi && network.gateway != null) {
             report("检查家庭局域网 · $vpn")
-            val lan = InetSocketAddress(network.gateway, 5245)
+            val lan = InetSocketAddress(network.gateway, config.site.port)
             try {
                 probe(config.site, lan, 3500)
                 return HomePath(NasRoute.LAN, lan, "局域网直连 · HTTPS 已验证 · $vpn")
@@ -137,7 +166,7 @@ internal class AndroidConnector(private val node: NasNode) : Connector {
         val profile = requireNotNull(config.profile)
         val port = nativeCall { ServerSocket(0, 1, LOOPBACK).use { it.localPort } }
         val target = InetSocketAddress(LOOPBACK, port)
-        val diagnostics = JoinDiagnostics(network, handle != 0L)
+        var diagnostics = JoinDiagnostics(network, handle != 0L)
         fun direct(diagnose: Boolean = false) = nativeCall {
             val json = Native.collectNetworkInfos(4) ?: "{}"
             val joined = hasPeer(json)
@@ -160,25 +189,43 @@ internal class AndroidConnector(private val node: NasNode) : Connector {
                 } finally { Native.selectNetwork(0) }
             }
         }
+        fun start() = nativeCall {
+            Native.selectNetwork(handle)
+            check(Native.runNetworkInstance(profile.config(port, compact = true, node = node,
+                address = config.customAddress ?: node.address, listenUdp = !diagnostics.compatibility)) == 0)
+            started = true
+        }
         val begin = SystemClock.elapsedRealtime()
         try {
-            nativeCall {
-                Native.selectNetwork(handle)
-                check(Native.runNetworkInstance(profile.config(port, compact = true, node = node,
-                    address = config.customAddress ?: node.address)) == 0)
-                started = true
-            }
+            start()
             while (true) {
                 currentCoroutineContext().ensureActive()
                 val (connections, joined) = direct(diagnose = true)
                 val elapsed = SystemClock.elapsedRealtime() - begin
+                if (diagnostics.startupFailure != null) {
+                    // 选网被拒绝时仍按原策略退出。仅必需的 UDP 监听被拒时重建一次，保留原超时。
+                    policy()
+                    if (!diagnostics.retryWithoutListener || elapsed >= 210_000 ||
+                        node != NasNode.WATCH || !LoopbackPolicy.restricted(LoopbackPolicy.status())) {
+                        diagnostics.socketCheck = localBindReport()
+                        throw NasFailure(NasError.STARTUP).also { it.joinDiagnostics = diagnostics }
+                    }
+                    report("本机 UDP 监听受限，正在尝试兼容模式 · $vpn")
+                    nativeCall { check(Native.deleteNetworkInstance(node.instance) == 0) }
+                    started = false
+                    currentCoroutineContext().ensureActive()
+                    diagnostics = JoinDiagnostics(network, handle != 0L, compatibility = true)
+                    start()
+                    continue
+                }
                 if (elapsed >= 210_000) {
                     if (joined) throw NasFailure(NasError.DIRECT)
                     throw NasFailure(NasError.JOIN).also { it.joinDiagnostics = diagnostics }
                 }
                 if (policy() && connections.isNotEmpty()) {
                     val family = connections.mapNotNull(::connectionFamily).distinct().joinToString("+")
-                    val label = listOf("家庭 P2P 直连", family).filter(String::isNotEmpty).joinToString(" ")
+                    val label = listOf("家庭 P2P 直连", family, if (diagnostics.compatibility) "兼容模式" else "")
+                        .filter(String::isNotEmpty).joinToString(" ")
                     report("$label · 正在验证 HTTPS 和 QUIC")
                     probe(config.site, target, 15_000) {
                         nativeCall {
@@ -193,7 +240,8 @@ internal class AndroidConnector(private val node: NasNode) : Connector {
                     retained = true
                     return path
                 }
-                val stage = if (joined) "已连接组网节点，等待家庭 P2P" else "等待协调节点"
+                val stage = if (!joined) "等待协调节点" else if (diagnostics.compatibility)
+                    "兼容模式已连接组网节点，等待家庭 P2P" else "已连接组网节点，等待家庭 P2P"
                 val detail = if (joined) "" else "\n${diagnostics.summary()}"
                 report("$stage · ${elapsed / 1000} / 210 秒 · $vpn$detail")
                 delay(minOf(1000L, 210_000 - elapsed))

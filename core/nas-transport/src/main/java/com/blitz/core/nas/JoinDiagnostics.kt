@@ -4,7 +4,14 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 
 // EasyTier 的事件包含地址和异常详情。仅从中提取固定类别，不缓存或显示原文。
-internal class JoinDiagnostics(private val network: NetworkState, private val bound: Boolean) {
+internal class JoinDiagnostics(
+    private val network: NetworkState, private val bound: Boolean, val compatibility: Boolean = false,
+) {
+    var startupFailure: String? = null
+        private set
+    var retryWithoutListener = false
+        private set
+    var socketCheck: String? = null
     private var nat = false
     private var state = "等待实例"
     private var lastFailure: String? = null
@@ -19,8 +26,24 @@ internal class JoinDiagnostics(private val network: NetworkState, private val bo
             val error = (node.get("errorMsg") ?: node.get("error_msg"))?.takeIf { it.isJsonPrimitive }?.asString
             val me = node.get("myNodeInfo") ?: node.get("my_node_info")
             if (!error.isNullOrBlank()) {
-                state = "实例异常"
-                lastFailure = classify(error)
+                // 2.7.2 的 latest_error 只在启动失败并开始关闭时写入。尚未就绪时没有事件列表。
+                val message = error.lowercase()
+                val udp = "failed to listen on udp://" in message
+                val phase = when {
+                    udp -> "本机 UDP 监听"
+                    "required listener failed" in message -> "本机监听"
+                    "port forward" in message || "port_forward" in message -> "本机端口转发"
+                    "packet proxy" in message -> "本机数据包代理"
+                    else -> "本机实例初始化"
+                }
+                val code = when {
+                    "os error 13)" in message -> " · EACCES"
+                    "os error 1)" in message -> " · EPERM"
+                    "os error 98)" in message -> " · EADDRINUSE"
+                    else -> ""
+                }
+                startupFailure = "$phase · ${classify(message)}$code"
+                retryWithoutListener = udp && denied(message) && !compatibility && !hadPeer
                 return
             }
             if (me?.isJsonObject == true) {
@@ -54,10 +77,14 @@ internal class JoinDiagnostics(private val network: NetworkState, private val bo
         return classify(fields[2].asString)
     }
 
+    private fun denied(text: String) = "permission denied" in text || "operation not permitted" in text ||
+        "os error 13)" in text || "os error 1)" in text
+
     private fun classify(raw: String): String {
         val text = raw.lowercase()
         return when {
-            "permission denied" in text || "operation not permitted" in text -> "系统拒绝访问网络"
+            denied(text) -> "系统拒绝操作"
+            "address already in use" in text || "os error 98)" in text -> "端口已占用"
             "network is unreachable" in text || "host unreachable" in text ||
                 "no route to host" in text -> "没有可用路由"
             "connection refused" in text -> "连接被拒绝"
@@ -78,9 +105,14 @@ internal class JoinDiagnostics(private val network: NetworkState, private val bo
             else -> "其他网络"
         }
         val route = if (bound) "指定移动网络" else "系统选网"
+        val mode = if (compatibility) " · 兼容模式" else ""
         val udp = if (nat) "已识别" else "未识别"
-        val failure = lastFailure ?: "暂无错误事件"
         val peer = if (hadPeer) " · 曾连上节点" else ""
-        return "$link · $route · $state · UDP NAT $udp$peer\n最近连接错误 $errorCount 条 · $failure"
+        startupFailure?.let {
+            val prior = if (hadPeer) "$peer · UDP NAT $udp" else ""
+            return "$link · $route$mode$prior\n$it" + (socketCheck?.let { check -> "\n$check" } ?: "")
+        }
+        val failure = lastFailure ?: "暂无错误事件"
+        return "$link · $route$mode · $state · UDP NAT $udp$peer\n最近连接错误 $errorCount 条 · $failure"
     }
 }

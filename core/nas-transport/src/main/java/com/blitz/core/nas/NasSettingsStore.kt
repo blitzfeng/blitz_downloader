@@ -15,12 +15,12 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal fun siteAddress(input: String): HttpUrl {
+internal fun siteAddress(input: String, personal: Boolean = false): HttpUrl {
     val uri = URI(input.trim())
     require(uri.rawUserInfo == null && uri.rawPath in listOf("", "/") &&
         uri.rawQuery == null && uri.rawFragment == null && uri.host != null)
     val url = uri.toString().toHttpUrl()
-    require(url.isHttps && url.port == 5245 && '.' in url.host && !url.host.endsWith('.') &&
+    require(url.isHttps && (url.port == 5245 || personal && url.port == 5246) && '.' in url.host && !url.host.endsWith('.') &&
         url.host.any { it.isLetter() } && ':' !in url.host)
     return url
 }
@@ -69,11 +69,13 @@ internal class NasVault(context: Context, private val alias: String = "blitz.nas
         generateKey()
     }
 
-    @Synchronized override fun save(value: HomeConfig) {
+    @Synchronized override fun save(value: HomeConfig) = write(value.encode())
+
+    @Synchronized fun write(value: ByteArray) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key() ?: generate())
         check(cipher.iv.size == 12)
-        val payload = cipher.iv + cipher.doFinal(value.encode())
+        val payload = cipher.iv + cipher.doFinal(value)
         val out = file.startWrite()
         try {
             out.write(payload)
@@ -84,15 +86,17 @@ internal class NasVault(context: Context, private val alias: String = "blitz.nas
         }
     }
 
-    @Synchronized override fun load(): HomeConfig? {
+    @Synchronized override fun load(): HomeConfig? = read()?.let { HomeConfig.decode(it) }
+
+    @Synchronized fun read(): ByteArray? {
         val bytes = try { file.readFully() } catch (_: java.io.FileNotFoundException) {
             check(!file.baseFile.exists())
             return null
         }
-        require(bytes.size in 28..8192)
+        require(bytes.size in 28..32768)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, requireNotNull(key()), GCMParameterSpec(128, bytes, 0, 12))
-        return HomeConfig.decode(cipher.doFinal(bytes, 12, bytes.size - 12))
+        return cipher.doFinal(bytes, 12, bytes.size - 12)
     }
 
     @Synchronized override fun clear() {

@@ -73,6 +73,7 @@ internal fun WatchNavigation(
     selectShorts: (Boolean) -> Unit = viewModel<WatchViewModel>()::selectShorts,
 ) {
     val controller = rememberNavController()
+    val configurePersonal: () -> Unit = { controller.navigate("personal") { launchSingleTop = true } }
     val configureNas: () -> Unit = { controller.navigate("nas") { launchSingleTop = true } }
     val vps by connection.state.collectAsStateWithLifecycle()
     val home = state.settings?.homeShorts == true
@@ -173,6 +174,7 @@ internal fun WatchNavigation(
                             if (state.writable) onOrder(it)
                         }, returned, ::launch, nas = nas, configureNas = configureNas,
                         homeShorts = home, selectShorts = selectShorts,
+                        onAccess = if (vps.personalSite == null) configurePersonal else ({ selectShorts(true) }),
                         playNas = { controller.navigate("nas-playback") { launchSingleTop = true } },
                         resumeBar = {
                             if (revision != null && saved != null) {
@@ -189,9 +191,17 @@ internal fun WatchNavigation(
                             (if (saved == null) 0.dp else 96.dp)))
                 }
             }
+            composable("personal") {
+                PersonalAccessScreen(car = display.car, changed = {
+                    playback.cancelStartup()
+                    if (playback.active) playback.close()
+                    nas.identityChanged()
+                    connection.reload()
+                }) { controller.popBackStack() }
+            }
             composable("nas") {
                 LaunchedEffect(nas) { nas.shorts.reset() }
-                NasConfiguration(nas.connection) { controller.popBackStack() }
+                NasConfiguration(nas.connection, vps, configurePersonal) { controller.popBackStack() }
             }
             composable("nas-playback") {
                 val familySession = nas.playback
@@ -264,7 +274,7 @@ internal fun WatchNavigation(
                 HistoryScreen(local, media.viewing, art) { controller.popBackStack() }
             }
             composable("connection") {
-                ConnectionScreen(vps, connection, display.car, configureNas) { controller.popBackStack() }
+                ConnectionScreen(vps, connection, display.car, configureNas, configurePersonal) { controller.popBackStack() }
             }
             settingsRoutes(controller, state.settings?.steeringEnabled == true && !state.readFailed) { titleModifier ->
                 SettingsScreen(
@@ -276,7 +286,7 @@ internal fun WatchNavigation(
                     titleModifier = titleModifier,
                     onCount = onCount, onResumePlayback = onResumePlayback, onAutoHide = onAutoHide,
                     onShuffle = onShuffle, onLoop = onLoop, onAutoResume = onAutoResume,
-                    nas = configureNas,
+                    nas = configureNas, personal = configurePersonal,
                     sync = { controller.navigate("sync") { launchSingleTop = true } },
                     history = { controller.navigate("history") { launchSingleTop = true } },
                     storage = { controller.navigate("storage") { launchSingleTop = true } },

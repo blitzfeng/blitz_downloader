@@ -1,5 +1,7 @@
 package com.blitzfeng.blitzwatch.data.connection
 
+import com.blitzfeng.blitzwatch.data.library.Asset
+import com.blitzfeng.blitzwatch.playback.videoKey
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -58,6 +60,74 @@ internal class ConnectionRepositoryTest : LocalSite() {
         var committed = false
         repository.begin(scope).commitIfCurrent { committed = true }
         assertTrue(committed)
+    }
+
+    @Test fun personalVpsSelectionDoesNotCopyTokenOrReplaceManualConnection() = runBlocking {
+        val manual = SavedConnection(session, "manual")
+        stored = manual
+        var selected: SavedConnection? = null
+        val selection = object : ConnectionStore {
+            override fun read() = selected
+            override fun write(value: SavedConnection) { selected = value }
+        }
+        var active: Session? = session
+        val repository = CloudConnectionRepository(store, api, selection) { active }
+        assertEquals(RestoredConnection(null, site.toString()), repository.resume())
+        identity()
+        ok("""{"total":0,"content":[]}""")
+        rejects(Problem.EMPTY) { repository.personal().discover() }
+        assertEquals("/mount/path/api/me", server.takeRequest().path)
+        assertNull(repository.restore())
+        identity()
+        publish()
+        val check = repository.personal()
+        val verified = check.verify(check.discover().single().libraryId)
+        verified.save()
+        assertNotEquals(secret, selected?.session?.token)
+        assertEquals(verified.scope, repository.resume().saved)
+        assertSame(manual, stored)
+        val request = repository.begin(verified.scope)
+        identity()
+        val playlists = repository.playlistSession(verified.scope)
+        active = Session(site, 43, "second")
+        assertNull(repository.resume().saved)
+        rejects(Problem.UNLOCK) { verified.save() }
+        rejects(Problem.UNLOCK) { request.commitIfCurrent { throw AssertionError() } }
+        rejects(Problem.UNLOCK) { playlists.guard { throw AssertionError() } }
+        rejects(Problem.UNLOCK) { repository.begin(verified.scope) }
+        active = null
+        assertEquals(RestoredConnection(manual.scope), repository.resume())
+        assertSame(manual, stored)
+    }
+
+    @Test fun brokenPersonalStorageCannotFallBackToManualConnection() {
+        stored = SavedConnection(session, "manual")
+        val repository = CloudConnectionRepository(store, api) { throw IOException(secret) }
+        rejects(Problem.UNLOCK) { repository.resume() }
+        rejects(Problem.UNLOCK) { repository.begin(requireNotNull(stored).scope) }
+        rejects(Problem.UNLOCK) { repository.login(site.toString(), "reader", secret) }
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun personalHomeScopeSeparatesManualAndOtherIdentitiesEvenWhenIdsMatch() {
+        val home = HomeAccount.personal(session, "https://vps.test/", "home")
+        val video = Asset("local", "fixture", "video", "path", "abc", 42)
+        for (id in listOf(HomeSource.Media.libraryId, HomeSource.Collections.libraryId, "short:demo")) {
+            val scope = home.scope(id)
+            assertFalse(scope.site.contains(secret))
+            HomeAccount.personal(Session(site, 42, "renewed"), "https://vps.test/", "home").requireScope(scope)
+            for (other in listOf(
+                HomeAccount(session),
+                HomeAccount.personal(session, "https://elsewhere.test/", "home"),
+                HomeAccount.personal(session, "https://vps.test/", "other"),
+                HomeAccount.personal(Session(site, 43, secret), "https://vps.test/", "home"),
+            )) {
+                rejects(Problem.UNLOCK) { other.requireScope(scope) }
+                rejects(Problem.UNLOCK) { home.requireIdentity(other) }
+                assertNotEquals(scope, other.scope(id))
+                assertNotEquals(videoKey(scope, video), videoKey(other.scope(id), video))
+            }
+        }
     }
 
     @Test fun savedIdentityIsRecheckedBeforeAnyDirectoryRequest() = runBlocking {

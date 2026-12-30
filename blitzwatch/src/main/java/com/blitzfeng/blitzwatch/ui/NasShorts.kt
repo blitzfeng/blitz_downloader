@@ -5,6 +5,7 @@ import androidx.compose.runtime.*
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.blitz.core.nas.NasFailure
+import com.blitz.core.nas.PersonalFailure
 import com.blitzfeng.blitzwatch.data.WatchSettings
 import com.blitzfeng.blitzwatch.data.connection.*
 import com.blitzfeng.blitzwatch.data.library.*
@@ -93,10 +94,11 @@ internal class NasShorts(
             throw e
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
-            needsLogin = e is ConnectionFailure && e.problem in setOf(
+            needsLogin = e is PersonalFailure && !e.retryable || e is ConnectionFailure && e.problem in setOf(
                 Problem.UNLOCK, Problem.EXPIRED, Problem.ACCOUNT, Problem.DENIED,
             )
             error = when (e) {
+                is PersonalFailure -> e.hint
                 is NasFailure -> e.reason.hint
                 is ConnectionFailure -> e.problem.shortHint
                 else -> "读取短视频来源失败，请重试。"
@@ -106,8 +108,8 @@ internal class NasShorts(
 }
 
 internal val Problem.shortHint get() = when (this) {
-    Problem.UNLOCK, Problem.EXPIRED, Problem.ACCOUNT -> "请先用只读账号登录家庭 NAS。"
+    Problem.UNLOCK, Problem.EXPIRED, Problem.ACCOUNT -> "请登录个人账号或手动配置家庭 NAS。"
     Problem.EMPTY -> "未找到已发布的短视频。请先用下载器备份到家庭 NAS，再重试。"
-    Problem.DENIED -> "请检查家庭只读账号对 BlitzDownloader 目录的读取权限。"
+    Problem.DENIED -> "请刷新个人账号授权或检查当前账号对 BlitzDownloader 目录的读取权限。"
     else -> hint
 }

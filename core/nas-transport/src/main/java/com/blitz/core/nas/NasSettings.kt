@@ -240,6 +240,7 @@ fun NasSettings(clearLogin: (suspend () -> Unit)? = null, onSiteChanged: (String
                     supportingText = { Text("本应用默认 ${transport.node.address}。其他设备请使用未占用的 11–254，避免冲突。") })
             }
         }
+        LoopbackStatus()
         if (error == null && !imported && selected == null) Text(status, style = MaterialTheme.typography.bodyMedium)
         if (notice.isNotEmpty() && notice != status) Text(notice, style = MaterialTheme.typography.bodySmall)
         if (testing) {

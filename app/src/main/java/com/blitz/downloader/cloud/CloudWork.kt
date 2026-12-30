@@ -8,6 +8,8 @@ import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import androidx.work.*
 import com.blitz.core.nas.NasFailure
+import com.blitz.core.nas.PersonalNas
+import com.blitz.core.nas.PersonalFailure
 import com.blitz.core.nas.NasTransport
 import com.blitz.downloader.BlitzApp
 import kotlinx.coroutines.*
@@ -24,18 +26,22 @@ internal fun canTransfer(wifiOnly: Boolean, chargingOnly: Boolean, wifi: Boolean
     (!wifiOnly || wifi) && (!chargingOnly || charging)
 
 internal fun retryable(e: Exception, attempts: Int) = attempts < 4 && e is IOException && e !is Problem &&
-    e !is SSLException && e !is NasFailure && e.message?.contains("ENOSPC") != true
+    e !is SSLException && e !is NasFailure && (e !is PersonalFailure || e.retryable) && e.message?.contains("ENOSPC") != true
 
 internal class Config(val account: Account, val library: String, val scope: Scope, val recovery: String?,
     @com.google.gson.annotations.SerializedName("auto") val tagBackup: Boolean,
     val wifi: Boolean, val charging: Boolean, val generation: String = id(),
     // 旧版加密配置未包含此字段，按未授权跳过处理。
-    val approvedGaps: Set<String>? = null) {
+    val approvedGaps: Set<String>? = null,
+    // 仅记住家庭预览的开关状态。发布仍逐项校对已确认的缺件签名。
+    val skipMissing: Boolean? = null) {
+    val prefersSkipping get() = skipMissing ?: approvedGaps.orEmpty().isNotEmpty()
     val destination get() = BackupTarget.VPS.destination(account, library)
 }
 
 internal fun Throwable.display(): String = when (this) {
     is Problem -> reason
+    is PersonalFailure -> hint
     is NasFailure -> message ?: "家庭连接已中断，请检查家庭站点后重试"
     is SSLException -> "HTTPS 证书或安全连接失败"
     is SecurityException -> "请重新授予存储权限"
@@ -48,7 +54,9 @@ internal enum class BackupAction(val label: String) {
     START("立即备份"), PAUSE("暂停"), RESUME("继续备份")
 }
 
-internal enum class QuickBackup { SETUP, QUEUED, RESUMED, BUSY }
+internal enum class QuickBackup { SETUP, REFRESH, AUTHORIZE, PREPARE, QUEUED, RESUMED, BUSY }
+
+internal data class LibrarySelection(val libraries: List<String>, val selected: String, val previous: Commit?)
 
 internal class CloudStore(val app: BlitzApp, val target: BackupTarget = BackupTarget.VPS) {
     val prefs = app.getSharedPreferences(target.queue,0)
@@ -90,15 +98,23 @@ internal class CloudStore(val app: BlitzApp, val target: BackupTarget = BackupTa
 
     fun testedAccount(): Account? = synchronized(lock) { readSecret(connection,Account::class.java) }
 
-    suspend fun testAndRemember(account: Account, wifiOnly: Boolean = false): List<String> = withContext(Dispatchers.IO) {
-        val libraries = withDav(account, wifiOnly) { target.discover(it) }
+    suspend fun testAndRemember(account: Account, wifiOnly: Boolean = false, preferred: String? = null) = withContext(Dispatchers.IO) {
+        // 家庭外网连接在同一次会话内完成目录发现和标记读取。
+        val selection = withDav(account, wifiOnly) { dav ->
+            val libraries = target.discover(dav)
+            val selected = if (target == BackupTarget.HOME) homeLibrary(libraries, preferred).orEmpty()
+                else preferred?.takeIf { it in libraries } ?: libraries.firstOrNull() ?: id()
+            val previous = if (target == BackupTarget.HOME && selected in libraries)
+                Publication(dav, selected).latestMarker() else null
+            LibrarySelection(libraries, selected, previous)
+        }
         ensureActive()
         try {
-            synchronized(lock) { writeSecret(connection,account) }
+            if (account.personalId == null) synchronized(lock) { writeSecret(connection,account) }
         } catch (_: Exception) {
             throw Problem("连接成功，但未能保存到本机，请重新测试")
         }
-        libraries
+        selection
     }
 
     // 旧版的快捷增量和自动增量都使用 manual=false。仅对曾开启自动备份且
@@ -119,7 +135,7 @@ internal class CloudStore(val app: BlitzApp, val target: BackupTarget = BackupTa
         if (stop) work.cancelUniqueWork(target.work)
     }
 
-    fun save(config: Config?, head: String? = null) = synchronized(lock) {
+    fun save(config: Config?, head: String? = null, reuseHomeMedia: Boolean = true) = synchronized(lock) {
         ensure(config == null || !config.scope.needsRecoveryKey || !config.recovery.isNullOrBlank(),
             "请先导入或回读恢复密钥")
         pause()
@@ -136,9 +152,25 @@ internal class CloudStore(val app: BlitzApp, val target: BackupTarget = BackupTa
             check(edit.putString("destination",destination).putString("generation",config.generation)
                 .putString("head",head).putBoolean("tagBackup",config.tagBackup).putBoolean("paused",false)
                 .putBoolean("charging",config.charging).putBoolean("wifi",config.wifi).commit())
-            enqueue()
+            // 只在明确预览过旧家庭库后增量接续。工作线程仍须重新核对库和最新版本。
+            if (target == BackupTarget.HOME && head != null && reuseHomeMedia) enqueue(Trigger.SHORTCUT)
+            else enqueue()
         }
         app.videoIndexFor(target).changed()
+    }
+
+    // 只修改已确认家庭库的运行条件，不改范围、版本、断点，也不主动启动上传。
+    fun updateHomeConditions(generation: String, wifi: Boolean, charging: Boolean, skipMissing: Boolean) = synchronized(lock) {
+        check(target == BackupTarget.HOME)
+        val current = config() ?: throw Problem("请重新确认家庭备份库")
+        ensure(current.generation == generation && generation == prefs.getString("generation",null) &&
+            target.destination(current.account,current.library) == prefs.getString("destination",null),
+            "备份配置已变化，请重新进入设置")
+        ensure(action() == BackupAction.START, "请在当前备份完成后修改条件")
+        val next = Config(current.account,current.library,current.scope,current.recovery,current.tagBackup,
+            wifi,charging,generation,if (skipMissing) current.approvedGaps else emptySet(),skipMissing)
+        writeSecret(file,next)
+        check(prefs.edit().putBoolean("wifi",wifi).putBoolean("charging",charging).commit())
     }
 
     fun action() = synchronized(lock) {
@@ -159,18 +191,19 @@ internal class CloudStore(val app: BlitzApp, val target: BackupTarget = BackupTa
 
     suspend fun shortcut(): QuickBackup {
         if (action() == BackupAction.PAUSE) return QuickBackup.BUSY
-        val site = if (target == BackupTarget.HOME && prefs.contains("generation"))
-            NasTransport.get(app).savedSite() else null
-        return backupChanges(site)
+        if (target != BackupTarget.HOME) return backupChanges()
+        val id = PersonalNas.get(app).current()
+        val site = id?.site?.toString() ?: if (prefs.contains("generation")) NasTransport.get(app).savedSite() else null
+        return backupChanges(site, id?.let { PersonalBackupState(it.scope, it.ready, it.backup) })
     }
 
     // 检查和入队必须原子执行。管理页只会启动或继续，不会把已在执行的备份暂停。
-    fun backupChanges(site: String? = null): QuickBackup = synchronized(lock) {
-        val generation = prefs.getString("generation", null) ?: return QuickBackup.SETUP
-        if (!BackupPolicy.ready(target, config(), generation, prefs.getString("destination", null), site))
-            return QuickBackup.SETUP
+    fun backupChanges(site: String? = null, personal: PersonalBackupState? = null): QuickBackup = synchronized(lock) {
         val action = action()
         if (action == BackupAction.PAUSE) return QuickBackup.BUSY
+        val generation = prefs.getString("generation", null)
+        BackupPolicy.shortcutBlocker(target, generation?.let { config() }, generation,
+            prefs.getString("destination", null), site, personal)?.let { return it }
         enqueue(Trigger.SHORTCUT)
         if (action == BackupAction.RESUME) QuickBackup.RESUMED else QuickBackup.QUEUED
     }
@@ -358,7 +391,11 @@ class PublishWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c,p) {
                                 (tagsOnly || (!config.scope.attachments && plan.gaps.isEmpty()))))) {
                         if (!tagsOnly) app.videoIndexFor(target).published(destination, checkNotNull(parent), plan)
                         val state = if (tagsOnly) "已备份作品的标签没有变化" else "扫描完成，没有新变化$skipped"
-                        update(prefs.edit().putLong("done",request).putString("state",state)
+                        val edit = prefs.edit()
+                        if (target == BackupTarget.HOME) {
+                            edit.putLong("success",head.completedAt).putLong("sent",0).putInt("uploaded",0)
+                        }
+                        update(edit.putLong("done",request).putString("state",state)
                             .putInt("files",0).putInt("count",0).putLong("bytes",0).putLong("total",0),true)
                         return@withDav Result.success()
                     }

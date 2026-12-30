@@ -1,4 +1,5 @@
 import com.android.build.api.dsl.ApplicationExtension
+import com.android.build.api.attributes.BuildTypeAttr
 
 plugins {
     alias(libs.plugins.android.application)
@@ -26,8 +27,8 @@ android {
         applicationId = "com.blitzfeng.blitzwatch"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -85,7 +86,12 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("debug")
 dependencies {
     implementation(project(":core:designsystem"))
     implementation(project(":core:pairing"))
-    implementation(project(":core:nas-transport"))
+    // 东看看两个构建类型共用自动适配库，下载器继续解析标准库。
+    implementation(project(":core:nas-transport")) {
+        attributes {
+            attribute(BuildTypeAttr.ATTRIBUTE, objects.named(BuildTypeAttr::class.java, "watch"))
+        }
+    }
     implementation(project(":core:cloud-contract"))
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)

@@ -1,0 +1,24 @@
+--- a/easytier/src/lib.rs
++++ b/easytier/src/lib.rs
+@@ -24,4 +24,5 @@
+ pub(crate) mod socket;
+ pub mod socket_protector;
++pub mod watch_loopback;
+ pub mod tunnel;
+ pub mod utils;
+--- a/easytier/src/socket/tcp.rs
++++ b/easytier/src/socket/tcp.rs
+@@ -306,4 +306,13 @@
+     if bind_options.bind_device.is_none() && purpose == TcpListenPurpose::PortLease {
+         bind_options.bind_device = Some(String::new());
+     }
++    // 仅在系统明确拒绝绑定 lo 时，对本机回环转发省去自动网卡绑定。
++    if cfg!(target_os = "android")
++        && purpose == TcpListenPurpose::PortForward
++        && addr.ip().is_loopback()
++        && bind_options.bind_device.is_none()
++        && crate::watch_loopback::restricted()
++    {
++        bind_options.bind_device = Some(String::new());
++    }
+     let listener = create_tcp_socket(addr, &bind_options).await?.listen(1024)?;

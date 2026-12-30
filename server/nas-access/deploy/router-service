@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+umask 077
+cd /jffs/nas-account
+pid=/tmp/blitz-nas-account.pid
+running() {
+    [ -s "$pid" ] && [ "$(readlink /proc/$(cat "$pid")/exe)" = "$PWD/runtime/ld-linux-aarch64.so.1" ]
+}
+case "${1:-start}" in
+    stop|kill|stop_wan)
+        cru d BlitzNasAccount >/dev/null 2>&1 || true
+        if running; then kill "$(cat "$pid")"; fi
+        exit 0;;
+    status) running && echo active || echo stopped; exit 0;;
+    start|start_wan)
+        cru a BlitzNasAccount '*/3 * * * * /jffs/nas-account/app/deploy/router-service check' ;;
+    check) ;;
+    *) exit 1;;
+esac
+if running; then
+    if [ /jffs/nas-tls/live/fullchain.pem -nt "$pid" ]; then
+        kill "$(cat "$pid")"
+        sleep 2
+    else
+        exit 0
+    fi
+fi
+grep -q ' /jffs ext4 ' /proc/mounts || exit 1
+test -s home.json
+cp /etc/resolv.conf etc/resolv.conf
+cp /etc/ssl/certs/ca-certificates.crt etc/ca.pem
+chmod 644 etc/ca.pem etc/resolv.conf
+export PYTHONHOME="$PWD/python" SSL_CERT_FILE=/etc/ca.pem
+ulimit -c 0
+nohup "$PWD/runtime/ld-linux-aarch64.so.1" --preload "$PWD/runtime/libgcc_s.so.1" --library-path "$PWD/runtime:$PWD/python/lib" \
+    "$PWD/python/bin/python3.12" -I -S -B app/deploy/router.py \
+    >/tmp/blitz-nas-account.log 2>&1 </dev/null &
+echo $! > "$pid"

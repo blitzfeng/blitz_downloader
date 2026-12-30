@@ -5,6 +5,9 @@ import com.blitz.core.cloud.MAX_CATALOG_BYTES
 import java.io.File
 import java.io.IOException
 
+// 预览和发布共用大小、SHA-256 与扩展名，允许复用曾修复到备用路径的媒体。
+internal fun Ref.mediaKey() = digest to path.substringAfterLast('.')
+
 internal data class Version(val commit: Commit, val catalog: Catalog) {
     fun media() = (catalog.items.flatMap { it.files() }.map { it.ref } + commit.diagnosticImages.orEmpty()).distinct()
     fun dependencies() = (media() + listOfNotNull(commit.catalog,commit.database,commit.restore) +
@@ -88,6 +91,9 @@ internal class Publication(val dav: WebDav, val library: String) {
         return RestorePage(all,offset,markers,page.size-markers.size)
     }
 
+    // 选择家庭库时只读最新完成标记，正式预览再核对历史和索引。
+    fun latestMarker(): Commit? = names().maxByOrNull { it.substringBefore('-').toLongOrNull() ?: 0L }?.let(::marker)
+
     fun history(latestOnly: Boolean = false): History {
         val all = names()
         val candidates = if (latestOnly) listOfNotNull(all.maxByOrNull { it.substringBefore('-').toLongOrNull() ?: 0L }) else all
@@ -152,12 +158,12 @@ internal class Publication(val dav: WebDav, val library: String) {
         }
         // 只能信任当前库最新已发布版本内的确切引用。未完成上传的检查点仍需核验。
         val media = old?.media().orEmpty()
-        val refs = media.associateBy { it.digest to it.path.substringAfterLast('.') }
+        val refs = media.associateBy { it.mediaKey() }
         val trusted = if (incremental) media.toSet() else emptySet()
         val resolved = mutableMapOf<String,Member>()
         val changed = plan.unique.filter { src ->
             val m = src.member
-            val ref = refs[m.ref.digest to m.path.substringAfterLast('.')]
+            val ref = refs[m.ref.mediaKey()]
             if (ref != null && ref in trusted) {
                 resolved[m.path] = m.copy(path = ref.path)
                 false
@@ -177,8 +183,8 @@ internal class Publication(val dav: WebDav, val library: String) {
             saved.values.sumOf { it.ref.size } + completed.values.sum(),progress)
         val queue = TransferQueue(dav,base,meter)
         fun candidate(m: Member): Ref {
-            val previous = (saved[m.path]?.ref ?: refs[m.ref.digest to m.path.substringAfterLast('.')])?.takeIf {
-                it.digest == m.ref.digest && it.path.substringAfterLast('.') == m.path.substringAfterLast('.')
+            val previous = (saved[m.path]?.ref ?: refs[m.ref.mediaKey()])?.takeIf {
+                it.mediaKey() == m.ref.mediaKey()
             }
             val result = m.copy(path = previous?.path ?: m.path)
             result.check()

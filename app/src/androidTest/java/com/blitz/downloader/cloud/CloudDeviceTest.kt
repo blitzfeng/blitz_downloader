@@ -47,6 +47,8 @@ class BackupPolicyDeviceTest {
 
     @Test fun defaultHomeAndExplicitSelectionSurviveRecreationAndNotifications() {
         val app = compose.activity.application as RecoveryValidationApp
+        compose.onNodeWithText("备份策略").assertDoesNotExist()
+        compose.onNodeWithText("备份设置").performClick()
         val home = compose.onNodeWithText("家庭 NAS")
         val vps = compose.onNodeWithText("VPS")
         home.assertIsSelected()
@@ -64,6 +66,10 @@ class BackupPolicyDeviceTest {
                 .setFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 .putExtra(BackupTarget.EXTRA, BackupTarget.HOME.name))
         }
+        compose.waitUntil(10000) {
+            compose.onAllNodesWithText("网盘备份与恢复").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("备份设置").performClick()
         compose.waitUntil(10000) {
             compose.onAllNodesWithText("家庭 NAS 配置").fetchSemanticsNodes().isNotEmpty()
         }
@@ -97,6 +103,88 @@ class BackupPolicyDeviceTest {
             assertFalse(home.prefs.contains("request"))
         } finally {
             vps.save(null)
+            CloudStore.transfer.unlock()
+        }
+    }
+
+    @Test fun personalGrantRequiresPreviewBeforeQuickBackup() = runBlocking<Unit> {
+        val app = compose.activity.application as RecoveryValidationApp
+        val home = CloudStore(app, BackupTarget.HOME)
+        val site = "https://home.example.invalid:5246/"
+        val login = PersonalBackupState("a".repeat(64), ready = true, backup = true)
+        CloudStore.transfer.lock()
+        try {
+            home.save(null)
+            assertEquals(QuickBackup.PREPARE, home.backupChanges(site, login))
+            assertFalse(home.prefs.contains("request"))
+            home.save(Config(Account.personal(site, login.scope), "demo", Scope(false,false,false),
+                null, false, true, false))
+            val before = home.prefs.getLong("request", 0)
+            home.prefs.edit().putLong("done", before).commit()
+            assertEquals(QuickBackup.PREPARE, home.backupChanges(site, login.copy(scope = "b".repeat(64))))
+            assertEquals(QuickBackup.AUTHORIZE, home.backupChanges(site, login.copy(backup = false)))
+            assertEquals(before, home.prefs.getLong("request", 0))
+            assertEquals(QuickBackup.QUEUED, home.backupChanges(site, login))
+            assertEquals(before + 1, home.prefs.getLong("request", 0))
+        } finally {
+            home.save(null)
+            CloudStore.transfer.unlock()
+        }
+    }
+
+    @Test fun onlyConfirmedExistingHomeLibraryDefaultsToIncremental() = runBlocking<Unit> {
+        val app = compose.activity.application as RecoveryValidationApp
+        val home = CloudStore(app, BackupTarget.HOME)
+        val vps = CloudStore(app)
+        val account = Account.personal("https://home.example.invalid:5246/", "a".repeat(64))
+        val config = Config(account,"demo",Scope(false,false,false),null,false,true,false)
+        CloudStore.transfer.lock()
+        try {
+            home.save(config)
+            assertTrue(home.prefs.getBoolean("manual",false))
+            home.save(config,"previous")
+            assertEquals("previous", home.prefs.getString("head", null))
+            assertFalse(home.prefs.getBoolean("manual",true))
+            assertEquals(home.prefs.getLong("request",0),home.prefs.getLong("fileRequest",-1))
+            home.save(config,"previous",reuseHomeMedia = false)
+            assertTrue(home.prefs.getBoolean("manual",false))
+            vps.save(Config(Account("https://example.invalid/dav/","fixture","synthetic"),
+                "demo",config.scope,null,false,true,false),"previous")
+            assertTrue(vps.prefs.getBoolean("manual",false))
+        } finally {
+            home.save(null)
+            vps.save(null)
+            CloudStore.transfer.unlock()
+        }
+    }
+
+    @Test fun conditionsOnlyNeverStartBackupOrGrantNewGaps() = runBlocking<Unit> {
+        val app = compose.activity.application as RecoveryValidationApp
+        val store = CloudStore(app, BackupTarget.HOME)
+        val config = Config(Account.personal("https://home.example.invalid:5246/", "a".repeat(64)),
+            "demo",Scope(false,false,false),null,false,true,false,approvedGaps = setOf("known"))
+        CloudStore.transfer.lock()
+        try {
+            store.save(config,"previous")
+            val before = store.prefs.getLong("request",0)
+            assertThrows(Problem::class.java) { store.updateHomeConditions(config.generation,false,true,false) }
+            store.prefs.edit().putLong("done",before).commit()
+            assertTrue(store.config()!!.prefersSkipping)
+            store.updateHomeConditions(config.generation,false,true,false)
+            assertTrue(store.config()!!.approvedGaps.orEmpty().isEmpty())
+            assertFalse(store.config()!!.prefersSkipping)
+            store.updateHomeConditions(config.generation,false,true,true)
+            val saved = store.config()!!
+            assertTrue(saved.prefersSkipping)
+            assertTrue(saved.approvedGaps.orEmpty().isEmpty())
+            assertFalse(saved.wifi)
+            assertTrue(saved.charging)
+            assertEquals(config.scope,saved.scope)
+            assertEquals(before,store.prefs.getLong("request",0))
+            assertEquals("previous",store.prefs.getString("head",null))
+            assertThrows(Problem::class.java) { store.updateHomeConditions("old",true,false,false) }
+        } finally {
+            store.save(null)
             CloudStore.transfer.unlock()
         }
     }
@@ -145,6 +233,7 @@ class CloudPanelTest {
         fun awaitEnabled(label: String) = compose.waitUntil(10000) {
             compose.onAllNodes(hasText(label) and isEnabled()).fetchSemanticsNodes().size == 1
         }
+        compose.onNodeWithText("备份设置").performClick()
         awaitEnabled("测试读写连接")
         field("普通账号").performScrollTo().performTextReplacement("vps-draft")
         compose.onNodeWithText("家庭 NAS").performScrollTo().performClick()
@@ -155,6 +244,9 @@ class CloudPanelTest {
         compose.onNodeWithText("保存连接").performScrollTo().performClick()
         awaitEnabled("只读测试家庭账号")
         compose.onNodeWithText("WebDAV 目录 · https://media.example.org:5245/dav/").assertExists()
+        for (label in listOf("仅 Wi-Fi","仅充电","跳过缺件作品","备份范围")) {
+            compose.onNodeWithText(label).assertExists()
+        }
         field("家庭备份账号").performScrollTo().performTextReplacement("dedicated-draft")
         compose.onNodeWithText("全盘普通账号").performScrollTo().performClick()
         compose.onNodeWithText("dedicated-draft").assertDoesNotExist()
@@ -173,6 +265,51 @@ class CloudPanelTest {
         awaitEnabled("测试读写连接")
         assertEquals(before, stores.map { it.prefs.all })
     }
+    @Test fun homeSettingsSaveConditionsAndReturnWithoutUploading() = runBlocking<Unit> {
+        val app = compose.activity.application as RecoveryValidationApp
+        val store = CloudStore(app,BackupTarget.HOME)
+        val site = "https://home.example.invalid:5245/"
+        fun click(label: String) = compose.onNodeWithText(label).performScrollTo().performClick()
+        fun await(label: String) = compose.waitUntil(10000) {
+            compose.onAllNodes(hasText(label) and isEnabled()).fetchSemanticsNodes().size == 1
+        }
+        CloudStore.transfer.lock()
+        try {
+            store.save(Config(Account(site + "dav/","fixture","synthetic"),"demo",Scope(false,false,true),
+                null,false,true,false,approvedGaps = setOf("known")),"previous")
+            val request = store.prefs.getLong("request",0)
+            store.prefs.edit().putLong("done",request).putString("state","备份完成").commit()
+            compose.onNodeWithText("备份设置").performClick()
+            click("家庭 NAS")
+            await("保存连接")
+            compose.onNode(hasSetTextAction() and hasText("HTTPS 站点根地址")).performScrollTo().performTextReplacement(site)
+            click("保存连接")
+            await("只读测试家庭账号")
+            compose.onNodeWithText("跳过缺件作品").assertIsOn()
+            compose.onNodeWithText("允许网页显示已有 AI 摘要").assertIsOn()
+            click("跳过缺件作品")
+            click("仅 Wi-Fi")
+            click("仅充电")
+            click("仅保存备份条件")
+            await("立即备份")
+            compose.onNodeWithText("完整性检查").assertIsDisplayed()
+            compose.onNodeWithText("仅充电").assertDoesNotExist()
+            assertEquals(request, store.prefs.getLong("request",0))
+            assertTrue(store.config()!!.approvedGaps.orEmpty().isEmpty())
+            compose.onNodeWithText("备份设置").performClick()
+            await("只读测试家庭账号")
+            compose.onNodeWithText("跳过缺件作品").assertIsOff()
+            compose.onNodeWithText("仅 Wi-Fi").assertIsOff()
+            compose.onNodeWithText("仅充电").assertIsOn()
+            click("清除连接配置")
+            click("确认清除")
+            compose.waitUntil(10000) { compose.onAllNodesWithText("家庭连接已清除").fetchSemanticsNodes().isNotEmpty() }
+        } finally {
+            store.save(null)
+            CloudStore.transfer.unlock()
+        }
+    }
+
     @Test fun singleBackupActionTracksQueue() = runBlocking<Unit> {
         val app = compose.activity.application as RecoveryValidationApp
         val store = CloudStore(app)
@@ -201,6 +338,16 @@ class CloudPanelTest {
             assertEquals(request,store.prefs.getLong("request",0))
             store.prefs.edit().putLong("done",request).putString("state","备份完成").commit()
             awaitAction("立即备份")
+            compose.onNodeWithText("备份策略").assertDoesNotExist()
+            compose.onNodeWithText("仅 Wi-Fi").assertDoesNotExist()
+            val primary = compose.onNodeWithText("立即备份").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val audit = compose.onNodeWithText("完整性检查").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(kotlin.math.abs(primary.center.y - audit.center.y) < 4f)
+            compose.onNodeWithText("备份设置").performClick()
+            compose.onNodeWithText("立即备份").assertDoesNotExist()
+            compose.onNodeWithText("返回").performClick()
+            awaitAction("立即备份")
+            assertEquals(request,store.prefs.getLong("request",0))
             compose.onNodeWithText("立即备份").performScrollTo().performClick()
             awaitAction("暂停")
             assertEquals(request+1,store.prefs.getLong("request",0))
@@ -212,7 +359,8 @@ class CloudPanelTest {
     }
 
     @Test fun disabledBeforeConfirmation() {
-        compose.onNodeWithText("云备份已关闭").assertExists()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("云备份已关闭").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("备份设置").performClick()
         compose.onNodeWithText("确认并开始备份").assertDoesNotExist()
         compose.onNodeWithText("测试读写连接").performScrollTo().performClick()
         compose.waitForIdle()
@@ -232,6 +380,7 @@ class CloudConnectionTest {
         remote.storage = true
         val name = "connection-fixture"
         val password = "test-only-password"
+        compose.onNodeWithText("备份设置").performClick()
         val probe = compose.onNodeWithText("测试读写连接")
         fun awaitText(text: String) = compose.waitUntil(10000) {
             compose.onAllNodesWithText(text,substring=true).fetchSemanticsNodes().isNotEmpty()
@@ -316,6 +465,7 @@ class CloudPreviewTest {
         val path = "Download/bDouyin/videos/recovered.mp4"
         val work = localFileId(path)
         val video = app.mediaRecovery.access.local(path)
+        compose.onNodeWithText("备份设置").performClick()
         val preview = compose.onNodeWithText("预览文件与容量")
         fun awaitText(text: String) = compose.waitUntil(10000) {
             compose.onAllNodesWithText(text,substring=true).fetchSemanticsNodes().isNotEmpty()
@@ -1122,6 +1272,60 @@ class CloudDeviceTest {
         return pub
     }
 
+    @Test fun homeDiagnosticPreviewAndKeyImport() = runBlocking<Unit> {
+        check(app.packageName.endsWith(".recoveryvalidation"))
+        val db = app.database
+        db.clearAllTables()
+        val dir = File(app.cacheDir,id()).apply { mkdirs() }
+        val source = RecoveryMediaAccess(app,File(dir,"source"))
+        val movie = inst.context.assets.open("recovery-one-second.mp4").use { it.readBytes() }
+        val photo = java.io.ByteArrayOutputStream().apply {
+            android.graphics.Bitmap.createBitmap(24,24,android.graphics.Bitmap.Config.ARGB_8888)
+                .compress(android.graphics.Bitmap.CompressFormat.JPEG,95,this)
+        }.toByteArray()
+        val image = DiagnosticStorage.picture("图0",photo,"auto",0)
+        val uuids = List(4) { id() }
+        try {
+            for ((i,uuid) in uuids.withIndex()) {
+                val work = "video$i"
+                val path = "Download/bDouyin/videos/$work.mp4"
+                source.local(path).apply { parentFile!!.mkdirs(); writeBytes(movie) }
+                db.downloadedVideoDao().insert(DownloadedVideoEntity(awemeId=work,downloadType="post",
+                    userName="测试",filePath=path))
+                DiagnosticStorage.archive(app).publish(Snapshot(uuid,work,"test","test",listOf(InputPart(image=image)),
+                    emptyMap(),emptyMap(),emptyMap(),null,emptyList(),emptyMap(),emptyMap(),emptyList(),emptyMap(),
+                    null,emptyList(),"{}",emptyList()),pictures=mapOf(image.path to photo))
+                db.videoAiAnalysisDao().insert(VideoAiAnalysisEntity(awemeId=work,provider="test",model="test",
+                    profileVersion=1,succeeded=true,createdAtMillis=1,analysisUuid=uuid))
+            }
+            val memory = MemoryDav()
+            val account = Account("https://example.invalid/dav/","test","fixture")
+            val pub = Publication(WebDav(account,OkHttpClient.Builder().addInterceptor(memory),home = true),"demo")
+            val scope = Scope(true,true,true)
+            val plan = CloudSnapshot(app,source,"home-fixture",true,BackupTarget.HOME)
+                .scan(File(dir,id()).apply { mkdirs() },"demo",scope,null)
+            assertEquals(4,plan.sources.size)
+            assertEquals(4,plan.diagnostics.count { it.image != null })
+            assertTrue(memory.data.isEmpty())
+            for (entries in plan.diagnostics.groupBy { it.uuid }.values) {
+                assertFalse(verifyDiagnosticStamp(BackupTarget.HOME,"before","after",entries,{}) {
+                    DiagnosticStorage.archive(app).readManifest(entries.first().uuid,entries.first().work).second
+                })
+            }
+            val exported = RecoveryKey.generate().export()
+            val key = RecoveryKey.parse(exported)
+            val commit = pub.publish(plan,scope,key,pub.history(),dir,incremental=true)
+            assertEquals(key.keyId,commit.keyId)
+            assertEquals(1,commit.diagnosticImages!!.distinct().size)
+            assertNotNull(commit.database)
+            assertNotNull(commit.restore)
+        } finally {
+            db.clearAllTables()
+            for (uuid in uuids) File(DiagnosticStorage.root(app),uuid).deleteRecursively()
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun publishAndRestore() = runBlocking<Unit> {
         check(app.packageName.endsWith(".recoveryvalidation"))
         app.database.clearAllTables()
@@ -1462,8 +1666,9 @@ class CloudShortcutTest {
                 }
                 button.assertIsDisplayed().performClick()
                 compose.waitUntil(10000) {
-                    compose.onAllNodesWithText("云备份已关闭").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+                    compose.onAllNodesWithText("测试读写连接").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
                 }
+                compose.onNodeWithText("返回").performClick()
                 compose.onNodeWithText("关闭").performClick()
                 store.save(Config(account, "shortcut", Scope(false,false,false), null, true, false, false))
                 awaitDone(1)

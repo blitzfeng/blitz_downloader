@@ -13,6 +13,8 @@ import com.blitzfeng.blitzwatch.data.LayoutMode
 import com.blitzfeng.blitzwatch.data.SettingsRepository
 import com.blitzfeng.blitzwatch.data.WatchSettings
 import com.blitzfeng.blitzwatch.data.watchStore
+import com.blitz.core.nas.PersonalNas
+import com.blitzfeng.blitzwatch.data.connection.Session
 import com.blitzfeng.blitzwatch.data.connection.CloudConnectionRepository
 import com.blitzfeng.blitzwatch.data.connection.KeystoreConnectionStore
 import com.blitzfeng.blitzwatch.data.library.MediaLibraryRepository
@@ -34,7 +36,15 @@ internal class WatchViewModel(application: Application) : AndroidViewModel(appli
         repository.settings.onStart { storageActions.awaitIdle() }, ::restoreLimits)
     val state = preferences.state
     val orientation = OrientationPolicy()
-    private val cloud = CloudConnectionRepository(KeystoreConnectionStore(application))
+    private val cloud = CloudConnectionRepository(
+        KeystoreConnectionStore(application),
+        personalSelection = KeystoreConnectionStore(application, "watch-personal-vps"),
+        personalSession = {
+            PersonalNas.get(application).current()?.let { id ->
+                id.playbackToken?.let { Session(id.vps, id.accountId, it) }
+            }
+        },
+    )
     val covers = CoverLoader(viewModelScope, { CoverStorage.get(application) }, cloud::cover)
     val library = MediaLibraryRepository(viewModelScope, { WatchDatabase.get(application) }, cloud::begin) {
         state.first { it.settings != null }.let { !it.readFailed && it.settings?.checkOnStart == true }

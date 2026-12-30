@@ -12,9 +12,13 @@ import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -155,6 +159,77 @@ class NasHomeNavigationTest {
         compose.waitUntilExactlyOneExists(hasText("已离线"), 5000)
         compose.onNodeWithText("播放列表").assertIsDisplayed()
         compose.onNodeWithText("配置家庭 NAS").assertDoesNotExist()
+    }
+
+    @Test fun personalLoginDraftDoesNotSurviveRecreationOrBack() {
+        fun enter() {
+            compose.waitUntilExactlyOneExists(hasText("登录个人账号") and isEnabled(), 10_000)
+            compose.onNodeWithText("登录个人账号").performScrollTo().performClick()
+            compose.waitUntilExactlyOneExists(hasText("登录密码"), 5_000)
+        }
+        fun fill(label: String, value: String) =
+            compose.onNodeWithText(label).performScrollTo().performTextReplacement(value)
+        fun assertEmpty() {
+            fill("VPS 地址", "https://test.invalid/")
+            fill("OpenList 账号", "sample")
+            compose.onNodeWithText("登录并启用个人账号").performScrollTo().assertIsNotEnabled()
+        }
+        enter()
+        assertEmpty()
+        fill("VPS 地址", "http://test.invalid/")
+        fill("登录密码", java.util.UUID.randomUUID().toString())
+        compose.onNodeWithText("VPS 地址必须以 https:// 开头。").assertExists()
+        compose.onNodeWithText("登录并启用个人账号").performScrollTo().assertIsNotEnabled()
+        fill("VPS 地址", "https://test.invalid/")
+        compose.onNodeWithText("登录并启用个人账号").performScrollTo().assertIsNotEnabled()
+        fill("登录密码", java.util.UUID.randomUUID().toString())
+        fill("动态口令（可选）", "000000")
+        compose.onNodeWithText("动态口令（可选）").performImeAction()
+        compose.onNodeWithText("登录并启用个人账号").performScrollTo().assertIsEnabled()
+        compose.activityRule.scenario.recreate()
+        compose.waitUntilExactlyOneExists(hasText("登录密码"), 10_000)
+        assertEmpty()
+        fill("登录密码", java.util.UUID.randomUUID().toString())
+        back()
+        enter()
+        assertEmpty()
+    }
+
+    @Test fun directAccountEntryOnPhoneAndCarDoesNotOpenPairing() {
+        var firstResult: String? = null
+        for ((layout, size) in listOf(LayoutMode.PHONE to DpSize(320.dp, 640.dp),
+            LayoutMode.CAR to DpSize(960.dp, 540.dp), LayoutMode.CAR to DpSize(720.dp, 1024.dp))) {
+            show(layout, size, dark = layout == LayoutMode.CAR, scale = if (layout == LayoutMode.PHONE) 1.5f else 1f)
+            compose.waitUntilExactlyOneExists(hasText("登录个人账号") and isEnabled(), 5_000)
+            compose.onNodeWithText("登录个人账号").performScrollTo().assertIsEnabled().performClick()
+            compose.onNodeWithText("个人账号").assertIsDisplayed()
+            compose.onNodeWithContentDescription("设备配对二维码").assertDoesNotExist()
+            compose.waitUntilExactlyOneExists(hasText("登录密码"), 5_000)
+            // 所有布局都按系统回环能力选网。当前窗口尺寸不得改变检测结论。
+            if (com.blitz.core.nas.BuildConfig.EASYTIER_PACKAGED && "arm64-v8a" in android.os.Build.SUPPORTED_ABIS) {
+                val result = hasText("回环网卡绑定", substring = true)
+                compose.waitUntilExactlyOneExists(result, 5_000)
+                val message = compose.onNode(result).performScrollTo().assertIsDisplayed()
+                    .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
+                if (firstResult == null) firstResult = message
+                org.junit.Assert.assertEquals(firstResult, message)
+            } else {
+                compose.onNodeWithText("回环网卡", substring = true).assertDoesNotExist()
+            }
+            for (field in listOf("VPS 地址", "OpenList 账号", "设备名称", "登录密码", "动态口令（可选）", "登录并启用个人账号")) {
+                compose.onNodeWithText(field).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+            }
+            back()
+            selected("短视频")
+            compose.onNodeWithText("网盘配置").performScrollTo().performClick()
+            compose.onNodeWithText("个人账号").performScrollTo().assertIsEnabled().performClick()
+            compose.onNodeWithText("个人账号").assertIsDisplayed()
+            back()
+            compose.onNodeWithText("手机扫码配置").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("普通账号").performScrollTo().assertIsDisplayed()
+            back()
+            selected("短视频")
+        }
     }
 
     @Test fun phoneFirstSetupReturnsToOriginalTab() {

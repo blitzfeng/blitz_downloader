@@ -1,0 +1,29 @@
+[Unit]
+Description=Blitz NAS private rendezvous
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+LoadCredential=coord.toml:/etc/blitz-nas-access/coord.toml
+StateDirectory=blitz-nas-coord
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/blitz-nas-coord
+ExecStart=/opt/et-nas/easytier-core -c ${CREDENTIALS_DIRECTORY}/coord.toml -r 127.0.0.1:15898
+UMask=0077
+Restart=on-failure
+RestartSec=5
+PrivateDevices=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+CapabilityBoundingSet=
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+StandardOutput=null
+StandardError=null
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

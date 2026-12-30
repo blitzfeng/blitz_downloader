@@ -1,0 +1,32 @@
+[Unit]
+Description=Blitz NAS account and device service
+After=network-online.target openlist.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=blitz-nas-access
+Group=blitz-nas-access
+WorkingDirectory=/opt/blitz-nas-access/app
+Environment=PYTHONPATH=/opt/blitz-nas-access/deps-x86_64
+Environment=PYTHONNOUSERSITE=1
+ExecStart=/usr/bin/python3 -B serve.py /etc/blitz-nas-access/vps.json
+Restart=on-failure
+RestartSec=5
+StateDirectory=blitz-nas
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -68,6 +68,7 @@ internal fun SettingsScreen(
     storage: () -> Unit,
     sync: () -> Unit = {},
     nas: () -> Unit = {},
+    personal: () -> Unit = {},
 ) {
     val settings = state.settings ?: return
     val summary = rememberSettingsSync(media, library)
@@ -102,9 +103,11 @@ internal fun SettingsScreen(
                 TextButton(onClick = retryRead, modifier = Modifier.sizeIn(minHeight = BlitzSpacing.touchTarget)) { Text("重新读取") }
             }
             SettingsGroup("当前视频库", Modifier, singleChoice = false) {
+                SettingsRow("个人账号", cloud.personalSummary, enabled = cloud.step != Step.RESTORE, onClick = personal)
                 SettingsRow("网盘配置", if (settings.homeShorts) "VPS · ${cloud.summary}" else cloud.savedSummary(library),
                     enabled = cloud.step != Step.RESTORE, onClick = onConfigure)
-                SettingsRow("家庭 NAS", if (settings.homeShorts) "当前短视频来源 · 只读账号与家庭组网"
+                SettingsRow("家庭 NAS", if (cloud.personalSite != null) "个人账号 · 家庭只读访问"
+                    else if (settings.homeShorts) "当前短视频来源 · 只读账号与家庭组网"
                     else "网盘配置 · 只读账号与家庭组网", onClick = nas)
                 if (!settings.homeShorts && cloud.saved != null) {
                     SettingsRow("数据同步", summary.summary, onClick = sync)

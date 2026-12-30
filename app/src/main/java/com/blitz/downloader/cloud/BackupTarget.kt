@@ -19,6 +19,13 @@ internal enum class HomeBackupRoot(val path: String, val title: String, val hint
     }
 }
 
+// 多个家庭库时只预选同一目标已确认的库，禁止按目录返回顺序接管。
+internal fun homeLibrary(libraries: List<String>, preferred: String?): String? = when {
+    libraries.isEmpty() -> id()
+    preferred in libraries -> preferred
+    else -> libraries.singleOrNull()
+}
+
 // 旧配置、工作名称、密钥别名和视频释放凭据全部保留给 VPS。
 internal enum class BackupTarget(
     val title: String, val queue: String, val directory: String, val alias: String,

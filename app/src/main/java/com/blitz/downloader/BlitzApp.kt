@@ -3,6 +3,8 @@ package com.blitz.downloader
 import android.app.Application
 import com.blitz.core.nas.NasTransport
 import com.blitz.core.nas.NasUse
+import com.blitz.core.nas.PersonalNas
+import com.blitz.core.nas.NasLease
 import com.blitz.downloader.cloud.Account
 import com.blitz.downloader.cloud.BackupPolicy
 import com.blitz.downloader.cloud.BackupTarget
@@ -74,11 +76,14 @@ open class BlitzApp : Application() {
 
     internal open suspend fun <T> withHomeClient(
         account: Account, wifiOnly: Boolean, guard: () -> Unit, block: suspend (WebDav) -> T
-    ): T = NasTransport.get(this).withLease(account.root(), NasUse.WEBDAV, wifiOnly) { lease ->
-        block(WebDav(account, lease.client.newBuilder(), guard = {
+    ): T {
+        suspend fun run(lease: NasLease) = block(WebDav(account, lease.client.newBuilder(), guard = {
             guard()
             lease.guard()
         }, registerPool = lease::register, home = true))
+        val scope = account.personalId
+        return if (scope == null) NasTransport.get(this).withLease(account.root(), NasUse.WEBDAV, wifiOnly, ::run)
+        else PersonalNas.get(this).withBackup(scope, account.root(), wifiOnly, ::run)
     }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

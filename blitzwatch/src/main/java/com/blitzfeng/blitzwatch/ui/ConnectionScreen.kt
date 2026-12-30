@@ -59,7 +59,13 @@ internal val ConnectionState.summary get() = when {
     step == Step.RESTORE -> "正在读取本机配置"
     locked -> "请重新登录 OpenList"
     saved != null -> "已配置视频库 · ${saved.libraryId}"
+    personalSite != null -> "尚未选择 VPS 视频库"
     else -> "尚未配置媒体库"
+}
+
+internal val ConnectionState.personalSummary get() = when {
+    personalSite != null -> "管理家庭访问 · $personalSite"
+    else -> "登录 VPS OpenList，自动获取家庭 NAS 配置"
 }
 
 internal val Publication.description get() =
@@ -68,12 +74,10 @@ internal val Publication.description get() =
 @Composable
 internal fun ConnectionScreen(
     state: ConnectionState, editor: ConnectionEditor, car: Boolean,
-    configureNas: (() -> Unit)? = null, onBack: () -> Unit,
+    configureNas: (() -> Unit)? = null, configurePersonal: () -> Unit = {}, onBack: () -> Unit,
 ) {
-    var pairing by remember(state.step == Step.RESTORE) {
-        mutableStateOf(car && state.saved == null && !state.locked && state.step == Step.IDLE &&
-            state.username.isEmpty() && state.address.isEmpty())
-    }
+    val personal = state.personalSite != null
+    var pairing by remember(personal) { mutableStateOf(false) }
     if (pairing) {
         ReceiveScreen(state, editor, onManual = { pairing = false }, onBack = onBack)
         return
@@ -115,14 +119,21 @@ internal fun ConnectionScreen(
                     Text("网盘配置", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold)
                 }
-                if (configureNas != null) {
+                SettingsRow("个人账号", state.personalSummary, enabled = state.editable && !state.checking) {
+                    focus.clearFocus()
+                    editor.leave()
+                    configurePersonal()
+                }
+                if (configureNas != null && !personal) {
                     SettingsRow("家庭 NAS", "单独配置家庭短视频、合集和家庭视频", enabled = state.editable && !state.checking) {
                         focus.clearFocus()
                         editor.leave()
                         configureNas()
                     }
                 }
-                SettingsRow("手机扫码配置", "使用手机下载器发送站点和视频库",
+                if (personal) {
+                    Hint("家庭 NAS 不依赖 VPS 视频库。退出个人账号后可使用原手动配置或扫码配对。")
+                } else SettingsRow("手机扫码配置", "使用手机下载器发送站点和视频库",
                     enabled = state.editable && !state.checking) {
                     focus.clearFocus()
                     editor.leave()
@@ -141,9 +152,9 @@ internal fun ConnectionScreen(
                         }
                     }
                 }
-                if (!wide) LoginFields(state, editor, Modifier.fillMaxWidth())
+                if (!wide && !personal) LoginFields(state, editor, Modifier.fillMaxWidth())
             }
-            if (wide) {
+            if (wide && !personal) {
                 Row(Modifier.padding(top = BlitzSpacing.cardGap), verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(BlitzSpacing.content)) {
                     LoginFields(state, editor, Modifier.weight(1f))
@@ -205,6 +216,7 @@ private fun ConnectionResults(state: ConnectionState, editor: ConnectionEditor, 
                     state.accountId != null -> "只读身份已确认 · ID ${state.accountId}"
                     state.step == Step.LOGIN -> "正在验证 OpenList 身份…"
                     state.step == Step.SAVED -> "配置已保存到本机"
+                    state.personalSite != null -> "VPS 视频库 · 可选"
                     else -> "OpenList 身份待验证"
                 }, style = MaterialTheme.typography.titleMedium)
                 val verified = state.verified
@@ -219,7 +231,10 @@ private fun ConnectionResults(state: ConnectionState, editor: ConnectionEditor, 
                 })
                 if (verified?.fallback == true) Text("较新发布损坏，已回退到上方旧版。", color = MaterialTheme.colorScheme.error)
                 Hint(state.permission ?: "播放列表读写权限未检测。")
-                state.problem?.let { Text(it.hint, color = MaterialTheme.colorScheme.error) }
+                state.problem?.let {
+                    if (state.personalSite != null && it == Problem.EMPTY) Hint("VPS 尚未发布视频库，仍可访问已授权的家庭来源。")
+                    else Text(it.hint, color = MaterialTheme.colorScheme.error)
+                }
                 if (state.step == Step.CONFIRM) {
                     Text("确认切换到 ${state.selected}（账号 ID ${state.accountId}）？\n${state.address}\n原库的本机数据会保留。待同步的列表编辑只保留在原账号和原库中。")
                 }
@@ -245,7 +260,14 @@ private fun ConnectionActions(state: ConnectionState, editor: ConnectionEditor) 
             },
             enabled = confirm || state.checking || state.canTest,
             modifier = modifier.heightIn(min = BlitzSpacing.touchTarget),
-        ) { Text(if (confirm) "取消" else if (state.checking) "取消测试" else "测试连接") }
+        ) {
+            Text(when {
+                confirm -> "取消"
+                state.checking -> "取消测试"
+                state.personalSite != null -> "查找 VPS 视频库"
+                else -> "测试连接"
+            })
+        }
     }
     val primary: @Composable (Modifier) -> Unit = { modifier ->
         Button(

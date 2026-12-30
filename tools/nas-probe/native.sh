@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
+case "${1:-}" in
+  ""|reuse|prepare|watch) ;;
+  *) echo "用法: native.sh [watch|reuse|prepare]" >&2; exit 2 ;;
+esac
 install_native() {
   local dest="$root/.nas-native"
   echo "850f7f41659da635851935497c0f848475cd1682451c9940dde9833cddfb7dbe  $1" | shasum -a 256 -c -
@@ -21,7 +25,14 @@ if [ ! -e et.tgz ]; then
   curl -fsSL https://codeload.github.com/EasyTier/EasyTier/tar.gz/refs/tags/v2.7.2 -o et.tgz
 fi
 echo '0c8140d17cee4ffdba84b944219fd892f8883b460b01f5d40cd11811691efdc4  et.tgz' | shasum -a256 -c -
-if [ ! -d EasyTier-2.7.2 ]; then tar -xzf et.tgz; fi
+src="$PWD/EasyTier-2.7.2"
+if [ "${1:-}" = watch ]; then
+  # 东看看单独构建，保留下载器和验证包的标准库。
+  mkdir -p watch
+  tar -xzf et.tgz -C watch
+  src="$PWD/watch/EasyTier-2.7.2"
+  export CARGO_TARGET_DIR="$PWD/watch/target"
+elif [ ! -d "$src" ]; then tar -xzf et.tgz; fi
 if [ -d cargo/bin ]; then export RUSTUP_HOME="$PWD/rustup" CARGO_HOME="$PWD/cargo" RUSTUP_TOOLCHAIN=stable PATH="$PWD/cargo/bin:$PWD:$PATH"
 fi
 export NDK="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/darwin-x86_64"
@@ -32,11 +43,24 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android" CAR
 # 发布的库保留源码相对位置，去掉本地用户名和工作区绝对路径。
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 --remap-path-prefix=$PWD=/easytier-build"
 export CFLAGS_aarch64_linux_android="-ffile-prefix-map=$PWD=/easytier-build"
-cd EasyTier-2.7.2
+cd "$src"
 jni=easytier-contrib/easytier-android-jni
 cp "$root/tools/nas-probe/network.rs" "$jni/src/blitz.rs"
 grep -q '^mod blitz;' "$jni/src/lib.rs" || echo 'mod blitz;' >> "$jni/src/lib.rs"
 sed -i.bak 's/LevelFilter::Debug/LevelFilter::Off/' "$jni/src/logger.rs"
 if [ "${1:-}" = prepare ]; then exit; fi
+if [ "${1:-}" = watch ]; then
+  patch -p1 < "$root/tools/nas-probe/watch-loopback.patch"
+  cp "$root/tools/nas-probe/watch_loopback.rs" easytier/src/watch_loopback.rs
+  cp "$root/tools/nas-probe/watch_jni.rs" "$jni/src/watch_jni.rs"
+  echo 'mod watch_jni;' >> "$jni/src/lib.rs"
+  cargo build --locked --release -p easytier-android-jni --target aarch64-linux-android
+  lib="$CARGO_TARGET_DIR/aarch64-linux-android/release/libeasytier_android_jni.so"
+  echo "7554cf71ce5fc3c0f35fee603bd880f7bd5e9c049977ade279c0ce3b739ba895  $lib" | shasum -a 256 -c -
+  dest="$root/.nas-watch-native/jniLibs/arm64-v8a"
+  mkdir -p "$dest"
+  cp "$lib" "$dest/"
+  exit
+fi
 cargo build --locked --release -p easytier-android-jni --target aarch64-linux-android
 install_native target/aarch64-linux-android/release/libeasytier_android_jni.so LICENSE

@@ -19,6 +19,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.blitzfeng.blitzwatch.R
+import com.blitz.core.nas.PersonalFailure
+import com.blitzfeng.blitzwatch.data.connection.ConnectionFailure
 import com.blitzfeng.blitzwatch.data.connection.HomeSource
 import com.blitzfeng.blitzwatch.data.connection.Problem
 import com.blitzfeng.blitzwatch.data.connection.homeSource
@@ -67,17 +69,22 @@ private fun NasContent(
 ) {
     val state by nas.library.state.collectAsStateWithLifecycle()
     val status by nas.connection.status.collectAsStateWithLifecycle()
-    var failed by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    val failed = failure != null
     var opening by remember(source) { mutableStateOf(true) }
     var attempt by remember { mutableIntStateOf(0) }
     LaunchedEffect(source, attempt) {
-        failed = false
+        failure = null
         try {
             nas.enter(source)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            failed = true
+        } catch (e: Exception) {
+            failure = when (e) {
+                is PersonalFailure -> e.hint
+                is ConnectionFailure -> e.problem.homeHint
+                else -> "读取家庭配置失败，请重新配置。"
+            }
         } finally {
             opening = false
         }
@@ -93,8 +100,8 @@ private fun NasContent(
         } else {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 LibraryPrompt(car, "尚未配置家庭 NAS",
-                    if (source == HomeSource.Collections) "使用只读账号连接家庭 NAS，按合集顺序观看视频。"
-                    else "使用只读账号连接家庭 NAS，按文件夹浏览视频。",
+                    if (source == HomeSource.Collections) "登录个人账号或手动连接家庭 NAS，按合集顺序观看视频。"
+                    else "登录个人账号或手动连接家庭 NAS，按文件夹浏览视频。",
                     "配置家庭 NAS", configure,
                     Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight)
                         .padding(horizontal = BlitzSpacing.content))
@@ -105,7 +112,7 @@ private fun NasContent(
     val connectionInfo: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(when {
-                failed -> "读取家庭配置失败，请重新配置。"
+                failed -> failure.orEmpty()
                 state.busy -> "连接中 · $status"
                 state.problem != null -> "$status\n检查失败 · ${state.problem?.homeHint}" +
                     if (revision != null) "，已保留上次完整索引。" else ""

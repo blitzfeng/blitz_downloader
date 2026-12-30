@@ -467,6 +467,34 @@ class CloudUploadTest {
         }
     }
 
+    @Test fun homePreviewAndIncrementalPublishUseOnlyCurrentLibraryAndSkipOldMedia() {
+        offline = true
+        withServer(home = HomeBackupRoot.DEDICATED) { dav ->
+            val pub = Publication(dav,"demo")
+            val old = plan(2)
+            val first = pub.publish(old,scope,null,pub.history(),temp.root)
+            val saved = puts.toSet()
+            fileRequests.clear()
+            queries.clear()
+            val reconnect = Publication(dav,"demo")
+            assertEquals(first,reconnect.latestMarker())
+            val history = reconnect.history(latestOnly = true).also { it.writable() }
+            val next = plan(3).let { it.copy(catalog = it.catalog.copy(versionId = "next")) }
+            val added = next.sources.getValue("work3").single().member
+            assertEquals(MediaEstimate(2,old.bytes,1,added.size),next.mediaEstimate(history.latest))
+            assertEquals(MediaEstimate(2,old.bytes,0,0),old.mediaEstimate(history.latest))
+            assertEquals(MediaEstimate(0,0,3,next.bytes),next.mediaEstimate(null))
+            assertEquals(saved,puts)
+            assertTrue(fileRequests.isEmpty())
+            reconnect.publish(next,scope,null,history,temp.root,incremental = true)
+            assertEquals(1,reconnect.transferCount)
+            // 首次写入新摘要前还会创建它的分片目录。
+            assertEquals(setOf(base + added.path),fileRequests.filterNot { it == base + added.path.substringBeforeLast('/') }.toSet())
+            assertEquals(setOf(base + added.path),(puts - saved).filter { "/media/" in it }.toSet())
+            assertTrue(queries.isEmpty())
+        }
+    }
+
     @Test fun incrementalChecksOnlyNewAndReplacedFilesAndExplicitAuditFindsDamage() {
         withServer { dav ->
             val pub = Publication(dav,"demo")

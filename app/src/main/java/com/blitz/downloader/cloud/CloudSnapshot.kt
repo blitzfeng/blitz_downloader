@@ -72,6 +72,35 @@ internal data class Diagnostic(val uuid: String, val work: String, val name: Str
         return bytes.inputStream()
     }
 }
+// 外部存储的文件身份可能在读取时变化。只为当前家庭档案重验内容，不缓存不稳定的文件身份。
+internal fun verifyDiagnosticStamp(target: BackupTarget, before: String, after: String?,
+                                   entries: List<Diagnostic>, guard: () -> Unit,
+                                   latestManifest: () -> ByteArray): Boolean {
+    if (before == after) return true
+    ensure(target == BackupTarget.HOME, "诊断附件在扫描中发生变化，请重试")
+    val changed = "AI 附件内容有变化，请等分析结束后重新预览（AI-01）"
+    try {
+        for (entry in entries) {
+            guard()
+            val file = entry.file
+            ensure(file.canonicalFile == file && file.isFile && file.length() == entry.digest.size, changed)
+            val actual = file.inputStream().use { it.transfer(limit = entry.digest.size) { guard() } }
+            ensure(actual == entry.digest, changed)
+        }
+        val manifest = entries.single { it.name.startsWith("manifest-") }
+        ensure(latestManifest().inputStream().transfer() == manifest.digest, changed)
+    } catch (e: java.util.concurrent.CancellationException) {
+        throw e
+    } catch (e: Problem) {
+        throw e
+    } catch (_: IOException) {
+        throw Problem("AI 附件读取失败，请检查存储权限和本机诊断档案（AI-02）")
+    } catch (_: IllegalArgumentException) {
+        throw Problem(changed)
+    }
+    return false
+}
+
 // 只把能够确定的单部作品缺件交给用户确认。授权、网络和目录扫描错误仍中止整批。
 private class IncompleteMedia(val detail: String, val path: String) : Exception()
 internal data class MediaGap(val work: String, val type: String, val reason: String, val keepPrevious: Boolean,
@@ -101,7 +130,17 @@ internal data class Plan(val catalog: Catalog, val sources: Map<String,List<Sour
     }).distinctBy { it.member.path }
     val bytes = unique.sumOf { it.member.size } + (database?.length() ?: 0) + texts.sumOf { it.value.digest.size }
     val count = unique.size + texts.size + if (database == null) 0 else 1
+
+    fun mediaEstimate(previous: Version?): MediaEstimate {
+        val known = previous?.media().orEmpty().mapTo(hashSetOf()) { it.mediaKey() }
+        val reused = unique.filter { it.member.ref.mediaKey() in known }
+        val reusedBytes = reused.sumOf { it.member.size }
+        return MediaEstimate(reused.size, reusedBytes, unique.size - reused.size,
+            unique.sumOf { it.member.size } - reusedBytes)
+    }
 }
+
+internal data class MediaEstimate(val reused: Int, val reusedBytes: Long, val added: Int, val addedBytes: Long)
 
 internal class CloudSnapshot(private val app: BlitzApp, private val access: RecoveryMediaAccess = app.mediaRecovery.access,
     private val target: String? = null, private val incremental: Boolean = false,
@@ -161,12 +200,12 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
         guard()
         val stamp = if (target != null) fileIdentity(access,path) else null
         val slot = hash("$target\n$path")
-        val cached = if (incremental && stamp != null) app.videoIndex.digest(slot,stamp) else null
+        val cached = if (incremental && stamp != null) app.videoIndexFor(backupTarget).digest(slot,stamp) else null
         val digest = cached ?: access.stream(path).use { it.transfer { guard() } }
         ensure(digest.size > 0, "文件为空")
         if (stamp != null) {
             ensure(stamp == fileIdentity(access,path), "文件在扫描中发生变化，请重试")
-            if (cached == null) app.videoIndex.remember(slot,stamp,digest) else reused++
+            if (cached == null) app.videoIndexFor(backupTarget).remember(slot,stamp,digest) else reused++
         }
         val ext = path.substringAfterLast('.').lowercase()
         val remote = "media/" + digest.sha256.take(2) + "/" + digest.sha256 + "." + ext
@@ -196,7 +235,7 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
             }
             val slot = hash("$target\ndiagnostic\n$uuid")
             val before = stamp()
-            if (!incremental || before == null || app.videoIndex.digest(slot,before) != digest) {
+            if (!incremental || before == null || app.videoIndexFor(backupTarget).digest(slot,before) != digest) {
                 val dossier = archive.open(uuid,work)
                 ensure(dossier.manifest == manifest && dossier.issues.isEmpty(),
                     "诊断附件不完整或已变化，请核对作品 " + clean(work))
@@ -208,8 +247,10 @@ internal class CloudSnapshot(private val app: BlitzApp, private val access: Reco
                     }
                 }
                 if (before != null) {
-                    ensure(before == stamp(),"诊断附件在扫描中发生变化，请重试")
-                    app.videoIndex.remember(slot,before,digest)
+                    val stable = verifyDiagnosticStamp(backupTarget, before, stamp(), entries, guard) {
+                        archive.readManifest(uuid,work).second
+                    }
+                    if (stable) app.videoIndexFor(backupTarget).remember(slot,before,digest)
                 }
             }
             entries

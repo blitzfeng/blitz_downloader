@@ -29,6 +29,8 @@ def check(apk, app, tools, lan_only):
     aapt = tools / ("aapt.exe" if os.name == "nt" else "aapt")
     info = subprocess.check_output([aapt, "dump", "badging", apk], encoding="utf-8")
     require(f"package: name='{APPS[app]}'" in info, f"{app} 的包名不匹配")
+    watch = app == "watch"
+    require("-car'" not in info.splitlines()[0], "请使用通用版东看看")
     manifest = subprocess.check_output(
         [aapt, "dump", "xmltree", apk, "AndroidManifest.xml"], encoding="utf-8"
     )
@@ -49,10 +51,13 @@ def check(apk, app, tools, lan_only):
         require(has_clip == probe, "合成验证素材与变体不符")
         if not lan_only:
             for name in (NATIVE, *LICENSES):
-                source = ROOT / ".nas-native" / name.replace("lib/", "jniLibs/", 1)
+                root = ".nas-watch-native" if watch and name == NATIVE else ".nas-native"
+                source = ROOT / root / name.replace("lib/", "jniLibs/", 1)
                 require(sha256(z.read(name)).digest() == sha256(source.read_bytes()).digest(),
                         f"APK 内 {name} 与构建前校验过的文件不同")
-    print(f"{APPS[app]} 通过，{'仅局域网' if lan_only else '包含 ARM64 组网库'}")
+            require((b"Java_com_blitz_core_nas_LoopbackPolicy_nativeStatus" in z.read(NATIVE)) == watch,
+                    "自动检测 JNI 与应用类型不符")
+    print(f"{app} {APPS[app]} 通过，{'仅局域网' if lan_only else '包含 ARM64 组网库'}")
 
 
 def main():

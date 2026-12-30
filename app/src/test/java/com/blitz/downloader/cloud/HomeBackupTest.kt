@@ -10,6 +10,62 @@ class HomeBackupTest {
     private val vps = BackupTarget.VPS
     private val account = Account("https://home.invalid:5245/dav/", "fixture", "synthetic")
 
+    @Test fun homeSelectionNeverChoosesArbitraryLibrary() {
+        assertTrue(safeId.matches(requireNotNull(homeLibrary(emptyList(), null))))
+        assertEquals("only", homeLibrary(listOf("only"), null))
+        assertNull(homeLibrary(listOf("one","two"), null))
+        assertNull(homeLibrary(listOf("one","two"), "absent"))
+        assertEquals("two", homeLibrary(listOf("one","two"), "two"))
+    }
+
+    @Test fun personalTargetDoesNotInheritManualAuthorityOrRotateWithSession() {
+        val site = "https://home.invalid:5245/"
+        val scope = "a".repeat(64)
+        val one = Account.personal(site, scope)
+        val renewed = json.fromJson(json.toJson(one), Account::class.java)
+        assertEquals(one.destination(), renewed.destination())
+        assertEquals("", renewed.password)
+        assertEquals(home.destination(one, "demo"), home.destination(Account.personal(site, scope), "demo"))
+        assertNotEquals(one.destination(), Account.personal(site, "b".repeat(64)).destination())
+        assertNotEquals(one.destination(), Account.personal("https://other.invalid:5245/", scope).destination())
+        assertNotEquals(one.destination(), Account(one.address, "personal", "synthetic").destination())
+        assertNotEquals(home.destination(one, "demo"), home.destination(one, "other"))
+        assertThrows(IllegalArgumentException::class.java) { WebDav(one) }
+        val old = json.fromJson("""{"address":"https://home.invalid:5245/dav/","user":"fixture","password":"synthetic"}""",
+            Account::class.java)
+        assertNull(old.personalId)
+        assertEquals(account.destination(), old.destination())
+        val denied = com.blitz.core.nas.PersonalFailure("设备已撤销")
+        assertFalse(retryable(denied, 0))
+        assertEquals("设备已撤销", denied.display())
+    }
+
+    @Test fun authorizedPersonalShortcutNeedsOnlyBackupSetupUntilConfirmed() {
+        val site = "https://home.invalid:5246/"
+        val id = PersonalBackupState("a".repeat(64), ready = true, backup = true)
+        val personal = Account.personal(site, id.scope)
+        val saved = Config(personal, "demo", Scope(false,false,false), null, false, true, false)
+        fun check(config: Config?, login: PersonalBackupState? = id, url: String? = site,
+                  generation: String? = config?.generation, destination: String? = config?.let {
+                      home.destination(it.account, it.library)
+                  }) = BackupPolicy.shortcutBlocker(home, config, generation, destination, url, login)
+        assertEquals(QuickBackup.PREPARE, check(null))
+        assertEquals(QuickBackup.REFRESH, check(null, id.copy(ready = false, backup = false)))
+        assertEquals(QuickBackup.AUTHORIZE, check(saved, id.copy(backup = false)))
+        assertEquals(QuickBackup.SETUP, check(saved, null))
+        assertEquals(QuickBackup.SETUP, check(null, null))
+        assertEquals(QuickBackup.PREPARE, check(saved, id.copy(scope = "b".repeat(64))))
+        assertEquals(QuickBackup.PREPARE, check(saved, url = "https://other.invalid:5246/"))
+        assertEquals(QuickBackup.PREPARE, check(saved, generation = null))
+        assertEquals(QuickBackup.PREPARE, check(saved, generation = "old"))
+        assertEquals(QuickBackup.PREPARE, check(saved, destination = home.destination(personal, "other")))
+        val manual = Config(account, "demo", Scope(false,false,false), null, false, false, false)
+        assertEquals(QuickBackup.PREPARE, check(manual))
+        assertNull(check(manual, null, "https://home.invalid:5245/"))
+        assertNull(check(saved))
+        assertNull(BackupPolicy.shortcutBlocker(vps, manual, manual.generation, manual.destination, null, null))
+    }
+
     @Test fun newShortcutsDefaultToHomeWithoutReassigningLegacyWork() {
         assertEquals(home, BackupPolicy.resolve(null))
         assertEquals(home, BackupPolicy.resolve("obsolete"))

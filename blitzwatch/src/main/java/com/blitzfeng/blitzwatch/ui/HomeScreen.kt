@@ -101,6 +101,7 @@ internal fun HomeScreen(
     playNas: () -> Unit = {},
     homeShorts: Boolean = false,
     selectShorts: (Boolean) -> Unit = {},
+    onAccess: (() -> Unit)? = null,
     onSettings: () -> Unit,
 ) {
     val pages = rememberSaveableStateHolder()
@@ -152,7 +153,7 @@ internal fun HomeScreen(
         pages.SaveableStateProvider(if (page == 0 && homeShorts) "nas-shorts" else page) {
             if (page == 0) key(library.session, library.revision?.localId) {
                 ShortVideos(car, cloud, onConfigure, library, refresh, repository, covers, order, onOrder,
-                    returned, onPlay, resumeBar, recentId, storage, orderUnavailable, onSettings, nas?.shorts?.takeIf { homeShorts }) { HomeTabs(page, change) }
+                    returned, onPlay, resumeBar, recentId, storage, orderUnavailable, onSettings, nas?.shorts?.takeIf { homeShorts }, onAccess) { HomeTabs(page, change) }
             } else if (nas != null) {
                 NasBrowser(car, HomeSource.entries[page - 1], nas, onSettings, configureNas, playNas) {
                     HomeTabs(page, change)
@@ -182,7 +183,8 @@ private fun ShortVideos(
     car: Boolean, cloud: ConnectionState, onConfigure: () -> Unit, library: LibraryState, refresh: () -> Unit,
     repository: MediaLibraryRepository?, covers: CoverLoader?, order: VideoOrder, onOrder: (VideoOrder) -> Unit,
     returned: String?, onPlay: ((Selection) -> Unit)?, resumeBar: @Composable () -> Unit, recentId: String?,
-    storage: () -> Unit, orderUnavailable: Boolean, onSettings: () -> Unit, shorts: NasShorts?, tabs: @Composable () -> Unit,
+    storage: () -> Unit, orderUnavailable: Boolean, onSettings: () -> Unit, shorts: NasShorts?,
+    onAccess: (() -> Unit)?, tabs: @Composable () -> Unit,
 ) {
     val libraryId = library.revision?.localId
     val filters = rememberSaveable(saver = HomeFilters.saver(libraryId, library.session)) { HomeFilters() }
@@ -235,7 +237,7 @@ private fun ShortVideos(
         } else if (!locating) key(watched.takeIf { query.watched != Watched.ANY }, selected?.revision) {
             LibraryContent(car, cloud, onConfigure, library, refresh, repository, covers, position,
                 filters, query, authors?.getOrNull().orEmpty(), tags?.getOrNull().orEmpty(), onOrder, highlighted, onPlay,
-                lists, selected, orderUnavailable)
+                lists, selected, orderUnavailable, onAccess)
         }
     }
     val panelContent: @Composable () -> Unit = {
@@ -432,7 +434,7 @@ private fun LibraryContent(
     filters: HomeFilters, query: VideoQuery, authors: List<Candidate>, tags: List<Candidate>,
     onOrder: (VideoOrder) -> Unit,
     highlighted: String?, onPlay: ((Selection) -> Unit)?,
-    lists: PlaylistHome?, selected: PlaylistSummary?, orderUnavailable: Boolean,
+    lists: PlaylistHome?, selected: PlaylistSummary?, orderUnavailable: Boolean, onAccess: (() -> Unit)?,
 ) {
     val revision = library.revision
     val enabled = revision != null && revision.total > 0 && repository != null
@@ -502,7 +504,7 @@ private fun LibraryContent(
                     } else if (count == 0) NoMatches { filters.apply(VideoQuery(playlist = query.playlist), close = false) }
                 } else {
                     BoxWithConstraints(Modifier.fillMaxSize()) {
-                        LibraryStatus(car, cloud, onConfigure, library, refresh,
+                        LibraryStatus(car, cloud, onConfigure, library, refresh, onAccess,
                             Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight))
                     }
                 }
@@ -514,8 +516,17 @@ private fun LibraryContent(
 @Composable
 private fun LibraryStatus(
     car: Boolean, cloud: ConnectionState, onConfigure: () -> Unit,
-    library: LibraryState, refresh: () -> Unit, modifier: Modifier,
+    library: LibraryState, refresh: () -> Unit, onAccess: (() -> Unit)?, modifier: Modifier,
 ) {
+    if (cloud.saved == null && onAccess != null) {
+        val personal = cloud.personalSite != null
+        LibraryPrompt(car, cloud.summary,
+            if (personal) "可切换到家庭来源，或在网盘配置中选择 VPS 视频库。"
+            else "使用 VPS OpenList 账号接入家庭 NAS，也可扫码或手动配置。",
+            if (personal) "切换到家庭短视频" else "登录个人账号", onAccess, modifier,
+            enabled = cloud.step != Step.RESTORE, alternate = onConfigure)
+        return
+    }
     LibraryPrompt(
         car, cloud.summary,
         if (cloud.saved == null) "使用 OpenList 只读账号连接视频库。" else library.description,
