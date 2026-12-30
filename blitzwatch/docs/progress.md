@@ -4,13 +4,15 @@
 
 ## 当前交接点
 
+- **东看看 1.0.2 家庭短视频列表**　[变更清单](../../openspec/changes/add-nas-short-playlists/tasks.md) · [迁移记录](nas-migration.md)。手机和车机共用列表入口和播放能力。个人账号使用家庭网关，手动配置仅本机。VPS 正式库已核实 1 张列表、70 项及 71 条回执，NAS 私有副本恢复与家庭网关切换均已完成。原 VPS 服务保留，后续编辑按来源独立保存。2026-12-31 用户确认手机与车机的家庭播放列表、跨设备编辑和离线重试通过，家庭 Wi-Fi 播放、短视频切换与续播也已通过。
+
 - **东看看 1.0.1 通用版**　手机和车机共用同一个 APK。运行时检测回环 TCP 绑定网卡的能力，默认走标准路径，仅明确受限时启用兼容。下载器保留原库。见[打包命令](../../tools/nas-probe/README.md#东看看通用版)及[覆盖升级和回归结果](verification/car-nas/README.md)。旧车机版的实车反馈与通用版验证分别记录。
 
 - **车机 NAS 兼容版已整合**　2026-12-30，基线 `4952e50` 与当前工作区的个人账号、家庭来源改动。原兼容包实车确认 IPv6 P2P 和 QUIC 预检成功，用户反馈测试正常。新包复用同一份车机 JNI，个人账号及手动配置均可查看回环自检。见[整合包、实车证据和待验收范围](verification/car-nas/README.md)。车机请覆盖安装，保留原列表与待同步操作。
 
-- **家庭个人账号进行中**　[实施清单](../../openspec/changes/add-home-nas-account-access/tasks.md) · [隔离验证](../../server/nas-access/compatibility.md)。基线 `d9afbc4`，独立会话 `/root/watch_account` 在 `/private/tmp/bw-nas-account-client`（`bw/nas-account-client`）实现东看看入口、来源和共享登录界面。主会话已选择性集成到当前工作区，接入真实共享层，未引入临时接口桩。东看看 Debug 单测 126 项、模拟器界面测试 12 项通过。已试部署 VPS 账号服务与家庭局域网独立网关，两种 JNI 完成模拟器独立凭据测试。三端真实登录、车机播放、外网直连和单设备撤销待验收。
+- **家庭个人账号进行中**　[实施清单](../../openspec/changes/add-home-nas-account-access/tasks.md) · [隔离验证](../../server/nas-access/compatibility.md)。东看看入口、家庭来源和登录界面已接入共享传输模块。1.0.2 通用 Debug 包已通过签名和 ARM64 组网库校验，东看看单测 127 项通过，组网模块标准版与东看看变体各 32 项通过。已试部署 VPS 账号服务与家庭局域网独立网关，两种 JNI 完成模拟器独立凭据测试。2026-12-31 用户确认三端个人账号登录、车机播放及所有者备份授权通过。家庭端授权回执和[实际增量备份](../../openspec/changes/add-home-nas-backup/tasks.md#真机与模拟器验收记录)已核实。单设备撤销、跨账号隔离和切网等组合场景仍需核对。
 
-- **P9.2b 进行中**　基线 `ff649d5`，独立实施会话 `/root/p92b` 与主会话共享工作树。主会话负责入口候选、审查、隔离验证与真实验收。见[提案](../../openspec/changes/blitzwatch-playlist-first-sync/proposal.md)、[任务](../../openspec/changes/blitzwatch-playlist-first-sync/tasks.md)与[报告](verification/p9.2b/README.md)。2026-12-30 已按用户授权开放列表编辑。车机已先升级，仍有 1 张列表、49 项待办。手机保持停止，等车机首传与备份核验。
+- **P9.2b 进行中**　基线 `ff649d5`，独立实施会话 `/root/p92b` 与主会话共享工作树。主会话负责入口候选、审查、隔离验证与真实验收。见[提案](../../openspec/changes/blitzwatch-playlist-first-sync/proposal.md)、[任务](../../openspec/changes/blitzwatch-playlist-first-sync/tasks.md)与[报告](verification/p9.2b/README.md)。2026-12-30 已按用户授权开放列表编辑。早期截图的 49 项待办已不代表服务端现状。正式列表和快照已核实，手机与车机当前本机待办仍需分别确认。
 - **P9.2a 已归档**　基于 `197021f`，独立实施会话 `/root/p92a` 在共享工作树交付服务配置和隔离验证，主会话审查并部署只读入口，集成 `14ea54a`。见[提案](../../openspec/changes/archive/2026-12-29-blitzwatch-playlist-deployment/proposal.md)、[设计](../../openspec/changes/archive/2026-12-29-blitzwatch-playlist-deployment/design.md)、[任务](../../openspec/changes/archive/2026-12-29-blitzwatch-playlist-deployment/tasks.md)及[站点验收](verification/p9.2a/README.md)。归档时正式空间为空。手机与车机共用只读账号，需先保留车机待办并核对，再安排首传。
 - **P9.1 已归档**　基于 `5fe150e`，独立实施会话 `/root/p9_1` 在 `master` 工作树完成 Windows 离线单测兼容与需求复核。主会话审查并集成 `7e06544`。见[提案](../../openspec/changes/archive/2026-12-28-blitzwatch-windows-offline-tests/proposal.md)、[设计](../../openspec/changes/archive/2026-12-28-blitzwatch-windows-offline-tests/design.md)、[任务](../../openspec/changes/archive/2026-12-28-blitzwatch-windows-offline-tests/tasks.md)与[复测报告](verification/p9.1/README.md)。
 - **阶段**　P0.1 至 P8.3 全部 19 个工作包已完成本机 Debug 工程验收并归档。见[项目汇总和 20 项实测清单](project-status.md)及[最终报告](verification/p8.3/README.md)。实车与手机已有部分反馈，Release 尚未验证。
